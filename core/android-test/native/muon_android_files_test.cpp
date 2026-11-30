@@ -89,6 +89,17 @@ int main() {
   call("rename", R"(["copy","renamed"])");
   assert(call("readTextFile", R"(["renamed","utf8"])").string_value == "コピー");
   call("unlink", R"(["renamed"])");
+  const auto root = std::filesystem::path(directory);
+  const std::string invalid_name = "target-\xff";
+  std::filesystem::create_hard_link(root / "file", root / invalid_name);
+  std::filesystem::create_symlink(invalid_name, root / "invalid-link");
+  const char input[] = R"({"arguments":["invalid-link"]})";
+  for (const auto* operation : {"readlink", "realpath"}) {
+    MuonAndroidWireMessage message;
+    message.document.reset(yyjson_read(input, sizeof(input) - 1, 0));
+    const auto result = MuonAndroidFileRequest(directory, operation, std::move(message)).Run();
+    assert(!result.success && result.error_message.find("UTF-8") != std::string::npos);
+  }
   MuonAndroidWireMessage queued;
   queued.attachments.push_back({CreateMuonRpcOwnedBuffer(1024 * 1024), 0, 1024 * 1024});
   std::weak_ptr<MuonRpcBufferStorage> retained = queued.attachments[0].storage;

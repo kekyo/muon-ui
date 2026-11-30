@@ -381,6 +381,7 @@ MuonRpcValue RunMuonAndroidFileOperation(std::string_view operation, const std::
   if (operation == "realpath" || operation == "readlink") {
     RequireArguments(arguments, 1, attachments);
     const auto resolved = operation == "realpath" ? std::filesystem::canonical(path) : std::filesystem::read_symlink(path);
+    MuonAndroidValidateUtf8(resolved.native());
     return StringValue(resolved.native());
   }
   throw std::invalid_argument("Unknown Android filesystem operation");

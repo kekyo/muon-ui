@@ -59,6 +59,7 @@ struct MuonAndroidRpcHost {
   std::map<std::string, std::shared_ptr<MuonPluginPolicy>> capability_policies;
   std::map<std::string, MuonAndroidResolvedRoute> routes_by_path;
   std::string renderer_metadata_json;
+  std::string config_values_json;
   bool startup_failed = false;
   std::map<uint32_t, MuonRpcHostCompletion> delayed_completions;
   std::map<uint32_t, MuonRpcHostCompletion> platform_completions;
@@ -965,7 +966,7 @@ static jobjectArray CreateJavaBinaryArguments(
 static void InvokePlatformFunction(MuonAndroidRpcHost* state,
                                    const MuonRpcCallRequest& request,
                                    MuonRpcHostCompletion completion) {
-  if (TryCompleteMuonAndroidEnvironmentCall(request, completion)) return;
+  if (TryCompleteMuonAndroidEnvironmentCall(request, state->config_values_json, completion)) return;
   auto* environment = GetAndroidEnvironment(state);
 #if defined(MUON_ANDROID_TEST_HOST)
   if (request.capability.function_path == "prototype.fail") {
@@ -1452,8 +1453,9 @@ Java_dev_muon_runtime_MuonRpcBridge_nativeCreateHost(
     jobjectArray capability_ids,
     jobjectArray capability_allows,
     jboolean notifications_enabled,
-    jobjectArray permission_targets) {
-  if (bridge == nullptr || internal_allow == nullptr || permission_targets == nullptr ||
+    jobjectArray permission_targets,
+    jstring config_values_json) {
+  if (bridge == nullptr || internal_allow == nullptr || permission_targets == nullptr || config_values_json == nullptr ||
       capability_ids == nullptr || capability_allows == nullptr ||
       environment->GetArrayLength(capability_ids) != environment->GetArrayLength(capability_allows)) {
     ThrowIllegalState(environment, "The Android RPC bridge is required");
@@ -1461,6 +1463,7 @@ Java_dev_muon_runtime_MuonRpcBridge_nativeCreateHost(
   }
   auto state = std::make_unique<MuonAndroidRpcHost>();
   state->notifications_enabled = notifications_enabled == JNI_TRUE;
+  state->config_values_json = GetJavaString(environment, config_values_json);
   for (jsize i = 0; i < environment->GetArrayLength(permission_targets); ++i) {
     const auto value = static_cast<jstring>(
         environment->GetObjectArrayElement(permission_targets, i));

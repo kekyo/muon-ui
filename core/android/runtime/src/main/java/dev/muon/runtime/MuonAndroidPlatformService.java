@@ -44,7 +44,6 @@ final class MuonAndroidPlatformService implements AutoCloseable {
     private static final float MINIMUM_ZOOM = 0.25f;
     private static final float MAXIMUM_ZOOM = 5.0f;
 
-    private final JSONObject configValues;
     private Activity activity;
     private WebView webView;
     private final MuonAndroidFilesystemService filesystemService;
@@ -63,7 +62,6 @@ final class MuonAndroidPlatformService implements AutoCloseable {
             @NonNull MuonAppConfig config, @NonNull MuonAndroidPermissions permissions) {
         this.permissions = permissions;
         this.activity = activity;
-        configValues = config.values;
         this.webView = webView;
         filesystemService = new MuonAndroidFilesystemService(
                 new Handler(Looper.getMainLooper()), activity.getFilesDir());
@@ -123,9 +121,6 @@ final class MuonAndroidPlatformService implements AutoCloseable {
             switch (functionPath) {
                 case "muon.environments.getVariables":
                     completion.completeString(createEnvironmentVariables().toString());
-                    return;
-                case "muon.environments.getConfigValues":
-                    completion.completeString(createConfigValues().toString());
                     return;
                 case "muon.environments.getRuntimeInfo":
                     completion.completeString(createRuntimeInfo().toString());
@@ -264,10 +259,6 @@ final class MuonAndroidPlatformService implements AutoCloseable {
             result.put(entry.getKey(), entry.getValue());
         }
         return result;
-    }
-
-    @NonNull private JSONObject createConfigValues() {
-        return configValues;
     }
 
     @NonNull private JSONObject createRuntimeInfo() throws JSONException {

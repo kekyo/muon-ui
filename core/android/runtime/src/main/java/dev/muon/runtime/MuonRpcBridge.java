@@ -84,7 +84,7 @@ final class MuonRpcBridge implements WebViewCompat.WebMessageListener, AutoClose
             config.permissionTargets.keys().forEachRemaining(targets::add);
             nativeHandle = nativeCreateHost(this, MuonPackagedPlugin.load(activity), config.internalAllow,
                     config.validateMode, config.capabilityIds, config.capabilityAllows, config.notificationsEnabled,
-                    targets.toArray(new String[0]));
+                    targets.toArray(new String[0]), config.values.toString());
         } catch (RuntimeException error) {
             platformService.close();
             throw error;
@@ -476,7 +476,7 @@ final class MuonRpcBridge implements WebViewCompat.WebMessageListener, AutoClose
             @NonNull MuonRpcBridge bridge, @NonNull MuonPackagedPlugin[] plugins,
             @NonNull String[] internalAllow, boolean validateMode,
             @NonNull String[] capabilityIds, @NonNull String[][] capabilityAllows, boolean notificationsEnabled,
-            @NonNull String[] permissionTargets);
+            @NonNull String[] permissionTargets, @NonNull String configValuesJson);
 
     private static native boolean nativeIsHostReady(long handle);
 

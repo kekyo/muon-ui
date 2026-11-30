@@ -241,11 +241,11 @@ it.skipIf(process.env.MUON_ANDROID_SETTINGS_E2E !== "1")(
       const resumed = await call("browser_evaluate", {
         function: `async () => {
           const output = document.querySelector('#notification-permission-state');
-          return await new Promise(resolve => {
+          const permission = await new Promise(resolve => {
             const read = () => {
               try {
                 const state = JSON.parse(output.textContent);
-                return state.runtimePermission === 'granted' && state.notificationsEnabled ? state : undefined;
+                return state === 'granted' ? state : undefined;
               } catch { return undefined; }
             };
             const current = read();
@@ -256,6 +256,9 @@ it.skipIf(process.env.MUON_ANDROID_SETTINGS_E2E !== "1")(
             });
             observer.observe(output, { childList: true, characterData: true, subtree: true });
           });
+          const notificationState = (await window.muon.notifications.getStatus()).app.state;
+          if (notificationState !== 'enabled') throw new Error(JSON.stringify({ permission, notificationState }));
+          return { permission, notificationState };
         }`,
       });
       await writeFile(

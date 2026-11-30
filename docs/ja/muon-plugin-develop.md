@@ -146,3 +146,11 @@ extern "C" const muon_plugin_metadata* muon_init_plugin(
   return &plugin_metadata;
 }
 ```
+
+### ページを閉じたときに監視を解除する
+
+複数のページが同じプラグインでイベントを監視している場合、閉じたページの監視だけを解除するには、登録と解除を対応付ける識別子が必要です。名前空間に公開する関数の引数の数を `MUON_RENDERER_SCOPED_ARGS(n)` で指定すると、muon が呼び出し元の識別子を渡します。
+
+例えば、引数のない `watch()` を公開する場合、シグネチャは `{MUON_RENDERER_SCOPED_ARGS(0), nullptr, &type_void}` です。ここで `type_void` は `MUON_TYPE_VOID` の型記述子です。C++ の実装は `void watch(muon_completion_func complete, const char* owner_token)` と宣言します。JavaScript からは `await watch()` と呼びます。
+
+登録時に `owner_token` の文字列をコピーし、監視と一緒に保存します。同じページからの呼び出しには同じ識別子が付き、再読み込み後のページには新しい識別子が付きます。`muon_plugin_metadata` の `renderer_context_released` に登録した関数で、通知された識別子に一致する監視を解除してください。

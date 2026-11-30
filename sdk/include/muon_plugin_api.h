@@ -27,6 +27,8 @@
  * a completion-first ABI:
  *
  * `void function(muon_completion_func completion, typed_arguments...)`
+ * A renderer-scoped entry also receives an owner token immediately after
+ * `completion`; see `MUON_RENDERER_SCOPED_ARGS`.
  *
  * `muon_function_signature` describes only `typed_arguments` and the
  * completion result type. It does not include the completion callback itself.
@@ -189,6 +191,20 @@ typedef struct muon_shared_buffer* muon_shared_buffer_handle;
 typedef struct muon_function_signature muon_function_signature;
 
 /**
+ * @brief Declares a top-level native plugin function that needs its caller's
+ * renderer context for resource ownership.
+ * @param count Number of JavaScript arguments described by `arg_types`.
+ * @remarks Use in the `arg_count` of a `muon_plugin_function_metadata`
+ * signature. The native entry receives `muon_completion_func completion`,
+ * then `const char* owner_token`, followed by the declared arguments. The
+ * host supplies the opaque, non-null token. Copy it during the call to match
+ * resources against `renderer_context_released` later. Compare tokens by
+ * their string contents. The token is scoped to the calling JavaScript context,
+ * including a service context when called from QuickJS.
+ */
+#define MUON_RENDERER_SCOPED_ARGS(count) (UINT32_C(0x80000000) | (count))
+
+/**
  * @brief Recursive type descriptor used by function signatures.
  */
 typedef struct muon_type_descriptor {
@@ -211,12 +227,13 @@ typedef struct muon_type_descriptor {
  * at most 32 arguments and supports function type nesting up to 16 levels.
  */
 struct muon_function_signature {
-  /** Number of typed arguments after the completion callback. */
+  /** Number of JavaScript arguments, optionally marked with
+   * `MUON_RENDERER_SCOPED_ARGS` for a top-level plugin function. */
   uint32_t arg_count;
   /**
-   * Argument type table with `arg_count` entries.
+   * Argument type table with one entry per JavaScript argument.
    *
-   * Must be non-null when `arg_count` is non-zero. Void is not valid as an
+   * Must be non-null when the argument count is non-zero. Void is not valid as an
    * argument type.
    */
   const muon_type_descriptor* arg_types;
@@ -243,8 +260,9 @@ typedef struct muon_plugin_function_metadata {
   /**
    * Native implementation function.
    *
-   * Must be non-null and callable with `muon_completion_func` followed by the
-   * typed arguments described by `signature`.
+   * Must accept `muon_completion_func`, the owner token if requested by
+   * `MUON_RENDERER_SCOPED_ARGS`, then the typed arguments described by
+   * `signature`.
    */
   muon_native_function native_func;
   /** Signature for JavaScript arguments and completion result. */
@@ -729,10 +747,11 @@ typedef void (*muon_plugin_stop_func)(
  * @brief Notifies a plugin that one renderer-owned function scope was
  * released.
  *
- * @param owner_token Non-null opaque owner token previously supplied to a
- * plugin function owned by that renderer context.
+ * @param owner_token Non-null opaque token identifying the released context.
+ * It matches the token supplied to functions declared with
+ * `MUON_RENDERER_SCOPED_ARGS`. A plugin may have no resources for this token.
  *
- * @remarks muon invokes this function synchronously on the browser UI thread,
+ * @remarks muon invokes this function synchronously on the plugin runtime's owning thread,
  * at most once for each owner token and loaded plugin, before invalidating
  * renderer-owned function sources. The token pointer remains valid only for
  * the duration of this call. A plugin may begin asynchronous cleanup from this

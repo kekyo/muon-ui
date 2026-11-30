@@ -139,6 +139,10 @@ struct MuonAndroidProcessRuntimeControllerImpl {
         packaged_plugins(std::move(plugins)) {}
 
   bool CreateRuntime(std::string* error_message);
+  int AllocateOwnerId() {
+    if (next_owner_id == std::numeric_limits<int>::max()) return 0;
+    return next_owner_id++;
+  }
   void StartProbe(const MuonRpcOwner& owner);
   void DrainPendingProbes();
   void MaybeBeginStop();
@@ -775,17 +779,19 @@ bool MuonAndroidProcessRuntimeController::RegisterSession(
       std::this_thread::get_id() != impl_->owner_thread ||
       !callbacks.runtime_ready || !callbacks.runtime_failed ||
       !callbacks.send_message || !callbacks.deliver_runtime_probe ||
-      !callbacks.settle_runtime_probe || impl_->next_owner_id <= 0 ||
-      impl_->next_owner_id == std::numeric_limits<int>::max()) {
+      !callbacks.settle_runtime_probe) {
     return false;
   }
   *runtime_ready = false;
   error_message->clear();
   MuonRpcOwner new_owner;
-  new_owner.browser_id = impl_->next_owner_id;
+  new_owner.browser_id = impl_->AllocateOwnerId();
+  if (new_owner.browser_id == 0) {
+    *error_message = "Android WebView owner identifiers exhausted";
+    return false;
+  }
   new_owner.frame_id = "main";
-  new_owner.context_id = impl_->next_owner_id;
-  impl_->next_owner_id += 1;
+  new_owner.context_id = new_owner.browser_id;
   MuonAndroidProcessSession session;
   session.owner = new_owner;
   session.callbacks = std::move(callbacks);
@@ -805,12 +811,17 @@ bool MuonAndroidProcessRuntimeController::RegisterSession(
   return true;
 }
 
-void MuonAndroidProcessRuntimeController::ActivateSession(
-    const MuonRpcOwner& owner) {
+bool MuonAndroidProcessRuntimeController::ActivateSession(MuonRpcOwner& owner) {
   auto* session = FindSession(impl_.get(), owner);
-  if (session != nullptr) {
+  if (session == nullptr) return false;
+  if (!session->available) {
+    const auto context_id = impl_->AllocateOwnerId();
+    if (context_id == 0) return false;
+    session->owner.context_id = context_id;
+    owner.context_id = context_id;
     session->available = true;
   }
+  return true;
 }
 
 bool MuonAndroidProcessRuntimeController::GetPluginCatalog(

@@ -148,3 +148,11 @@ extern "C" const muon_plugin_metadata* muon_init_plugin(
   return &plugin_metadata;
 }
 ```
+
+### Releasing a page's subscriptions
+
+When multiple pages subscribe to events through the same plugin, give each subscription an owner so you can remove it when its page closes. Use `MUON_RENDERER_SCOPED_ARGS(n)` for the argument count of a function exported in a plugin namespace. The host then passes the calling context's token to the native function.
+
+For example, declare a zero-argument `watch()` with the signature `{MUON_RENDERER_SCOPED_ARGS(0), nullptr, &type_void}`, where `type_void` describes `MUON_TYPE_VOID`. Its C++ entry is `void watch(muon_completion_func complete, const char* owner_token)`. JavaScript calls it with `await watch()`.
+
+Copy the token string during registration and store it with the subscription. Calls from the same page receive the same token. Reloading the page creates a new token. In the `renderer_context_released` callback on `muon_plugin_metadata`, remove the subscriptions that match the released token.

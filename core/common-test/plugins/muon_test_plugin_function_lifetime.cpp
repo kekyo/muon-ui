@@ -10,6 +10,8 @@
 #include <cardio.h>
 
 #include <stdint.h>
+#include <set>
+#include <string>
 #include <utility>
 
 static const muon_plugin_helpers* helper_table = nullptr;
@@ -17,6 +19,7 @@ static muon_native_function retained_function = nullptr;
 static muon_completion_func pending_overlap_completion = nullptr;
 static muon_native_function pending_overlap_function = nullptr;
 static bool pending_overlap_arguments_match = false;
+static std::set<std::string> watched_pages;
 
 using FunctionToFunction = void (*)(muon_completion_func,
                                     muon_native_function);
@@ -25,6 +28,20 @@ using VoidFunction = void (*)(muon_completion_func);
 static void complete_bool(muon_completion_func comp, bool value) {
   const auto result = value;
   comp(&result, nullptr);
+}
+
+static void watch_page(muon_completion_func complete, const char* owner_token) {
+  const char* new_owner = watched_pages.emplace(owner_token).second ? owner_token : nullptr;
+  complete(&new_owner, nullptr);
+}
+
+static void page_watch_count(muon_completion_func complete) {
+  const auto count = static_cast<int32_t>(watched_pages.size());
+  complete(&count, nullptr);
+}
+
+static void release_page(const char* owner_token) {
+  watched_pages.erase(owner_token);
 }
 
 template <typename Task>
@@ -157,6 +174,9 @@ static const muon_type_descriptor type_void = {
     nullptr,
 };
 
+static const muon_type_descriptor type_i32 = {MUON_TYPE_I32, nullptr};
+static const muon_type_descriptor type_string = {MUON_TYPE_STRING, nullptr};
+
 static const muon_type_descriptor type_bool = {
     MUON_TYPE_BOOL,
     nullptr,
@@ -271,6 +291,18 @@ static const muon_plugin_function_metadata lifetime_functions[] = {
         {1, one_function_arg, &type_bool},
         nullptr,
     },
+    {
+        "watchPage",
+        reinterpret_cast<muon_native_function>(&watch_page),
+        {MUON_RENDERER_SCOPED_ARGS(0), nullptr, &type_string},
+        nullptr,
+    },
+    {
+        "pageWatchCount",
+        reinterpret_cast<muon_native_function>(&page_watch_count),
+        {0, nullptr, &type_i32},
+        nullptr,
+    },
 };
 
 static const muon_plugin_function_metadata* const lifetime_functions_pointers[] = {
@@ -286,6 +318,8 @@ static const muon_plugin_function_metadata* const lifetime_functions_pointers[] 
     &lifetime_functions[9],
     &lifetime_functions[10],
     &lifetime_functions[11],
+    &lifetime_functions[12],
+    &lifetime_functions[13],
     nullptr,
 };
 
@@ -305,7 +339,7 @@ static const muon_plugin_namespace* const lifetime_namespaces_pointers[] = {
 static const muon_plugin_metadata lifetime_metadata = {
     lifetime_namespaces_pointers,
     nullptr,
-    nullptr,
+    &release_page,
 };
 
 extern "C" const muon_plugin_metadata* muon_init_plugin(

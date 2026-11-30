@@ -8,11 +8,15 @@ package dev.muon.runtime;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
+import android.content.Intent;
+
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
 
 import org.json.JSONObject;
 import org.json.JSONArray;
@@ -30,6 +34,57 @@ public final class MuonNativeRuntimeTest {
         scenario.onActivity(current -> diagnosticsJson.set(
                 current.getNativeRuntimeDiagnosticsForTest()));
         return new JSONObject(diagnosticsJson.get());
+    }
+
+    private static String pageWatchResult(ActivityScenario<MuonActivity> scenario, String expression)
+            throws Exception {
+        AtomicReference<MuonActivity> activity = new AtomicReference<>();
+        scenario.onActivity(activity::set);
+        assertTrue(activity.get().awaitPageReadyForTest(30, TimeUnit.SECONDS));
+        scenario.onActivity(current -> current.getWebViewForTest().evaluateJavascript(
+                "(async () => { try { const plugin = muon.test.functionLifetime;"
+                        + " muonAndroidTest.postMessage(JSON.stringify(" + expression + "));"
+                        + "} catch (error) { muonAndroidTest.postMessage(String(error)); } })()", null));
+        return activity.get().awaitTestMessage(30, TimeUnit.SECONDS);
+    }
+
+    @Test
+    public void closingOnePageRemovesOnlyItsPluginRegistration() throws Exception {
+        try (ActivityScenario<MuonActivity> first = ActivityScenario.launch(MuonActivity.class)) {
+            assertEquals("true", pageWatchResult(first, "typeof (await plugin.watchPage()) === 'string'"));
+            Intent anotherTask = new Intent(
+                    InstrumentationRegistry.getInstrumentation().getTargetContext(), MuonActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
+            try (ActivityScenario<MuonActivity> second = ActivityScenario.launch(anotherTask)) {
+                assertEquals("true", pageWatchResult(second, "typeof (await plugin.watchPage()) === 'string'"));
+                assertEquals("2", pageWatchResult(second, "await plugin.pageWatchCount()"));
+            }
+            assertEquals("1", pageWatchResult(first, "await plugin.pageWatchCount()"));
+            assertEquals("null", pageWatchResult(first, "await plugin.watchPage()"));
+        }
+    }
+
+    @Test
+    public void reloadingOneWebViewReleasesTheWatchAndAssignsANewPageOwner() throws Exception {
+        try (ActivityScenario<MuonActivity> scenario = ActivityScenario.launch(MuonActivity.class)) {
+            String oldOwner = new JSONArray(pageWatchResult(scenario, "[await plugin.watchPage()]")).getString(0);
+            assertEquals("1", pageWatchResult(scenario, "await plugin.pageWatchCount()"));
+
+            AtomicReference<MuonActivity> reference = new AtomicReference<>();
+            scenario.onActivity(current -> {
+                reference.set(current);
+                current.clearFinishedPageUrlsForTest();
+                current.getWebViewForTest().reload();
+            });
+            assertEquals(MuonActivity.TRUSTED_ORIGIN + "/index.html",
+                    reference.get().awaitFinishedPageUrlForTest(30, TimeUnit.SECONDS));
+            assertEquals("0", pageWatchResult(scenario, "await plugin.pageWatchCount()"));
+            assertEquals("null", pageWatchResult(scenario,
+                    "await plugin.lifetimeNullCallbackRoundtrip(value => value)"));
+            String newOwner = new JSONArray(pageWatchResult(scenario, "[await plugin.watchPage()]")).getString(0);
+            assertNotEquals("Each document needs a distinct native owner", oldOwner, newOwner);
+            assertEquals("1", pageWatchResult(scenario, "await plugin.pageWatchCount()"));
+        }
     }
 
     @Test

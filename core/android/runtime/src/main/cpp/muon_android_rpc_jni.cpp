@@ -381,17 +381,19 @@ static void AppendTypeMetadataJson(const MuonTypeMetadata& type,
 
 static bool AppendFunctionReferenceJson(
     const MuonRpcFunctionReference& function,
+    const MuonRpcOwner& owner,
     std::string* output) {
   if (output == nullptr || function.type.type != MUON_TYPE_FUNCTION) {
     return false;
   }
   output->append("{\"type\":\"function\",\"kind\":");
   if (function.kind == MuonRpcFunctionKind::RendererSource) {
-    if (function.renderer_context_id <= 0 || function.function_id <= 0) {
+    if (function.renderer_context_id != owner.context_id ||
+        function.function_id <= 0) {
       return false;
     }
     output->append("\"renderer-source\",\"rendererContextId\":");
-    output->append(std::to_string(function.renderer_context_id));
+    output->append(std::to_string(owner.browser_id));
     output->append(",\"functionId\":");
     output->append(std::to_string(function.function_id));
   } else {
@@ -409,12 +411,12 @@ static bool AppendFunctionReferenceJson(
 
 static std::string CreateRendererMetadataJson(
     const MuonAndroidPluginCatalog& catalog,
-    int context_id,
+    int webview_id,
     const std::shared_ptr<MuonPluginPolicy>& internal_policy,
     bool validate_mode,
     const std::vector<std::string>& platform_function_paths) {
   auto output = std::string{"{\"version\":1,\"contextId\":"};
-  output.append(std::to_string(context_id));
+  output.append(std::to_string(webview_id));
   output.append(",\"mode\":");
   AppendJsonString(validate_mode ? "validate" : "simple", &output);
   output.append(",\"builtinFunctions\":[");
@@ -523,7 +525,7 @@ static void SendTextResult(MuonAndroidRpcHost* state,
   if (success && result.value.type.type == MUON_TYPE_FUNCTION &&
       !result.value.is_null &&
       (result.value.function.kind == MuonRpcFunctionKind::RendererSource
-           ? result.value.function.renderer_context_id <= 0 ||
+           ? result.value.function.renderer_context_id != result.owner.context_id ||
                  result.value.function.function_id <= 0
            : result.value.function.proxy_id == 0 ||
                  result.value.function.lease_token.empty())) {
@@ -589,7 +591,7 @@ static void SendTextResult(MuonAndroidRpcHost* state,
         if (result.value.is_null) {
           message.append("null");
         } else if (!AppendFunctionReferenceJson(
-                       result.value.function, &message)) {
+                       result.value.function, result.owner, &message)) {
           message.append("null");
         }
         break;
@@ -728,9 +730,10 @@ static void SendResult(MuonAndroidRpcHost* state,
 
 static bool AppendRpcValueJson(
     const MuonRpcValue& value,
+    const MuonRpcOwner& owner,
     std::vector<MuonRpcBinary>* binary_attachments,
     std::string* output,
-                               std::string* error_message) {
+    std::string* error_message) {
   if (binary_attachments == nullptr || output == nullptr ||
       error_message == nullptr) {
     return false;
@@ -795,7 +798,7 @@ static bool AppendRpcValueJson(
         output->append("null");
         return true;
       }
-      if (!AppendFunctionReferenceJson(value.function, output)) {
+      if (!AppendFunctionReferenceJson(value.function, owner, output)) {
         *error_message = "Cannot encode an invalid renderer function argument";
         return false;
       }
@@ -845,8 +848,8 @@ static bool SendRuntimeMessage(MuonAndroidRpcHost* state,
       if (index != 0) {
         output.push_back(',');
       }
-      if (!AppendRpcValueJson(call->arguments[index], &binary_attachments,
-                              &output, error_message)) {
+      if (!AppendRpcValueJson(call->arguments[index], call->owner,
+                              &binary_attachments, &output, error_message)) {
         return false;
       }
     }
@@ -1375,16 +1378,19 @@ static bool DecodePluginArguments(
         value.function.type = expected_types[index];
         switch (environment->GetIntField(
             encoded, state->native_argument_function_kind)) {
-          case kNativeFunctionRendererSource:
+          case kNativeFunctionRendererSource: {
             value.function.kind = MuonRpcFunctionKind::RendererSource;
-            value.function.renderer_context_id = environment->GetIntField(
-                encoded, state->native_argument_renderer_context_id);
+            // The bootstrap is installed once per WebView. Bind its callback
+            // references to the native owner of the current document.
+            value.function.renderer_context_id = request->owner.context_id;
             value.function.function_id = environment->GetIntField(
                 encoded, state->native_argument_function_id);
-            valid = value.function.renderer_context_id ==
-                        request->owner.context_id &&
+            const auto webview_id = environment->GetIntField(
+                encoded, state->native_argument_renderer_context_id);
+            valid = webview_id == request->owner.browser_id &&
                     value.function.function_id > 0;
             break;
+          }
           case kNativeFunctionPluginProxy: {
             value.function.kind = MuonRpcFunctionKind::PluginProxy;
             const auto proxy_id = environment->GetIntField(
@@ -1653,7 +1659,7 @@ static bool InitializeHost(MuonAndroidRpcHost* state,
     return false;
   }
   state->renderer_metadata_json =
-      CreateRendererMetadataJson(plugin_catalog, state->owner.context_id,
+      CreateRendererMetadataJson(plugin_catalog, state->owner.browser_id,
                                  state->internal_policy, state->validate_mode,
                                  state->platform_function_paths);
   return true;
@@ -2078,8 +2084,15 @@ Java_dev_muon_runtime_MuonRpcBridge_nativeDispatchCall(
        call_kind != kNativeCallPluginProxy)) {
     return;
   }
-  if (process_runtime != nullptr) {
-    process_runtime->ActivateSession(state->owner);
+  if (process_runtime == nullptr ||
+      !process_runtime->ActivateSession(state->owner)) {
+    MuonRpcCallResult result;
+    result.owner = state->owner;
+    result.call_id = static_cast<uint32_t>(call_id);
+    result.success = false;
+    result.error_message = "Could not activate the Android WebView document";
+    SendTextResult(state, result);
+    return;
   }
   const auto path = GetJavaString(environment, function_path);
   MuonRpcCallRequest request;
@@ -2387,8 +2400,9 @@ Java_dev_muon_runtime_MuonRpcBridge_nativeStartRuntimeProbe(
   if (state == nullptr || process_runtime == nullptr) {
     return;
   }
-  process_runtime->ActivateSession(state->owner);
-  process_runtime->StartRuntimeProbe(state->owner);
+  if (process_runtime->ActivateSession(state->owner)) {
+    process_runtime->StartRuntimeProbe(state->owner);
+  }
 }
 
 /** Finalizes asynchronous plugin stop from a later Java main Looper task. */

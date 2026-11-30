@@ -67,8 +67,12 @@ Android ホストはダイアログを出せる前景画面かを確認し、要
 
 最初にカメラやマイクなどの宣言型の要求をページから利用できるようにする。次に通知権限も同じ要求・結果配送に載せ、機能ごとの要求番号と Activity からの振り分けを整理する。新しい API で置換する旧 `muon.android.permissions` と通知の権限専用メソッドを取り除く。通知全体の有効状態・チャネル・履歴など、権限要求と異なる情報は通知機能で扱う。WebView による位置情報の要求ではオリジン検査と元のコールバックを、LAN の許可要求では許可後の再読み込みを保つ。[通知ダイアログの端末試験](../../../core/android-test/android/app/src/androidTest/java/dev/muon/runtime/MuonNotificationPermissionDialogTest.java)・[公開済みの権限と通知の仕様](../android.md)
 
-- [ ] 許可済み、拒否、中断、前景画面なしを区別できる。ダイアログを表示したままページを切り替えても結果は新しいページに届かない。
-- [ ] 通知の実行時権限がある端末と、その権限要求が不要な OS で通知状態を照会できる。Manifest に宣言していても、ページに許可していない対象への要求は OS を呼ぶ前に拒否する。
+- [x] 許可済み、拒否、中断、前景画面なしを区別できる。ダイアログを表示したままページを切り替えても結果は新しいページに届かない。
+- [x] 通知の実行時権限がある端末と、その権限要求が不要な OS で通知状態を照会できる。Manifest に宣言していても、ページに許可していない対象への要求は OS を呼ぶ前に拒否する。
+
+アプリは `android.permissionTargets` で対象名と Android の権限名を対応付ける。ページが `muon.permissions.request("mic")` を呼ぶと、ホストは `muon.permissions.mic.request` を許可しているか検査する。通知の対象名は `notifications`。権限状態と通知全体の有効状態は、それぞれ `muon.permissions.getState("notifications")` と `muon.notifications.getStatus()` で取得できる。
+
+Pixel 6（API 37）の端末試験92件が通り、release APK と AAB から生成した分割 APK が起動した。通知だけを許可したページからはカメラを要求できず、ダイアログを表示したまま画面を再生成しても古い要求の結果は新しいページに届かなかった。API 31 のエミュレーターでは通知権限の照会・要求がともに `not-required` を返した。
 
 ### 段階2　対象付きの権限を外部プラグインから登録する
 

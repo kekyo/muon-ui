@@ -1,9 +1,19 @@
 {
   "startPage": "https://main.asset.muon.invalid/index.html",
+  "permissionTargets": {
+    "camera": "android.permission.CAMERA",
+    "notifications": "android.permission.POST_NOTIFICATIONS"
+  },
   "plugin": {
     "mode": "simple",
     "enabled": true,
-    "internalAllow": ["muon.**"]
+    "internalAllow": ["muon.**"],
+    "capabilities": [
+      {
+        "id": "permission-reader",
+        "allow": ["muon.permissions.notifications.getState"]
+      }
+    ]
   },
   "notifications": {
     "enabled": true,

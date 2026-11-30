@@ -86,8 +86,6 @@ it.each([true, false])(
       "ensureChannel",
       "getCapabilities",
       "getChannel",
-      "getPermissionState",
-      "requestPermission",
     ]);
     const commonId = resolver.resolveId(
       "muon:notifications",

@@ -27,7 +27,6 @@ describe('Android settings and notification permissions', () => {
         'muon.services': 'services-capability',
         'muon.android.systemBars': 'bars',
         'muon.android.settings': 'settings',
-        'muon.android.permissions': 'permissions-capability',
         'muon.android.accelerometer': 'accelerometer-capability',
         'muon.android.usb': 'usb-capability',
         'muon.android.notifications': 'notifications',
@@ -54,47 +53,6 @@ describe('Android settings and notification permissions', () => {
     ]);
   });
 
-  it('preserves permission observations and the limited request outcome', async () => {
-    const state = {
-      runtimePermission: 'denied',
-      notificationsEnabled: false,
-      requestedBefore: true,
-      shouldShowRationale: false,
-      settingsSuggested: true,
-    };
-    const result = { state, result: 'interrupted' };
-    const call = vi
-      .fn<MuonWebViewRpcClient['call']>()
-      .mockResolvedValueOnce(JSON.stringify(state))
-      .mockResolvedValueOnce(JSON.stringify(result));
-    const api = createMuonAndroidSimpleApi(
-      { call, dispose: () => {}, getPendingCallCount: () => 0 },
-      {
-        'muon.browser': 'browser',
-        'muon.environments': 'environment',
-        'muon.fs': 'fs',
-        'muon.services': 'services-capability',
-        'muon.android.systemBars': 'bars',
-        'muon.android.settings': 'settings',
-        'muon.android.permissions': 'permissions-capability',
-        'muon.android.accelerometer': 'accelerometer-capability',
-        'muon.android.usb': 'usb-capability',
-        'muon.android.notifications': 'notifications',
-        'muon.notifications': 'notifications',
-      }
-    );
-    await expect(
-      api.android.notifications.getPermissionState()
-    ).resolves.toEqual(state);
-    await expect(
-      api.android.notifications.requestPermission()
-    ).resolves.toEqual(result);
-    expect(call.mock.calls.map((entry) => entry.slice(0, 2))).toEqual([
-      ['notifications', 'muon.android.notifications.getPermissionState'],
-      ['notifications', 'muon.android.notifications.requestPermission'],
-    ]);
-  });
-
   it.each([
     ['wifi', undefined],
     ['app-details', null],
@@ -114,7 +72,6 @@ describe('Android settings and notification permissions', () => {
           'muon.services': 'services-capability',
           'muon.android.systemBars': 'bars',
           'muon.android.settings': 'settings',
-          'muon.android.permissions': 'permissions-capability',
           'muon.android.accelerometer': 'accelerometer-capability',
           'muon.android.usb': 'usb-capability',
           'muon.android.notifications': 'notifications',

@@ -25,24 +25,6 @@ export interface MuonAndroidUsbDevice {
   readonly permitted: boolean;
 }
 
-/** Runtime permissions declared by the application manifest. */
-export interface MuonAndroidPermissionsApi {
-  /** Read current grants for the supplied Android permission names.
-   * @param names - Fully qualified names from the application manifest.
-   * @returns A map from each requested name to its current grant.
-   */
-  readonly getState: (
-    names: readonly string[]
-  ) => Promise<Readonly<Record<string, boolean>>>;
-  /** Request runtime grants together from the foreground Activity.
-   * @param names - Fully qualified names from the application manifest.
-   * @returns Current grants after the OS responds. Rejects on interruption.
-   */
-  readonly request: (
-    names: readonly string[]
-  ) => Promise<Readonly<Record<string, boolean>>>;
-}
-
 /** Observe USB attachments and explicitly ask the user to grant access. */
 export interface MuonAndroidUsbApi {
   /** List current devices without starting a foreground service.
@@ -66,35 +48,6 @@ const readJson = async <T>(
   if (typeof value !== 'string')
     throw new TypeError('Android device result must be JSON');
   return JSON.parse(value) as T;
-};
-
-/** Create the runtime permission API for one page.
- * @param client - Document-owned RPC client.
- * @param id - Granted permission capability.
- * @returns Permission queries and explicit foreground requests.
- */
-export const createMuonAndroidPermissionsApi = (
-  client: MuonWebViewRpcClient,
-  id: string
-): MuonAndroidPermissionsApi => {
-  const call = async (method: string, names: readonly string[]) => {
-    if (
-      !Array.isArray(names) ||
-      !names.length ||
-      names.some((name) => typeof name !== 'string' || !name.length)
-    )
-      throw new TypeError('Expected one or more Android permission names');
-    return await readJson<Readonly<Record<string, boolean>>>(
-      client,
-      id,
-      `muon.android.permissions.${method}`,
-      [JSON.stringify(names)]
-    );
-  };
-  return Object.freeze({
-    getState: (names: readonly string[]) => call('getState', names),
-    request: (names: readonly string[]) => call('request', names),
-  });
 };
 
 /** Create the USB host API for one page.

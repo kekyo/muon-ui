@@ -29,23 +29,17 @@ import java.util.concurrent.atomic.AtomicReference;
 /** Verifies settings and permission boundaries without requiring a recent WebView. */
 @RunWith(AndroidJUnit4.class)
 public final class MuonSettingsPermissionServiceTest {
-    @Test public void observesDeclaredGrantsAndCurrentUsbAttachmentsBeforeServiceStartup() throws Exception {
+    @Test public void observesCurrentUsbAttachmentsBeforeServiceStartup() throws Exception {
         try (ActivityScenario<MuonWindowActivity> scenario = ActivityScenario.launch(MuonWindowActivity.class)) {
-            Result granted = new Result(), undeclared = new Result(), listed = new Result(), detached = new Result();
+            Result listed = new Result(), detached = new Result();
             scenario.onActivity(activity -> {
                 try (MuonAndroidDeviceService service = new MuonAndroidDeviceService(activity)) {
                     service.setResumed(true);
-                    service.invoke(1, "muon.android.permissions.request",
-                            new JSONArray().put("[\"android.permission.INTERNET\"]"), new byte[0][], granted);
-                    service.invoke(2, "muon.android.permissions.getState",
-                            new JSONArray().put("[\"android.permission.RECORD_AUDIO\"]"), new byte[0][], undeclared);
                     service.invoke(3, "muon.android.usb.listDevices", new JSONArray(), new byte[0][], listed);
                     service.invoke(4, "muon.android.usb.requestPermission",
                             new JSONArray().put("expired-attachment"), new byte[0][], detached);
                 }
             });
-            assertTrue(new JSONObject(granted.await()).getBoolean("android.permission.INTERNET"));
-            assertTrue(undeclared.await().contains("not declared"));
             JSONArray devices = new JSONArray(listed.await());
             for (int i = 0; i < devices.length(); i++) {
                 JSONObject device = devices.getJSONObject(i);
@@ -54,6 +48,25 @@ public final class MuonSettingsPermissionServiceTest {
                 assertNotNull(device.getJSONArray("interfaceClasses"));
             }
             assertTrue(detached.await().contains("usb_disconnected"));
+        }
+    }
+
+    @Test public void honorsOnlyRegisteredAndDeclaredPermissions() throws Exception {
+        try (ActivityScenario<MuonWindowActivity> scenario = ActivityScenario.launch(MuonWindowActivity.class)) {
+            Result granted = new Result(), undeclared = new Result(), unknown = new Result();
+            JSONObject targets = new JSONObject().put("network", "android.permission.INTERNET")
+                    .put("microphone", "android.permission.RECORD_AUDIO");
+            scenario.onActivity(activity -> {
+                try (MuonAndroidPermissions permissions = new MuonAndroidPermissions(activity, targets)) {
+                    permissions.setResumed(true);
+                    permissions.invoke(1, "muon.permissions.network.request", new JSONArray(), new byte[0][], granted);
+                    permissions.invoke(2, "muon.permissions.microphone.getState", new JSONArray(), new byte[0][], undeclared);
+                    permissions.invoke(3, "muon.permissions.unknown.request", new JSONArray(), new byte[0][], unknown);
+                }
+            });
+            assertEquals("granted", granted.await());
+            assertTrue(undeclared.await().contains("not declared"));
+            assertTrue(unknown.await().contains("Unknown permission target"));
         }
     }
 
@@ -247,29 +260,25 @@ public final class MuonSettingsPermissionServiceTest {
     @Test
     public void distinguishesUnsupportedRuntimePermissionAndUnavailableActivity() throws Exception {
         try (ActivityScenario<MuonWindowActivity> scenario = ActivityScenario.launch(MuonWindowActivity.class)) {
-            AtomicReference<MuonAndroidNotificationPermissionService> service = new AtomicReference<>();
+            AtomicReference<MuonAndroidPermissions> service = new AtomicReference<>();
             Result background = new Result();
             scenario.onActivity(activity -> {
-                service.set(new MuonAndroidNotificationPermissionService(activity, true));
-                service.get().invoke(1, "muon.android.notifications.requestPermission", new JSONArray(), new byte[0][], background);
+                service.set(new MuonAndroidPermissions(activity, MuonAppConfig.load(activity).permissionTargets));
+                service.get().invoke(1, "muon.permissions.notifications.request", new JSONArray(), new byte[0][], background);
             });
             assertTrue(background.await().contains("foreground Activity"));
             if (Build.VERSION.SDK_INT < 33) {
                 Result requested = new Result();
                 scenario.onActivity(activity -> {
                     service.get().setResumed(true);
-                    service.get().invoke(2, "muon.android.notifications.requestPermission", new JSONArray(), new byte[0][], requested);
+                    service.get().invoke(2, "muon.permissions.notifications.request", new JSONArray(), new byte[0][], requested);
                 });
-                JSONObject result = new JSONObject(requested.await());
-                assertEquals("not-required", result.getString("result"));
-                JSONObject state = result.getJSONObject("state");
-                assertEquals("not-required", state.getString("runtimePermission"));
-                assertFalse(state.getBoolean("shouldShowRationale"));
+                assertEquals("not-required", requested.await());
             }
             Result closed = new Result();
             scenario.onActivity(activity -> {
                 service.get().close();
-                service.get().invoke(3, "muon.android.notifications.getPermissionState", new JSONArray(), new byte[0][], closed);
+                service.get().invoke(3, "muon.permissions.notifications.getState", new JSONArray(), new byte[0][], closed);
             });
             assertTrue(closed.await().contains("Activity is unavailable"));
         }

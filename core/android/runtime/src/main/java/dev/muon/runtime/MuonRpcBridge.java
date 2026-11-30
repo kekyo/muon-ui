@@ -25,6 +25,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -196,14 +197,17 @@ final class MuonRpcBridge implements WebViewCompat.WebMessageListener, AutoClose
             @NonNull Activity activity,
             @NonNull WebView webView,
             @NonNull Listener listener,
-            @NonNull MuonAppConfig config) {
+            @NonNull MuonAppConfig config, @NonNull MuonAndroidPermissions permissions) {
         this.listener = listener;
         pluginEnabled = config.pluginEnabled;
         deployment = config.web;
-        platformService = new MuonAndroidPlatformService(activity, webView, config);
+        platformService = new MuonAndroidPlatformService(activity, webView, config, permissions);
         try {
+            ArrayList<String> targets = new ArrayList<>();
+            config.permissionTargets.keys().forEachRemaining(targets::add);
             nativeHandle = nativeCreateHost(this, MuonPackagedPlugin.load(activity), config.internalAllow,
-                    config.validateMode, config.capabilityIds, config.capabilityAllows, config.notificationsEnabled);
+                    config.validateMode, config.capabilityIds, config.capabilityAllows, config.notificationsEnabled,
+                    targets.toArray(new String[0]));
         } catch (RuntimeException error) {
             platformService.close();
             throw error;
@@ -852,10 +856,6 @@ final class MuonRpcBridge implements WebViewCompat.WebMessageListener, AutoClose
     void onNotificationIntent(Intent intent) { platformService.onNotificationIntent(intent); }
     int getActiveNotificationWatchCountForTest() { return platformService.getActiveNotificationWatchCount(); }
 
-    boolean onRequestPermissionsResult(int code, @NonNull String[] permissions, @NonNull int[] results) {
-        return platformService.onRequestPermissionsResult(code, permissions, results);
-    }
-
     void releasePageContext() {
         pendingBinaryCalls.clear();
         pendingBinaryRendererResults.clear();
@@ -1009,7 +1009,8 @@ final class MuonRpcBridge implements WebViewCompat.WebMessageListener, AutoClose
     private static native long nativeCreateHost(
             @NonNull MuonRpcBridge bridge, @NonNull MuonPackagedPlugin[] plugins,
             @NonNull String[] internalAllow, boolean validateMode,
-            @NonNull String[] capabilityIds, @NonNull String[][] capabilityAllows, boolean notificationsEnabled);
+            @NonNull String[] capabilityIds, @NonNull String[][] capabilityAllows, boolean notificationsEnabled,
+            @NonNull String[] permissionTargets);
 
     private static native boolean nativeIsHostReady(long handle);
 

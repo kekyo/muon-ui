@@ -1562,7 +1562,8 @@ void releasePromise;
       runTypeScriptConsumer(
         `import { configure, getState, getInsets, watchInsets } from "muon:android.systemBars";
 import { open, isAvailable } from "muon:android.settings";
-import { getPermissionState, requestPermission, ensureChannel, getChannel } from "muon:android.notifications";
+import { ensureChannel, getChannel } from "muon:android.notifications";
+import { getState as getPermissionState, request } from "muon:permissions";
 import { post, cancel, getStatus, getCapabilities, getPendingEvents, watchEvents, acknowledgeEvent } from "muon:notifications";
 await post({id:"order",title:"Ready",body:"Collect",data:{order:42},actions:[{id:"open",title:"View order"}]});
 const pending: readonly MuonNotificationEvent[] = await getPendingEvents();
@@ -1585,10 +1586,10 @@ await open({type:"notification-channel",channelId:"orders"});
 await open({type:"notification-channel"});
 const available: boolean = await isAvailable("notifications");
 const opened: MuonAndroidSettingsResult = await open("notifications", { fallback: "app-details" });
-const permission: MuonAndroidNotificationPermissionState = await getPermissionState();
-const permissionResult: MuonAndroidNotificationPermissionResult = await requestPermission();
+const permission: MuonPermissionState = await getPermissionState("notifications");
+const permissionResult: MuonPermissionState = await request("notifications");
 await window.muon.android?.settings.open("app-details");
-await window.muon.android?.notifications?.getPermissionState();
+await window.muon.permissions?.getState("notifications");
 // @ts-expect-error Settings can only target this application's supported screens.
 await open("wifi");
 // @ts-expect-error Fallback must be explicitly app-details.

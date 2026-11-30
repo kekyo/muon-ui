@@ -10,6 +10,7 @@ import { getMuonAndroidBuiltinFunctionPaths } from "../../core/android/function-
 
 declare const __MUON_NOTIFICATION_RENDERER_SOURCE__: string;
 declare const __MUON_SERVER_RENDERER_SOURCE__: string;
+declare const __MUON_PERMISSION_RENDERER_SOURCE__: string;
 declare const __MUON_SERVICE_RENDERER_SOURCE__: string;
 
 /**
@@ -1316,6 +1317,31 @@ const createEnvironmentsGetConfigValuesExport = (
   `export const getConfigValues = async () => JSON.parse(await __muonCall(${JSON.stringify(capabilityId)}, ${JSON.stringify(functionPath)}, []));`;
 
 const createModuleSource = (rule: ResolvedRule): string => {
+  if (rule.backend === "android" && rule.namespace === "muon.permissions") {
+    const paths = rule.functionPaths.filter(
+      (path) =>
+        path.startsWith("muon.permissions.") &&
+        rule.rule.allow.some((allow) => isGlobMatch(allow, path, ".")),
+    );
+    const methods = ["getState", "request"].filter((method) =>
+      paths.some((path) => path.endsWith("." + method)),
+    );
+    if (methods.length === 0)
+      throw new Error("No allowed permission targets for " + rule.moduleName);
+    return [
+      __MUON_PERMISSION_RENDERER_SOURCE__,
+      "const __call = globalThis.__muon_plugin_call;",
+      "const __permissions = MuonPermissionRenderer.createMuonPermissionsApi(" +
+        JSON.stringify(paths) +
+        ", async (path, args) => await __call(" +
+        JSON.stringify(rule.id) +
+        ", path, args));",
+      ...methods.map(
+        (method) =>
+          "export const " + method + " = __permissions." + method + ";",
+      ),
+    ].join("\n");
+  }
   const exportedFunctions = getExportedFunctions(
     rule.namespace,
     rule.rule.allow,

@@ -113,6 +113,7 @@ You can also provide Android settings through Vite's `build.android`. Precedence
 | `icon` | PNG image path |
 | `libraries` | JAR and AAR paths to include in the APK. Android merges AAR manifests and resources into the app. Supply native libraries as verified plugins or their dependencies. [Android libraries](https://developer.android.com/studio/projects/android-library) |
 | `permissions` | Fully qualified permissions requested by the app. Defaults to an empty array. [Build-time permissions and runtime grants](#build-time-permissions-and-runtime-grants) |
+| `permissionTargets` | Maps page-facing target IDs to Android runtime permissions. Muon adds each permission to the manifest. |
 | `sdkPath` | SDK directory; otherwise detected from `ANDROID_HOME`, `ANDROID_SDK_ROOT`, or adb on PATH |
 | `plugins` | Prebuilt plugins described below; empty by default |
 | `systemBars` | Initial system bar and content layout settings |
@@ -155,7 +156,7 @@ Muon combines the permissions in `android.permissions` with those required by th
 | Any service with a nonempty `io.http.origins` or a configured `io.server.listen` | `INTERNET` | The service configuration supplies the declaration. For cleartext HTTP, list the allowed `http://` origins. Muon permits cleartext for those hosts in the network security configuration. |
 | Android services | `FOREGROUND_SERVICE`, the corresponding `FOREGROUND_SERVICE_*` permissions, and `POST_NOTIFICATIONS`. There is no type-specific permission for `shortService`. | Set `foregroundServiceType` and the ongoing `notification` in `services.<id>.android`. For `specialUse`, describe its purpose in `specialUseSubtype`. |
 | One or more native or QuickJS services | `RECEIVE_BOOT_COMPLETED` and one receiver for the system boot notification, even if every service defaults to OFF. | Android grants the permission at install time. An APK with no services has no receiver and includes this permission only if you request it explicitly. |
-| Local notifications enabled with `notifications.enabled: true` | `POST_NOTIFICATIONS` | On Android 13 and later, call `muon.android.notifications.requestPermission()` from the UI to display ordinary notifications. A foreground service can start without this grant and must still supply its ongoing notification. |
+| Local notifications enabled with `notifications.enabled: true` | `POST_NOTIFICATIONS` | On Android 13 and later, call `muon.permissions.request("notifications")` from the UI to display ordinary notifications. A foreground service can start without this grant and must still supply its ongoing notification. |
 
 Open the app once after installation to enable service autostart on reboot. When the user first unlocks the device after a reboot, Muon uses the same settings as on a normal app launch. Each service defaults to OFF unless you set `services.<id>.autostart`. The user's saved choice takes precedence. Eligible services start before the user opens the app. [Autostart after a reboot](services.md#autostart-after-a-reboot) · [Android boot permission](https://developer.android.com/reference/android/Manifest.permission#RECEIVE_BOOT_COMPLETED)
 
@@ -179,7 +180,9 @@ Declaring a permission in the manifest does not prompt the user. For example, Mu
 
 ### Android runtime permissions and USB devices
 
-Add the methods used by the page to its list of allowed built-in functions. `muon.android.permissions.getState(names)` reads the current grants for permissions declared in the manifest. `request(names)` prompts from the foreground Activity and returns an object mapping each permission name to a boolean. An interrupted request rejects its promise. [Request runtime permissions](https://developer.android.com/training/permissions/requesting)
+Declare a target ID in `android.permissionTargets`, for example `{ "mic": "android.permission.RECORD_AUDIO" }`. Allow the built-in functions `muon.permissions.mic.getState` and `muon.permissions.mic.request` for the page. It can then call `muon.permissions.getState("mic")` to check the grant or `muon.permissions.request("mic")` to request it from the foreground Activity. Each additional target needs its own allowed operations.
+
+Both operations return `"granted"`, `"denied"`, or `"not-required"`. A request rejects if Android interrupts it or no foreground Activity is available. [Request runtime permissions](https://developer.android.com/training/permissions/requesting)
 
 USB host applications can enumerate attachments with `muon.android.usb.listDevices()`. For USB video devices, obtain the Android camera grant first, then pass the selected attachment’s `connectionId` to `muon.android.usb.requestPermission(connectionId)`. The ID expires on detach. Android service code can open the granted device in its own process with `MuonUsbDeviceProvider.open(context, connectionId)` and must close the connection after use. Enumeration and permission requests work before a foreground service starts. [Android USB host](https://developer.android.com/develop/connectivity/usb/host)
 
@@ -273,14 +276,14 @@ Enable notifications through the shared `notifications` configuration, and speci
 
 Startup and posting a notification do not trigger a permission prompt. Explain the purpose before requesting permission in a notification-enabled build. Disabling notifications also disables the notification APIs. [Build-time permissions and runtime grants](#build-time-permissions-and-runtime-grants)
 
-In validate mode, import from `muon:notifications` and `muon:android.notifications`. Allow the functions actually used, such as `muon.notifications.post` and `muon.android.notifications.requestPermission`.
+Enabling notifications registers the `notifications` permission target. To use the example in validate mode, allow `muon.permissions.notifications.request`, `muon.notifications.getStatus`, and `muon.notifications.post` for the page.
 
 ```ts
-import { post } from "muon:notifications";
-import { requestPermission } from "muon:android.notifications";
+import { getStatus, post } from "muon:notifications";
+import { request } from "muon:permissions";
 
-const permission = await requestPermission();
-if (permission.state.notificationsEnabled) {
+const permission = await request("notifications");
+if (permission !== "denied" && (await getStatus()).app.state === "enabled") {
   await post({
     id: "order-42",
     title: "Order ready",
@@ -292,7 +295,7 @@ if (permission.state.notificationsEnabled) {
 
 Static channels are registered at startup. To add channels dynamically, call `ensureChannel()` before posting. Existing importance and user settings are preserved. API 24 and 25 have no channel feature: use statically declared categories; `ensureChannel()` and `getChannel()` are unsupported. `defaultCategory` must reference a statically declared ID. See [Android channels](https://developer.android.com/develop/ui/views/notifications/channels).
 
-Use `muon.android.settings.open()` for application details, application notification settings, or a registered channel's settings. Read `getPermissionState()` or `getStatus()` again after resuming. Opening a screen does not reveal whether the user changed a setting.
+Use `muon.android.settings.open()` for application details, application notification settings, or a registered channel's settings. Read `muon.permissions.getState("notifications")` or `getStatus()` again after resuming. Opening a screen does not reveal whether the user changed a setting.
 
 Notification operations can start an exited application. Events received before page initialization are also saved. Combine a subscription with pending-event retrieval, deduplicate by `eventId`, and acknowledge processed events. APK replacement may remove OS notifications, but updates preserving application ID and data retain saved pending events. Muon does not repost automatically. See [events and storage limits](./muon-built-in-plugin-reference.md#notification-events-and-acknowledgement) and [Android update behavior](https://android.googlesource.com/platform/frameworks/base/+/1cdfff555f4a21f71ccc978290e2e212e2f8b168/services/core/java/com/android/server/notification/NotificationManagerService.java#2010).
 

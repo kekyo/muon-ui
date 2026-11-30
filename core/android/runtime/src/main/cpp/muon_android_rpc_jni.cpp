@@ -63,6 +63,7 @@ struct MuonAndroidRpcHost {
   bool validate_mode = false;
   bool notifications_enabled = false;
   std::vector<std::string> platform_function_paths;
+  std::vector<std::string> permission_function_paths;
   std::map<std::string, std::shared_ptr<MuonPluginPolicy>> capability_policies;
   std::map<std::string, MuonAndroidResolvedRoute> routes_by_path;
   std::string renderer_metadata_json;
@@ -120,8 +121,6 @@ static const std::vector<std::string> kPlatformFunctionPaths = {
     "muon.android.accelerometer.start",
     "muon.android.accelerometer.stop",
     "muon.android.accelerometer.waitForChange",
-    "muon.android.permissions.getState",
-    "muon.android.permissions.request",
     "muon.android.usb.listDevices",
     "muon.android.usb.requestPermission",
     "muon.services.acquire",
@@ -156,8 +155,6 @@ static const std::vector<std::string> kPlatformFunctionPaths = {
 };
 
 static const std::vector<std::string> kAndroidNotificationFunctionPaths = {
-    "muon.android.notifications.getPermissionState",
-    "muon.android.notifications.requestPermission",
     "muon.android.notifications.getCapabilities",
     "muon.android.notifications.ensureChannel",
     "muon.android.notifications.getChannel",
@@ -1502,7 +1499,7 @@ static bool InitializeHost(MuonAndroidRpcHost* state,
   auto permissions_policy = std::shared_ptr<MuonPluginPolicy>{};
   auto accelerometer_policy = std::shared_ptr<MuonPluginPolicy>{};
   auto usb_policy = std::shared_ptr<MuonPluginPolicy>{};
-  if (!CreateBuiltinPolicy(state, {"muon.android.permissions.getState", "muon.android.permissions.request"},
+  if (!CreateBuiltinPolicy(state, state->permission_function_paths,
                            &permissions_policy, error_message) ||
       !CreateBuiltinPolicy(state, {"muon.android.accelerometer.getState", "muon.android.accelerometer.start", "muon.android.accelerometer.stop", "muon.android.accelerometer.waitForChange"},
                            &accelerometer_policy, error_message) ||
@@ -1797,8 +1794,9 @@ Java_dev_muon_runtime_MuonRpcBridge_nativeCreateHost(
     jboolean validate_mode,
     jobjectArray capability_ids,
     jobjectArray capability_allows,
-    jboolean notifications_enabled) {
-  if (bridge == nullptr || internal_allow == nullptr ||
+    jboolean notifications_enabled,
+    jobjectArray permission_targets) {
+  if (bridge == nullptr || internal_allow == nullptr || permission_targets == nullptr ||
       capability_ids == nullptr || capability_allows == nullptr ||
       environment->GetArrayLength(capability_ids) != environment->GetArrayLength(capability_allows)) {
     ThrowIllegalState(environment, "The Android RPC bridge is required");
@@ -1806,7 +1804,17 @@ Java_dev_muon_runtime_MuonRpcBridge_nativeCreateHost(
   }
   auto state = std::make_unique<MuonAndroidRpcHost>();
   state->notifications_enabled = notifications_enabled == JNI_TRUE;
+  for (jsize i = 0; i < environment->GetArrayLength(permission_targets); ++i) {
+    const auto value = static_cast<jstring>(
+        environment->GetObjectArrayElement(permission_targets, i));
+    const auto prefix = "muon.permissions." + GetJavaString(environment, value) + ".";
+    environment->DeleteLocalRef(value);
+    state->permission_function_paths.push_back(prefix + "getState");
+    state->permission_function_paths.push_back(prefix + "request");
+  }
   state->platform_function_paths = kPlatformFunctionPaths;
+  state->platform_function_paths.insert(state->platform_function_paths.end(),
+      state->permission_function_paths.begin(), state->permission_function_paths.end());
   if (state->notifications_enabled) {
     state->platform_function_paths.insert(state->platform_function_paths.end(),
                                         kAndroidNotificationFunctionPaths.begin(),

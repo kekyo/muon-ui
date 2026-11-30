@@ -94,6 +94,9 @@ export interface MuonAndroidApplicationInput {
   /** Device features explicitly declared required or optional by the application. */ features: Readonly<
     Record<string, boolean>
   >;
+  /** Target declarations used by the runtime permission host. */ permissionTargets: Readonly<
+    Record<string, string>
+  >;
   /** Manifest permissions, already normalized by the public build boundary. */ permissions: readonly string[];
   /** Initial layout and system bar appearance, applied before page startup. */ systemBars: MuonAndroidInitialSystemBars;
   /** Shared notification enablement, separate from runtime permission. */ notifications: MuonNotificationConfig;
@@ -272,6 +275,7 @@ export const buildAndroidApplication = async (
         ),
       },
       values: input.values,
+      permissionTargets: input.permissionTargets,
       systemBars: input.systemBars,
       notifications: input.notifications,
       androidNotifications: {

@@ -125,15 +125,11 @@ Insetsは画面の端からの距離で、`top`、`right`、`bottom`、`left`を
 
 | 関数 | 動作 |
 | --- | --- |
-| `getPermissionState()` | 実行時権限とアプリ全体の通知設定を取得する |
-| `requestPermission()` | 前面のActivityから明示的に権限を要求する |
 | `getCapabilities()` | Android固有の`channels`の対応状況を取得する |
 | `ensureChannel(options)` | チャンネルを登録し、OSに保存された設定を返す |
 | `getChannel(id)` | 現在のチャンネル設定を返す。未登録なら`null` |
 
-`getPermissionState()`は`runtimePermission: "not-required" | "granted" | "denied"`、`notificationsEnabled`、`requestedBefore`、`shouldShowRationale`、`settingsSuggested`を返します。API 33未満の実行時権限は`not-required`ですが、OS設定で通知を無効にできます。`denied`には未要求も含みます。`requestedBefore`はMuonが要求APIを呼んだ履歴で、ダイアログが表示された証拠ではありません。`settingsSuggested`も永久拒否の判定ではありません。
-
-`requestPermission()`は最新の`state`と、`result: "granted" | "not-granted" | "interrupted" | "not-required"`を返します。`not-granted`から拒否、閉じる操作、ダイアログ抑止のすべてを区別することはできません。要求の重複、前面Activityの不在、要求元ページの破棄はエラーになります。起動時や投稿時に権限ダイアログを自動表示しません。[Androidの通知権限の結果](https://developer.android.com/develop/ui/views/notifications/notification-permission)
+通知の権限は `muon.permissions.getState("notifications")` で照会し、`muon.permissions.request("notifications")` で要求します。API 33 未満ではどちらも `"not-required"` を返します。OS 設定で通知を無効にした場合もあるため、投稿できるかを調べるときは `muon.notifications.getStatus()` の `app.state` を確認してください。[Android の通知権限](https://developer.android.com/develop/ui/views/notifications/notification-permission)
 
 チャンネルはAPI 26以降で利用できます。登録には`id`、`name`、`importance: "min" | "low" | "default" | "high"`を指定し、`description`は省略できます。既存チャンネルのユーザー設定は上書きしません。戻り値は`{ id, name, description, importance, enabled }`で、無効化された重要度は`none`です。API 24・25ではチャンネル操作を拒否し、ビルド時に宣言した用途分類だけに投稿できます。[Androidのチャンネル仕様](https://developer.android.com/develop/ui/views/notifications/channels)
 

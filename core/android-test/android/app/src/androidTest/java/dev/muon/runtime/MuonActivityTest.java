@@ -176,6 +176,7 @@ public final class MuonActivityTest {
             scenario.onActivity(current -> current.getWebViewForTest().evaluateJavascript(
                     "JSON.stringify({" +
                             "namespaces: Object.keys(globalThis.muon)," +
+                            "permissions: Object.keys(globalThis.muon.permissions)," +
                             "browser: Object.keys(globalThis.muon.browser)," +
                             "fs: Object.keys(globalThis.muon.fs)," +
                             "notifications: Object.keys(globalThis.muon.notifications)," +
@@ -191,8 +192,9 @@ public final class MuonActivityTest {
             assertNotNull(result.get());
             String decoded = new JSONArray("[" + result.get() + "]").getString(0);
             JSONObject api = new JSONObject(decoded);
-            assertEquals("[\"browser\",\"environments\",\"fs\",\"notifications\",\"android\",\"test\"]",
+            assertEquals("[\"permissions\",\"browser\",\"environments\",\"fs\",\"notifications\",\"android\",\"test\"]",
                     api.getJSONArray("namespaces").toString());
+            assertEquals("[\"getState\",\"request\"]", api.getJSONArray("permissions").toString());
             assertEquals(8, api.getJSONArray("browser").length());
             assertEquals(22, api.getJSONArray("fs").length());
             assertEquals("[\"post\",\"cancel\",\"getStatus\",\"getCapabilities\",\"getPendingEvents\",\"acknowledgeEvent\",\"watchEvents\"]", api.getJSONArray("notifications").toString());

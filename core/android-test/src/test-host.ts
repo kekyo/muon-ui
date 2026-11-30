@@ -1,3 +1,4 @@
+import { createMuonPermissionsApi } from '../../android/renderer/permissions.ts';
 // muon - Multi-platform GUI application framework that uses CEF as its backend
 // Copyright (c) Kouji Matsui. (@kekyo@mi.kekyo.net)
 // Under MIT.
@@ -52,13 +53,17 @@ if (bridge === undefined) {
     'muon.services': 'services-capability',
     'muon.android.systemBars': 'system-bars-capability',
     'muon.android.settings': 'settings-capability',
-    'muon.android.permissions': 'permissions-capability',
     'muon.android.accelerometer': 'accelerometer-capability',
     'muon.android.usb': 'usb-capability',
     'muon.android.notifications': 'android-notifications-capability',
     'muon.notifications': 'notifications-capability',
   });
   const androidApi = {
+    permissions: createMuonPermissionsApi(
+      rendererMetadata.builtinFunctions,
+      async (path, args) =>
+        await client.call('permissions-capability', path, args)
+    ),
     browser: simpleApi.browser,
     environments: simpleApi.environments,
     fs: simpleApi.fs,
@@ -267,10 +272,10 @@ if (bridge === undefined) {
   const refreshPermission = async (): Promise<void> => {
     try {
       permissionOutput.textContent =
-        androidApi.android.notifications === undefined
+        androidApi.permissions.getState === undefined
           ? 'Notifications are disabled in this application.'
           : JSON.stringify(
-              await androidApi.android.notifications.getPermissionState(),
+              await androidApi.permissions.getState('notifications'),
               null,
               2
             );
@@ -286,10 +291,9 @@ if (bridge === undefined) {
     [
       'Request notification permission',
       async () => {
-        if (androidApi.android.notifications === undefined)
+        if (androidApi.permissions.request === undefined)
           throw new Error('Notifications are disabled');
-        const result =
-          await androidApi.android.notifications.requestPermission();
+        const result = await androidApi.permissions.request('notifications');
         await refreshPermission();
         return result;
       },

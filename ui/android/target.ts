@@ -35,6 +35,7 @@ import {
   getAndroidServicePermissions,
   resolveAndroidServices,
 } from "./services.ts";
+import { resolveAndroidPermissionTargets } from "./permission-targets.ts";
 import { resolveMuonAndroidPluginAccess } from "./plugin-access.js";
 import { readAndroidPluginMetadata } from "./plugin-metadata.js";
 import { resolveAndroidSigning, signAndroidApplication } from "./signing.js";
@@ -374,6 +375,10 @@ export const buildMuonAndroidTarget = async (input: {
       ),
     });
   }
+  const permissionTargets = resolveAndroidPermissionTargets(
+    android.permissionTargets,
+    notifications.enabled,
+  );
   const pluginConfiguration = resolveMuonAndroidPluginAccess(
     pageConfig,
     options.runtimePluginConfig,
@@ -382,13 +387,12 @@ export const buildMuonAndroidTarget = async (input: {
       ...nativeDefinitions,
     ],
     nativeCatalogs,
+    Object.keys(permissionTargets),
   );
   const permissions = strings(android.permissions ?? [], "android.permissions");
-  if (
-    notifications.enabled &&
-    !permissions.includes("android.permission.POST_NOTIFICATIONS")
-  )
-    permissions.push("android.permission.POST_NOTIFICATIONS");
+  for (const permission of Object.values(permissionTargets)) {
+    if (!permissions.includes(permission)) permissions.push(permission);
+  }
   if (
     permissions.some(
       (permission) =>
@@ -472,6 +476,7 @@ export const buildMuonAndroidTarget = async (input: {
     ),
     abis,
     permissions,
+    permissionTargets,
     minSdk,
     features,
     libraries,

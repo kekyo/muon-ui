@@ -744,7 +744,7 @@ public final class MuonActivityTest {
             JSONObject result = new JSONObject(message);
             assertEquals(message, "resolved", result.getString("status"));
             JSONObject values = result.getJSONObject("values");
-            assertEquals("[\"alpha\",\"cardio\",\"functionLifetime\","
+            assertEquals("[\"alpha\",\"attachments\",\"cardio\",\"functionLifetime\","
                             + "\"recursiveFunctions\",\"types\"]",
                     values.getJSONArray("pluginKeys").toString());
             assertTrue(values.getJSONArray("typeKeys").length() >= 31);

@@ -75,11 +75,65 @@ public final class MuonSettingsPermissionTest {
             JSONObject allowed = call(scenario, activity, "permission-reader", "muon.permissions.notifications.getState",
                     new JSONArray());
             assertTrue(allowed.toString(), allowed.getBoolean("ok"));
+            JSONObject substituted = call(scenario, activity, "permission-reader", "muon.permissions.attachments.request",
+                    new JSONArray().put("expired"));
+            assertFalse(substituted.toString(), substituted.getBoolean("ok"));
+            assertTrue(substituted.toString(), substituted.getString("error").contains("capability is not allowed"));
             for (String operation : new String[] { "getState", "request" }) {
                 JSONObject denied = call(scenario, activity, "permission-reader", "muon.permissions.camera." + operation,
                         new JSONArray());
                 assertFalse(denied.toString(), denied.getBoolean("ok"));
             }
+        }
+    }
+
+    @Test
+    public void grantsOnePluginAttachmentAndInvalidatesDisconnectedRequests() throws Exception {
+        try (ActivityScenario<MuonActivity> scenario = ActivityScenario.launch(MuonActivity.class)) {
+            AtomicReference<MuonActivity> reference = new AtomicReference<>();
+            scenario.onActivity(reference::set);
+            MuonActivity activity = reference.get();
+            assertTrue(activity.awaitPageReadyForTest(30, TimeUnit.SECONDS));
+            scenario.onActivity(current -> current.getWebViewForTest().evaluateJavascript("""
+                    void (async () => {
+                      try {
+                        const devices = muon.test.attachments;
+                        await devices.reset();
+                        const ids = JSON.parse(await devices.list());
+                        const [a, b] = ids.map(resourceId => ({id: 'attachments', resourceId}));
+                        const permission = muon.permissions;
+                        const first = permission.request(a);
+                        await devices.waitForRequest(a.resourceId);
+                        await devices.grant(a.resourceId);
+                        const grant = await first;
+                        const firstState = await permission.getState(a);
+                        const secondState = await permission.getState(b);
+                        const interrupted = (async () => {
+                          try { return await permission.request(b); } catch (error) { return String(error); }
+                        })();
+                        await devices.waitForRequest(b.resourceId);
+                        await devices.detach(b.resourceId);
+                        const disconnected = await interrupted;
+                        const remaining = JSON.parse(await devices.list());
+                        let expired;
+                        try { expired = await permission.getState(b); } catch (error) { expired = String(error); }
+                        muonAndroidTest.postMessage(JSON.stringify({ids, grant, firstState, secondState,
+                                                                   disconnected, remaining, expired}));
+                      } catch (error) { muonAndroidTest.postMessage(JSON.stringify({error:String(error)})); }
+                    })();
+                    """, null));
+            String message = activity.awaitTestMessage(30, TimeUnit.SECONDS);
+            assertNotNull("A pending permission request must settle when its attachment disconnects", message);
+            JSONObject result = new JSONObject(message);
+            assertFalse(message, result.has("error"));
+            JSONArray ids = result.getJSONArray("ids");
+            assertEquals(2, ids.length());
+            assertEquals("granted", result.getString("grant"));
+            assertEquals("granted", result.getString("firstState"));
+            assertEquals("denied", result.getString("secondState"));
+            assertTrue(message, result.getString("disconnected").contains("permission_target_gone"));
+            assertTrue(message, result.getString("expired").contains("permission_target_gone"));
+            assertEquals(new JSONArray().put(ids.getString(0)).toString(), result.getJSONArray("remaining").toString());
         }
     }
 

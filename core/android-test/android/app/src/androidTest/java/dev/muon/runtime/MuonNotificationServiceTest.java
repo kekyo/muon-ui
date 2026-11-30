@@ -37,7 +37,6 @@ public final class MuonNotificationServiceTest {
         @Override public void fail(@NonNull String diagnostic) { values.add("error:" + diagnostic); }
 
         @Override public void completeBoolean(boolean value) { values.add(Boolean.toString(value)); }
-        @Override public void completeBinary(@NonNull byte[] value) { throw new AssertionError("Unexpected binary result"); }
         String await() throws InterruptedException {
             String value = values.poll(30, TimeUnit.SECONDS);
             assertNotNull("Notification call must settle", value);

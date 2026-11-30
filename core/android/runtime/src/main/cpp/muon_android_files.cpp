@@ -1,0 +1,156 @@
+/* muon - Multi-platform GUI application framework that uses CEF as its backend
+ * Copyright (c) Kouji Matsui. (@kekyo@mi.kekyo.net)
+ * Under MIT.
+ * https://github.com/kekyo/muon-ui
+ */
+#include "muon_android_files.h"
+
+#include <algorithm>
+#include <cmath>
+#include <fcntl.h>
+#include <stdexcept>
+#include <strings.h>
+#include <system_error>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <utility>
+
+static constexpr int64_t maximum_read_bytes = 64 * 1024 * 1024;
+static constexpr size_t chunk_bytes = 64 * 1024;
+
+static void CheckCanceled(const std::atomic_bool& canceled) {
+  if (canceled.load()) throw std::runtime_error("Filesystem operation was canceled");
+}
+
+static void CheckSystem(int64_t result, const char* operation) {
+  if (result < 0) throw std::system_error(errno, std::generic_category(), operation);
+}
+
+class FileDescriptor {
+ public:
+  const int fd;
+  FileDescriptor(const std::string& path, int flags) : fd(open(path.c_str(), flags | O_CLOEXEC, 0666)) {
+    CheckSystem(fd, "open");
+  }
+  FileDescriptor(const FileDescriptor&) = delete;
+  FileDescriptor& operator=(const FileDescriptor&) = delete;
+  ~FileDescriptor() { close(fd); }
+};
+
+std::string ResolveMuonAndroidFilePath(const std::string& directory, yyjson_val* value) {
+  if (!yyjson_is_str(value) || !yyjson_get_len(value)) throw std::invalid_argument("path must be a non-empty string");
+  std::string path(yyjson_get_str(value), yyjson_get_len(value));
+  if (path.find('\0') != std::string::npos) throw std::invalid_argument("path must not contain NUL");
+  if (strncasecmp(path.c_str(), "content://", 10) == 0) throw std::invalid_argument("content:// is unavailable to Android muon.fs");
+  return path.front() == '/' ? path : directory + "/" + path;
+}
+
+static std::optional<int64_t> UnsignedOption(yyjson_val* options, const char* key) {
+  auto* value = yyjson_obj_get(options, key);
+  if (!value) return {};
+  const auto number = yyjson_get_num(value);
+  if (!yyjson_is_num(value) || !std::isfinite(number) || std::floor(number) != number ||
+      number < 0 || number > 9007199254740991.0) {
+    throw std::invalid_argument(std::string(key) + " must be a non-negative safe integer");
+  }
+  return static_cast<int64_t>(number);
+}
+
+static MuonRpcBinary ReadBytes(const std::string& path, int64_t position, std::optional<int64_t> length,
+                               const std::atomic_bool& canceled) {
+  if (length && *length > maximum_read_bytes) throw std::invalid_argument("readFile length exceeds 67108864 bytes");
+  FileDescriptor file(path, O_RDONLY);
+  struct stat status{};
+  CheckSystem(fstat(file.fd, &status), "fstat");
+  const auto remaining = std::max<int64_t>(0, status.st_size - position);
+  const auto size = std::min(remaining, length.value_or(remaining));
+  if (size > maximum_read_bytes) throw std::invalid_argument("Filesystem read exceeds 67108864 bytes");
+  MuonRpcBinary binary{CreateMuonRpcOwnedBuffer(size), 0, static_cast<size_t>(size)};
+  auto* output = static_cast<uint8_t*>(GetMuonRpcBinaryData(binary));
+  size_t offset = 0;
+  while (offset < binary.size) {
+    CheckCanceled(canceled);
+    const auto count = pread(file.fd, output + offset, std::min(chunk_bytes, binary.size - offset), position + offset);
+    if (count < 0 && errno == EINTR) continue;
+    CheckSystem(count, "pread");
+    if (!count) break;
+    offset += count;
+  }
+  binary.size = offset;
+  return binary;
+}
+
+static void WriteBytes(const std::string& path, const void* bytes, size_t size,
+                       std::optional<int64_t> position, int flags, const std::atomic_bool& canceled) {
+  FileDescriptor file(path, O_WRONLY | O_CREAT | flags);
+  const auto* data = static_cast<const uint8_t*>(bytes);
+  size_t offset = 0;
+  while (offset < size) {
+    CheckCanceled(canceled);
+    const auto length = std::min(chunk_bytes, size - offset);
+    const auto count = position ? pwrite(file.fd, data + offset, length, *position + offset)
+                                : write(file.fd, data + offset, length);
+    if (count < 0 && errno == EINTR) continue;
+    CheckSystem(count, "write");
+    if (!count) throw std::runtime_error("Filesystem write made no progress");
+    offset += count;
+  }
+}
+
+static const MuonRpcBinary& BinaryArgument(yyjson_val* descriptor, const std::vector<MuonRpcBinary>& attachments) {
+  auto* index = yyjson_obj_get(descriptor, "attachment");
+  auto* length = yyjson_obj_get(descriptor, "byteLength");
+  if (!yyjson_equals_str(yyjson_obj_get(descriptor, "type"), "binary") ||
+      !yyjson_is_uint(index) || yyjson_get_uint(index) != 0 || attachments.size() != 1 ||
+      !yyjson_is_uint(length) || yyjson_get_uint(length) != attachments[0].size ||
+      !IsValidMuonRpcBinary(attachments[0])) throw std::invalid_argument("Filesystem binary attachment is invalid");
+  return attachments[0];
+}
+
+MuonRpcValue RunMuonAndroidFileOperation(std::string_view operation, const std::string& directory,
+    yyjson_val* arguments, const std::vector<MuonRpcBinary>& attachments, const std::atomic_bool& canceled) {
+  CheckCanceled(canceled);
+  const bool reading = operation == "readFile";
+  if (!reading && operation != "writeFile") throw std::invalid_argument("Unknown Android filesystem operation");
+  if (yyjson_arr_size(arguments) != (reading ? 2u : 3u) || (reading && !attachments.empty()))
+    throw std::invalid_argument("Invalid filesystem arguments");
+  const auto path = ResolveMuonAndroidFilePath(directory, yyjson_arr_get_first(arguments));
+  auto* options = yyjson_arr_get_last(arguments);
+  if (!yyjson_is_obj(options)) throw std::invalid_argument("options must be an object");
+  const auto position = UnsignedOption(options, "position");
+  MuonRpcValue result;
+  if (reading) {
+    result.type = CreateMuonPrimitiveType(MUON_TYPE_BUFFER_VIEW);
+    result.binary = ReadBytes(path, position.value_or(0), UnsignedOption(options, "length"), canceled);
+  } else {
+    const auto& data = BinaryArgument(yyjson_arr_get(arguments, 1), attachments);
+    WriteBytes(path, GetMuonRpcBinaryData(data), data.size, position, position ? 0 : O_TRUNC, canceled);
+  }
+  return result;
+}
+
+MuonAndroidFileRequest::MuonAndroidFileRequest(std::string directory, std::string operation, MuonAndroidWireMessage message)
+    : directory_(std::move(directory)), operation_(std::move(operation)), message_(std::move(message)) {}
+
+void MuonAndroidFileRequest::Cancel() {
+  canceled_ = true;
+  std::lock_guard lock(mutex_);
+  message_.reset();
+}
+
+MuonRpcCallResult MuonAndroidFileRequest::Run() {
+  MuonRpcCallResult result;
+  auto input = [&] {
+    std::lock_guard lock(mutex_);
+    return std::exchange(message_, {});
+  }();
+  if (!input) return result;
+  try {
+    auto* arguments = yyjson_obj_get(yyjson_doc_get_root(input->document.get()), "arguments");
+    result.value = RunMuonAndroidFileOperation(operation_, directory_, arguments, input->attachments, canceled_);
+    result.success = true;
+  } catch (const std::exception& error) {
+    result.error_message = "muon.fs." + operation_ + ": " + error.what();
+  }
+  return result;
+}

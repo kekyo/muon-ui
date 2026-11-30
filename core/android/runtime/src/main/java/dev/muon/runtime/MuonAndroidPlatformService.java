@@ -35,7 +35,6 @@ final class MuonAndroidPlatformService implements AutoCloseable {
 
         void completeBoolean(boolean value);
 
-        void completeBinary(@NonNull byte[] value);
 
         void fail(@NonNull String diagnostic);
     }
@@ -59,12 +58,13 @@ final class MuonAndroidPlatformService implements AutoCloseable {
     MuonAndroidPlatformService(
             @NonNull Activity activity,
             @NonNull WebView webView,
-            @NonNull MuonAppConfig config, @NonNull MuonAndroidPermissions permissions) {
+            @NonNull MuonAppConfig config, @NonNull MuonAndroidPermissions permissions,
+            @NonNull java.util.concurrent.ExecutorService fileExecutor) {
         this.permissions = permissions;
         this.activity = activity;
         this.webView = webView;
         filesystemService = new MuonAndroidFilesystemService(
-                new Handler(Looper.getMainLooper()), activity.getFilesDir());
+                new Handler(Looper.getMainLooper()), activity.getFilesDir(), fileExecutor);
         Object retained = activity.getLastNonConfigurationInstance();
         systemBarsService = new MuonAndroidSystemBarsService(activity.getWindow(),
                 activity.getResources().getDisplayMetrics().density,

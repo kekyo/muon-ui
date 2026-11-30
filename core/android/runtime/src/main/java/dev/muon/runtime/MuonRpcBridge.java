@@ -28,6 +28,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -43,7 +45,6 @@ final class MuonRpcBridge implements WebViewCompat.WebMessageListener, AutoClose
     private static final int RESULT_VOID = 0;
     private static final int RESULT_STRING = 1;
     private static final int RESULT_BOOLEAN = 3;
-    private static final int RESULT_BINARY = 4;
     private static final Handler PROCESS_MAIN_HANDLER = new Handler(Looper.getMainLooper());
     private static final LinkedBlockingQueue<String> NATIVE_RUNTIME_STOP_EVENTS =
             new LinkedBlockingQueue<>();
@@ -61,6 +62,7 @@ final class MuonRpcBridge implements WebViewCompat.WebMessageListener, AutoClose
             new LinkedBlockingQueue<>();
     private final LinkedBlockingQueue<String> nativeRuntimeProbeSettlements =
             new LinkedBlockingQueue<>();
+    private final ExecutorService fileExecutor = Executors.newFixedThreadPool(2);
     private final MuonAndroidPlatformService platformService;
     private final boolean pluginEnabled;
     private final MuonWebDeployment deployment;
@@ -78,13 +80,13 @@ final class MuonRpcBridge implements WebViewCompat.WebMessageListener, AutoClose
         this.listener = listener;
         pluginEnabled = config.pluginEnabled;
         deployment = config.web;
-        platformService = new MuonAndroidPlatformService(activity, webView, config, permissions);
+        platformService = new MuonAndroidPlatformService(activity, webView, config, permissions, fileExecutor);
         try {
             ArrayList<String> targets = new ArrayList<>();
             config.permissionTargets.keys().forEachRemaining(targets::add);
             nativeHandle = nativeCreateHost(this, MuonPackagedPlugin.load(activity), config.internalAllow,
                     config.validateMode, config.capabilityIds, config.capabilityAllows, config.notificationsEnabled,
-                    targets.toArray(new String[0]), config.values.toString());
+                    targets.toArray(new String[0]), config.values.toString(), activity.getFilesDir().getAbsolutePath());
         } catch (RuntimeException error) {
             platformService.close();
             throw error;
@@ -191,6 +193,18 @@ final class MuonRpcBridge implements WebViewCompat.WebMessageListener, AutoClose
     }
 
     @SuppressWarnings("unused")
+    private void submitFileWork(long handle) {
+        fileExecutor.execute(() -> nativeFileWork(handle));
+    }
+
+    // Release the last dispatcher lease after its current Looper callback returns.
+    private static void deferDispatcherRelease(long handle) {
+        PROCESS_MAIN_HANDLER.post(() -> nativeReleaseDispatcher(handle));
+    }
+
+    private static native void nativeFileWork(long handle);
+    private static native void nativeReleaseDispatcher(long handle);
+
     private void invokePlatformFunction(
             int callId,
             @NonNull String functionPath,
@@ -207,25 +221,19 @@ final class MuonRpcBridge implements WebViewCompat.WebMessageListener, AutoClose
                         @Override
                         public void completeVoid() {
                             completePlatformCall(
-                                    callId, RESULT_VOID, null, false, null, null);
+                                    callId, RESULT_VOID, null, false, null);
                         }
 
                         @Override
                         public void completeString(@NonNull String value) {
                             completePlatformCall(
-                                    callId, RESULT_STRING, value, false, null, null);
+                                    callId, RESULT_STRING, value, false, null);
                         }
 
                         @Override
                         public void completeBoolean(boolean value) {
                             completePlatformCall(
-                                    callId, RESULT_BOOLEAN, null, value, null, null);
-                        }
-
-                        @Override
-                        public void completeBinary(@NonNull byte[] value) {
-                            completePlatformCall(
-                                    callId, RESULT_BINARY, null, false, value, null);
+                                    callId, RESULT_BOOLEAN, null, value, null);
                         }
 
                         @Override
@@ -235,7 +243,6 @@ final class MuonRpcBridge implements WebViewCompat.WebMessageListener, AutoClose
                                     RESULT_VOID,
                                     null,
                                     false,
-                                    null,
                                     diagnostic);
                         }
                     });
@@ -245,7 +252,6 @@ final class MuonRpcBridge implements WebViewCompat.WebMessageListener, AutoClose
                     RESULT_VOID,
                     null,
                     false,
-                    null,
                     "Invalid Android RPC arguments");
         }
     }
@@ -265,7 +271,6 @@ final class MuonRpcBridge implements WebViewCompat.WebMessageListener, AutoClose
             int resultKind,
             @Nullable String stringValue,
             boolean booleanValue,
-            @Nullable byte[] binaryValue,
             @Nullable String error) {
         if (nativeHandle != 0) {
             nativeCompletePlatformCall(
@@ -274,7 +279,6 @@ final class MuonRpcBridge implements WebViewCompat.WebMessageListener, AutoClose
                     resultKind,
                     stringValue,
                     booleanValue,
-                    binaryValue,
                     error);
         }
     }
@@ -469,6 +473,7 @@ final class MuonRpcBridge implements WebViewCompat.WebMessageListener, AutoClose
             nativeHandle = 0;
         }
         platformService.close();
+        fileExecutor.shutdown();
         replyProxy = null;
     }
 
@@ -476,7 +481,7 @@ final class MuonRpcBridge implements WebViewCompat.WebMessageListener, AutoClose
             @NonNull MuonRpcBridge bridge, @NonNull MuonPackagedPlugin[] plugins,
             @NonNull String[] internalAllow, boolean validateMode,
             @NonNull String[] capabilityIds, @NonNull String[][] capabilityAllows, boolean notificationsEnabled,
-            @NonNull String[] permissionTargets, @NonNull String configValuesJson);
+            @NonNull String[] permissionTargets, @NonNull String configValuesJson, @NonNull String filesDirectory);
 
     private static native boolean nativeIsHostReady(long handle);
 
@@ -495,7 +500,6 @@ final class MuonRpcBridge implements WebViewCompat.WebMessageListener, AutoClose
             int resultKind,
             @Nullable String stringValue,
             boolean booleanValue,
-            byte[] binaryValue,
             @Nullable String error);
 
     private static native void nativeReleaseContext(long handle);

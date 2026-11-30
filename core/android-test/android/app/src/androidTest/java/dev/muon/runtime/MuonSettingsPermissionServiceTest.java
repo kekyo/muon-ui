@@ -55,7 +55,6 @@ public final class MuonSettingsPermissionServiceTest {
         @Override public void fail(@NonNull String diagnostic) { values.add("error:" + diagnostic); }
 
         @Override public void completeBoolean(boolean value) { values.add(Boolean.toString(value)); }
-        @Override public void completeBinary(@NonNull byte[] value) { throw new AssertionError("Unexpected binary result"); }
         String await() throws InterruptedException {
             String value = values.poll(30, TimeUnit.SECONDS);
             assertNotNull("Platform call must settle", value);

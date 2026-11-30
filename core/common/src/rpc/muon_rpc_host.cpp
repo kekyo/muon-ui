@@ -133,7 +133,7 @@ MuonRpcHost::MuonRpcHost(std::shared_ptr<MuonRpcHostImpl> impl)
 
 MuonRpcHost::~MuonRpcHost() = default;
 
-bool MuonRpcHost::DispatchCall(const MuonRpcCallRequest& request) {
+bool MuonRpcHost::DispatchCall(const MuonRpcCallRequest& request, const MuonRpcPlatformInvoker& platform) {
   if (!impl_ || !IsValidMuonRpcOwner(request.owner)) {
     return false;
   }
@@ -189,7 +189,7 @@ bool MuonRpcHost::DispatchCall(const MuonRpcCallRequest& request) {
         CompleteCall(weak_impl, key, generation, result);
       };
   if (route_kind == MuonRpcRouteKind::Platform) {
-    impl_->services.invoke_platform(request, completion);
+    (platform ? platform : impl_->services.invoke_platform)(request, completion);
   } else {
     impl_->services.invoke_plugin(request, completion);
   }

@@ -34,7 +34,6 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 /** Performs cancellable real-path filesystem operations outside the UI thread. */
@@ -47,38 +46,30 @@ final class MuonAndroidFilesystemService implements AutoCloseable {
         private static final int VOID = 0;
         private static final int STRING = 1;
         private static final int BOOLEAN = 2;
-        private static final int BINARY = 3;
 
         final int kind;
         final String stringValue;
         final boolean booleanValue;
-        final byte[] binaryValue;
 
         private OperationResult(
                 int kind,
                 String stringValue,
-                boolean booleanValue,
-                byte[] binaryValue) {
+                boolean booleanValue) {
             this.kind = kind;
             this.stringValue = stringValue;
             this.booleanValue = booleanValue;
-            this.binaryValue = binaryValue;
         }
 
         @NonNull static OperationResult voidResult() {
-            return new OperationResult(VOID, null, false, null);
+            return new OperationResult(VOID, null, false);
         }
 
         @NonNull static OperationResult stringResult(@NonNull String value) {
-            return new OperationResult(STRING, value, false, null);
+            return new OperationResult(STRING, value, false);
         }
 
         @NonNull static OperationResult booleanResult(boolean value) {
-            return new OperationResult(BOOLEAN, null, value, null);
-        }
-
-        @NonNull static OperationResult binaryResult(@NonNull byte[] value) {
-            return new OperationResult(BINARY, null, false, value);
+            return new OperationResult(BOOLEAN, null, value);
         }
 
         void deliver(@NonNull MuonAndroidPlatformService.Completion completion) {
@@ -91,9 +82,6 @@ final class MuonAndroidFilesystemService implements AutoCloseable {
                     return;
                 case BOOLEAN:
                     completion.completeBoolean(booleanValue);
-                    return;
-                case BINARY:
-                    completion.completeBinary(binaryValue);
                     return;
                 default:
                     completion.fail("Android filesystem result kind is invalid");
@@ -109,12 +97,14 @@ final class MuonAndroidFilesystemService implements AutoCloseable {
 
     private final Handler mainHandler;
     private final File filesDirectory;
-    private final ExecutorService executor = Executors.newFixedThreadPool(2);
+    private final ExecutorService executor;
     private final Map<Integer, Future<?>> pendingOperations = new TreeMap<>();
     private final Set<String> watchLeases = new HashSet<>();
     private boolean closed;
 
-    MuonAndroidFilesystemService(@NonNull Handler mainHandler, @NonNull File filesDirectory) {
+    MuonAndroidFilesystemService(@NonNull Handler mainHandler, @NonNull File filesDirectory,
+            @NonNull ExecutorService executor) {
+        this.executor = executor;
         this.mainHandler = mainHandler;
         this.filesDirectory = filesDirectory;
     }
@@ -197,7 +187,6 @@ final class MuonAndroidFilesystemService implements AutoCloseable {
         }
         closed = true;
         cancelAll();
-        executor.shutdownNow();
     }
 
     @NonNull private FilesystemOperation createOperation(
@@ -205,23 +194,6 @@ final class MuonAndroidFilesystemService implements AutoCloseable {
             @NonNull JSONArray arguments,
             @NonNull byte[][] attachments) throws Exception {
         switch (functionPath) {
-            case "muon.fs.readFile": {
-                requireArgumentCount(arguments, 2);
-                requireAttachmentCount(attachments, 0);
-                String path = requirePath(arguments, 0, "path");
-                JSONObject options = requireObject(arguments, 1, "options");
-                return () -> OperationResult.binaryResult(readFile(path, options));
-            }
-            case "muon.fs.writeFile": {
-                requireArgumentCount(arguments, 3);
-                byte[] data = requireBinary(arguments, 1, attachments);
-                String path = requirePath(arguments, 0, "path");
-                JSONObject options = requireObject(arguments, 2, "options");
-                return () -> {
-                    writeFile(path, data, options);
-                    return OperationResult.voidResult();
-                };
-            }
             case "muon.fs.readTextFile": {
                 requireArgumentCount(arguments, 2);
                 requireAttachmentCount(attachments, 0);
@@ -565,19 +537,6 @@ final class MuonAndroidFilesystemService implements AutoCloseable {
         if (Thread.currentThread().isInterrupted()) {
             throw new InterruptedIOException("Filesystem operation was canceled");
         }
-    }
-
-    @NonNull private static byte[] readFile(
-            @NonNull String path,
-            @NonNull JSONObject options) throws Exception {
-        long position = requireUnsignedLong(options, "position", false, 0);
-        boolean hasLength = options.has("length");
-        long explicitLength = requireUnsignedLong(options, "length", false, 0);
-        if (hasLength && explicitLength > MAXIMUM_READ_BYTES) {
-            throw new IOException(
-                    "readFile length exceeds the 67108864 byte Android limit");
-        }
-        return readFile(path, position, hasLength ? explicitLength : null, MAXIMUM_READ_BYTES);
     }
 
     @NonNull private static byte[] readFile(

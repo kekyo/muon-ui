@@ -1,0 +1,63 @@
+/* muon - Multi-platform GUI application framework that uses CEF as its backend
+ * Copyright (c) Kouji Matsui. (@kekyo@mi.kekyo.net)
+ * Under MIT.
+ * https://github.com/kekyo/muon-ui
+ */
+
+#include "muon_android_files.h"
+#include <cassert>
+#include <cstring>
+#include <filesystem>
+#include <unistd.h>
+
+int main() {
+  char directory[] = "/tmp/muon-android-fs-XXXXXX";
+  assert(mkdtemp(directory));
+  std::atomic_bool canceled{false};
+  const auto call = [&](const char* operation, const char* arguments, std::string bytes = "") {
+    muon_internal::MuonJsonDocument doc(yyjson_read(arguments, std::strlen(arguments), 0));
+    std::vector<MuonRpcBinary> attachments;
+    if (std::string_view(operation) == "writeFile") {
+      auto storage = CreateMuonRpcOwnedBuffer(bytes.size());
+      MuonRpcBinary binary{storage, 0, bytes.size()};
+      if (!bytes.empty()) std::memcpy(GetMuonRpcBinaryData(binary), bytes.data(), bytes.size());
+      attachments.push_back(binary);
+    }
+    return RunMuonAndroidFileOperation(operation, directory, yyjson_doc_get_root(doc.get()),
+                                       attachments, canceled);
+  };
+  const auto read = [&](const char* arguments) {
+    const auto result = call("readFile", arguments);
+    assert(result.type.type == MUON_TYPE_BUFFER_VIEW);
+    return result.binary.size ? std::string(static_cast<char*>(GetMuonRpcBinaryData(result.binary)),
+                                            result.binary.size) : std::string{};
+  };
+  call("writeFile", R"(["file",{"type":"binary","attachment":0,"byteLength":5},{}])", "hello");
+  call("writeFile", R"(["file",{"type":"binary","attachment":0,"byteLength":2},{"position":1}])", "ab");
+  assert(read(R"(["file",{}])") == "hablo");
+  assert(read(R"(["file",{"position":1,"length":2}])") == "ab");
+  assert(read(R"(["file",{"position":10}])").empty());
+  assert(read(R"(["file",{"length":0}])").empty());
+  call("writeFile", R"(["file",{"type":"binary","attachment":0,"byteLength":1},{}])", "x");
+  assert(read(R"(["file",{}])") == "x");
+  for (const auto args : {R"(["file",{"length":67108865}])", R"(["CoNtEnT://abc",{}])",
+                          R"(["f\u0000ile",{}])", R"(["file",{"position":-1}])"}) {
+    try { read(args); assert(false); } catch (const std::exception&) {}
+  }
+  canceled = true;
+  try {
+    call("writeFile", R"(["file",{"type":"binary","attachment":0,"byteLength":0},{}])");
+    assert(false);
+  } catch (const std::exception&) {}
+  canceled = false;
+  assert(read(R"(["file",{}])") == "x");
+  MuonAndroidWireMessage queued;
+  queued.attachments.push_back({CreateMuonRpcOwnedBuffer(1024 * 1024), 0, 1024 * 1024});
+  std::weak_ptr<MuonRpcBufferStorage> retained = queued.attachments[0].storage;
+  MuonAndroidFileRequest pending(directory, "writeFile", std::move(queued));
+  assert(!retained.expired());
+  pending.Cancel();
+  assert(retained.expired());
+  assert(!pending.Run().success);
+  std::filesystem::remove_all(directory);
+}

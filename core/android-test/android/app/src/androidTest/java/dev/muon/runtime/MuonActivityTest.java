@@ -292,7 +292,7 @@ public final class MuonActivityTest {
             assertEquals(message, "resolved", result.getString("status"));
             assertTrue(result.getJSONObject("variables").length() >= 0);
             assertEquals("android", result.getJSONObject("config").getString("channel"));
-            assertTrue(result.getInt("processId") > 0);
+            assertEquals(android.os.Process.myPid(), result.getInt("processId"));
             JSONObject runtime = result.getJSONObject("runtime");
             assertEquals("android-webview", runtime.getString("backend"));
             assertEquals("android", runtime.getString("os"));

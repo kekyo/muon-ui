@@ -13,7 +13,6 @@ import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.Process;
 import android.webkit.WebView;
 
 import androidx.annotation.NonNull;
@@ -33,8 +32,6 @@ final class MuonAndroidPlatformService implements AutoCloseable {
         void completeVoid();
 
         void completeString(@NonNull String value);
-
-        void completeUnsignedInteger(long value);
 
         void completeBoolean(boolean value);
 
@@ -129,9 +126,6 @@ final class MuonAndroidPlatformService implements AutoCloseable {
                     return;
                 case "muon.environments.getConfigValues":
                     completion.completeString(createConfigValues().toString());
-                    return;
-                case "muon.environments.getProcessId":
-                    completion.completeUnsignedInteger(Integer.toUnsignedLong(Process.myPid()));
                     return;
                 case "muon.environments.getRuntimeInfo":
                     completion.completeString(createRuntimeInfo().toString());

@@ -6,6 +6,7 @@
 
 #include <jni.h>
 #include "muon_android_jni_utf.h"
+#include "muon_android_environment.h"
 
 #include "muon_android_process_runtime.h"
 #include "plugins/muon_plugin_policy.h"
@@ -86,7 +87,6 @@ static std::string pending_runtime_startup_fault;
 static constexpr size_t kBinaryHeaderLength = 16;
 static constexpr jint kPlatformResultVoid = 0;
 static constexpr jint kPlatformResultString = 1;
-static constexpr jint kPlatformResultUnsignedInteger = 2;
 static constexpr jint kPlatformResultBoolean = 3;
 static constexpr jint kPlatformResultBinary = 4;
 static constexpr jint kNativeArgumentNull = 0;
@@ -985,6 +985,7 @@ static jobjectArray CreateJavaBinaryArguments(
 static void InvokePlatformFunction(MuonAndroidRpcHost* state,
                                    const MuonRpcCallRequest& request,
                                    MuonRpcHostCompletion completion) {
+  if (TryCompleteMuonAndroidEnvironmentCall(request, completion)) return;
   auto* environment = GetAndroidEnvironment(state);
 #if defined(MUON_ANDROID_TEST_HOST)
   if (request.capability.function_path == "prototype.fail") {
@@ -2289,7 +2290,6 @@ Java_dev_muon_runtime_MuonRpcBridge_nativeCompletePlatformCall(
     jint call_id,
     jint result_kind,
     jstring string_value,
-    jlong unsigned_integer_value,
     jboolean boolean_value,
     jbyteArray binary_value,
     jstring error) {
@@ -2324,18 +2324,6 @@ Java_dev_muon_runtime_MuonRpcBridge_nativeCompletePlatformCall(
         } else {
           result.value.type = CreateMuonPrimitiveType(MUON_TYPE_STRING);
           result.value.string_value = GetJavaString(environment, string_value);
-        }
-        break;
-      case kPlatformResultUnsignedInteger:
-        if (unsigned_integer_value < 0 ||
-            static_cast<uint64_t>(unsigned_integer_value) >
-                std::numeric_limits<uint32_t>::max()) {
-          result.success = false;
-          result.error_message = "Android unsigned integer result is invalid";
-        } else {
-          result.value.type = CreateMuonPrimitiveType(MUON_TYPE_U32);
-          result.value.u32_value =
-              static_cast<uint32_t>(unsigned_integer_value);
         }
         break;
       case kPlatformResultBoolean:

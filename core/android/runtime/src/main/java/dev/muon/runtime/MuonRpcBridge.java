@@ -49,7 +49,6 @@ final class MuonRpcBridge implements WebViewCompat.WebMessageListener, AutoClose
     private static final long DELAY_MILLISECONDS = 5000;
     private static final int RESULT_VOID = 0;
     private static final int RESULT_STRING = 1;
-    private static final int RESULT_UNSIGNED_INTEGER = 2;
     private static final int RESULT_BOOLEAN = 3;
     private static final int RESULT_BINARY = 4;
     private static final int NATIVE_ARGUMENT_NULL = 0;
@@ -721,37 +720,25 @@ final class MuonRpcBridge implements WebViewCompat.WebMessageListener, AutoClose
                         @Override
                         public void completeVoid() {
                             completePlatformCall(
-                                    callId, RESULT_VOID, null, 0, false, null, null);
+                                    callId, RESULT_VOID, null, false, null, null);
                         }
 
                         @Override
                         public void completeString(@NonNull String value) {
                             completePlatformCall(
-                                    callId, RESULT_STRING, value, 0, false, null, null);
-                        }
-
-                        @Override
-                        public void completeUnsignedInteger(long value) {
-                            completePlatformCall(
-                                    callId,
-                                    RESULT_UNSIGNED_INTEGER,
-                                    null,
-                                    value,
-                                    false,
-                                    null,
-                                    null);
+                                    callId, RESULT_STRING, value, false, null, null);
                         }
 
                         @Override
                         public void completeBoolean(boolean value) {
                             completePlatformCall(
-                                    callId, RESULT_BOOLEAN, null, 0, value, null, null);
+                                    callId, RESULT_BOOLEAN, null, value, null, null);
                         }
 
                         @Override
                         public void completeBinary(@NonNull byte[] value) {
                             completePlatformCall(
-                                    callId, RESULT_BINARY, null, 0, false, value, null);
+                                    callId, RESULT_BINARY, null, false, value, null);
                         }
 
                         @Override
@@ -760,7 +747,6 @@ final class MuonRpcBridge implements WebViewCompat.WebMessageListener, AutoClose
                                     callId,
                                     RESULT_VOID,
                                     null,
-                                    0,
                                     false,
                                     null,
                                     diagnostic);
@@ -771,7 +757,6 @@ final class MuonRpcBridge implements WebViewCompat.WebMessageListener, AutoClose
                     callId,
                     RESULT_VOID,
                     null,
-                    0,
                     false,
                     null,
                     "Invalid Android RPC arguments");
@@ -792,7 +777,6 @@ final class MuonRpcBridge implements WebViewCompat.WebMessageListener, AutoClose
             int callId,
             int resultKind,
             @Nullable String stringValue,
-            long unsignedIntegerValue,
             boolean booleanValue,
             @Nullable byte[] binaryValue,
             @Nullable String error) {
@@ -802,7 +786,6 @@ final class MuonRpcBridge implements WebViewCompat.WebMessageListener, AutoClose
                     callId,
                     resultKind,
                     stringValue,
-                    unsignedIntegerValue,
                     booleanValue,
                     binaryValue,
                     error);
@@ -1051,7 +1034,6 @@ final class MuonRpcBridge implements WebViewCompat.WebMessageListener, AutoClose
             int callId,
             int resultKind,
             @Nullable String stringValue,
-            long unsignedIntegerValue,
             boolean booleanValue,
             byte[] binaryValue,
             @Nullable String error);

@@ -751,7 +751,7 @@ typedef void (*muon_plugin_stop_func)(
  * It matches the token supplied to functions declared with
  * `MUON_RENDERER_SCOPED_ARGS`. A plugin may have no resources for this token.
  *
- * @remarks muon invokes this function synchronously on the browser UI thread,
+ * @remarks muon invokes this function synchronously on the plugin runtime's owning thread,
  * at most once for each owner token and loaded plugin, before invalidating
  * renderer-owned function sources. The token pointer remains valid only for
  * the duration of this call. A plugin may begin asynchronous cleanup from this

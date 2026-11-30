@@ -31,7 +31,8 @@ static void complete_bool(muon_completion_func comp, bool value) {
 }
 
 static void watch_page(muon_completion_func complete, const char* owner_token) {
-  complete_bool(complete, watched_pages.emplace(owner_token).second);
+  const char* new_owner = watched_pages.emplace(owner_token).second ? owner_token : nullptr;
+  complete(&new_owner, nullptr);
 }
 
 static void page_watch_count(muon_completion_func complete) {
@@ -174,6 +175,7 @@ static const muon_type_descriptor type_void = {
 };
 
 static const muon_type_descriptor type_i32 = {MUON_TYPE_I32, nullptr};
+static const muon_type_descriptor type_string = {MUON_TYPE_STRING, nullptr};
 
 static const muon_type_descriptor type_bool = {
     MUON_TYPE_BOOL,
@@ -292,7 +294,7 @@ static const muon_plugin_function_metadata lifetime_functions[] = {
     {
         "watchPage",
         reinterpret_cast<muon_native_function>(&watch_page),
-        {MUON_RENDERER_SCOPED_ARGS(0), nullptr, &type_bool},
+        {MUON_RENDERER_SCOPED_ARGS(0), nullptr, &type_string},
         nullptr,
     },
     {

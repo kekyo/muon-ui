@@ -75,7 +75,7 @@ export interface MuonAndroidRendererMetadata {
   /** Transport schema version. */
   readonly version: 1;
 
-  /** Native RPC context that owns renderer function sources. */
+  /** WebView identifier attached to callback references in the document-start script. */
   readonly contextId: number;
 
   /** Page exposure mode selected by the Android host. */

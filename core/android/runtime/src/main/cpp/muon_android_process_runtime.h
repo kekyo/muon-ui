@@ -182,8 +182,12 @@ class MuonAndroidProcessRuntimeController final {
                        bool* runtime_ready,
                        std::string* error_message);
 
-  /** Marks a session available when its WebView creates a new context. */
-  void ActivateSession(const MuonRpcOwner& owner);
+  /**
+   * Activates the current WebView document for RPC.
+   * @param owner Session owner, updated with a new context ID after page release.
+   * @return true if the document has an active owner identity.
+   */
+  bool ActivateSession(MuonRpcOwner& owner);
 
   /**
    * Copies the loaded plugin catalog used to construct one WebView context.

@@ -40,31 +40,23 @@ final class MuonAndroidFilesystemService implements AutoCloseable {
     private static final class OperationResult {
         private static final int VOID = 0;
         private static final int STRING = 1;
-        private static final int BOOLEAN = 2;
 
         final int kind;
         final String stringValue;
-        final boolean booleanValue;
 
         private OperationResult(
                 int kind,
-                String stringValue,
-                boolean booleanValue) {
+                String stringValue) {
             this.kind = kind;
             this.stringValue = stringValue;
-            this.booleanValue = booleanValue;
         }
 
         @NonNull static OperationResult voidResult() {
-            return new OperationResult(VOID, null, false);
+            return new OperationResult(VOID, null);
         }
 
         @NonNull static OperationResult stringResult(@NonNull String value) {
-            return new OperationResult(STRING, value, false);
-        }
-
-        @NonNull static OperationResult booleanResult(boolean value) {
-            return new OperationResult(BOOLEAN, null, value);
+            return new OperationResult(STRING, value);
         }
 
         void deliver(@NonNull MuonAndroidPlatformService.Completion completion) {
@@ -74,9 +66,6 @@ final class MuonAndroidFilesystemService implements AutoCloseable {
                     return;
                 case STRING:
                     completion.completeString(stringValue);
-                    return;
-                case BOOLEAN:
-                    completion.completeBoolean(booleanValue);
                     return;
                 default:
                     completion.fail("Android filesystem result kind is invalid");
@@ -188,38 +177,6 @@ final class MuonAndroidFilesystemService implements AutoCloseable {
             @NonNull JSONArray arguments,
             @NonNull byte[][] attachments) throws Exception {
         switch (functionPath) {
-            case "muon.fs.stat":
-            case "muon.fs.lstat": {
-                requireArgumentCount(arguments, 1);
-                requireAttachmentCount(attachments, 0);
-                String path = requirePath(arguments, 0, "path");
-                boolean followLinks = functionPath.endsWith(".stat");
-                return () -> OperationResult.stringResult(
-                        createStats(path, followLinks).toString());
-            }
-            case "muon.fs.exists": {
-                requireArgumentCount(arguments, 1);
-                requireAttachmentCount(attachments, 0);
-                String path = requirePath(arguments, 0, "path");
-                return () -> OperationResult.booleanResult(pathExists(path));
-            }
-            case "muon.fs.access": {
-                requireArgumentCount(arguments, 2);
-                requireAttachmentCount(attachments, 0);
-                String path = requirePath(arguments, 0, "path");
-                JSONObject options = requireObject(arguments, 1, "options");
-                return () -> OperationResult.booleanResult(checkAccess(path, options));
-            }
-            case "muon.fs.readdir": {
-                requireArgumentCount(arguments, 2);
-                requireAttachmentCount(attachments, 0);
-                String path = requirePath(arguments, 0, "path");
-                JSONObject options = requireObject(arguments, 1, "options");
-                boolean withFileTypes = requireOptionalBoolean(
-                        options, "withFileTypes", false);
-                return () -> OperationResult.stringResult(
-                        readDirectory(path, withFileTypes).toString());
-            }
             case "muon.fs.mkdir": {
                 requireArgumentCount(arguments, 2);
                 requireAttachmentCount(attachments, 0);
@@ -488,77 +445,6 @@ final class MuonAndroidFilesystemService implements AutoCloseable {
         result.put("size", "file".equals(type) ? stats.st_size : 0);
         result.put("mtimeMs", stats.st_mtime * 1000.0);
         result.put("readonly", readonly);
-        return result;
-    }
-
-    private static boolean pathExists(@NonNull String path) {
-        try {
-            Os.stat(path);
-            return true;
-        } catch (ErrnoException error) {
-            return false;
-        }
-    }
-
-    private static boolean checkAccess(
-            @NonNull String path,
-            @NonNull JSONObject options) throws Exception {
-        int mode = OsConstants.F_OK;
-        if (options.has("mode")) {
-            Object value = options.get("mode");
-            if (!(value instanceof JSONArray)) {
-                throw new IOException("mode must be an array");
-            }
-            JSONArray modes = (JSONArray) value;
-            for (int index = 0; index < modes.length(); index += 1) {
-                String entry = requireString(modes, index, "mode");
-                switch (entry) {
-                    case "read":
-                        mode |= OsConstants.R_OK;
-                        break;
-                    case "write":
-                        mode |= OsConstants.W_OK;
-                        break;
-                    case "execute":
-                        mode |= OsConstants.X_OK;
-                        break;
-                    default:
-                        throw new IOException(
-                                "mode entries must be read, write, or execute");
-                }
-            }
-        }
-        try {
-            return Os.access(path, mode);
-        } catch (ErrnoException error) {
-            return false;
-        }
-    }
-
-    @NonNull private static JSONArray readDirectory(
-            @NonNull String path,
-            boolean withFileTypes) throws Exception {
-        StructStat root = Os.stat(path);
-        if (!OsConstants.S_ISDIR(root.st_mode)) {
-            throw new IOException("readdir path is not a directory");
-        }
-        String[] names = new File(path).list();
-        if (names == null) {
-            throw new IOException("Could not enumerate directory");
-        }
-        Arrays.sort(names);
-        JSONArray result = new JSONArray();
-        for (String name : names) {
-            checkCanceled();
-            if (!withFileTypes) {
-                result.put(name);
-            } else {
-                JSONObject entry = createStats(
-                        new File(path, name).getPath(), false);
-                entry.put("name", name);
-                result.put(entry);
-            }
-        }
         return result;
     }
 

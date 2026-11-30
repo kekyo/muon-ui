@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <fcntl.h>
+#include <filesystem>
 #include <stdexcept>
 #include <strings.h>
 #include <system_error>
@@ -138,6 +139,65 @@ static yyjson_val* Options(yyjson_val* arguments) {
   return options;
 }
 
+static bool BooleanOption(yyjson_val* options, const char* key, bool fallback = false) {
+  auto* value = yyjson_obj_get(options, key);
+  if (!value) return fallback;
+  if (!yyjson_is_bool(value)) throw std::invalid_argument(std::string(key) + " must be a boolean");
+  return yyjson_get_bool(value);
+}
+
+static MuonRpcValue BooleanValue(bool value) {
+  MuonRpcValue result;
+  result.type = CreateMuonPrimitiveType(MUON_TYPE_BOOL);
+  result.bool_value = value;
+  return result;
+}
+
+static const char* FileType(mode_t mode) {
+  if (S_ISREG(mode)) return "file";
+  if (S_ISDIR(mode)) return "directory";
+  if (S_ISLNK(mode)) return "symlink";
+  if (S_ISCHR(mode)) return "characterDevice";
+  if (S_ISBLK(mode)) return "blockDevice";
+  if (S_ISFIFO(mode)) return "fifo";
+  if (S_ISSOCK(mode)) return "socket";
+  return "other";
+}
+
+static std::string StatJson(const std::string& path, bool follow, const std::string* name = nullptr) {
+  struct stat status{};
+  CheckSystem(follow ? stat(path.c_str(), &status) : lstat(path.c_str(), &status), follow ? "stat" : "lstat");
+  std::string json = "{\"type\":\"";
+  json += FileType(status.st_mode);
+  json += "\",\"size\":" + std::to_string(S_ISREG(status.st_mode) ? status.st_size : 0);
+  json += ",\"mtimeMs\":" + std::to_string(static_cast<int64_t>(status.st_mtime) * 1000);
+  json += (status.st_mode & 0222) ? ",\"readonly\":false" : ",\"readonly\":true";
+  if (name) {
+    json += ",\"name\":";
+    muon_internal::AppendJsonString(&json, *name);
+  }
+  return json + "}";
+}
+
+static MuonRpcValue ReadDirectory(const std::string& path, bool with_types, const std::atomic_bool& canceled) {
+  // JavaScript names sort by their UTF-16 code units, including supplementary characters.
+  std::vector<std::pair<std::u16string, std::string>> names;
+  for (const auto& entry : std::filesystem::directory_iterator(path)) {
+    CheckCanceled(canceled);
+    auto name = entry.path().filename().native();
+    names.emplace_back(MuonAndroidDecodeUtf8(name), name);
+  }
+  std::sort(names.begin(), names.end());
+  std::string json = "[";
+  for (const auto& entry : names) {
+    CheckCanceled(canceled);
+    if (json.size() > 1) json += ',';
+    if (with_types) json += StatJson(path + "/" + entry.second, false, &entry.second);
+    else muon_internal::AppendJsonString(&json, entry.second);
+  }
+  return StringValue(json + "]");
+}
+
 MuonRpcValue RunMuonAndroidFileOperation(std::string_view operation, const std::string& directory,
     yyjson_val* arguments, const std::vector<MuonRpcBinary>& attachments, const std::atomic_bool& canceled) {
   CheckCanceled(canceled);
@@ -183,6 +243,33 @@ MuonRpcValue RunMuonAndroidFileOperation(std::string_view operation, const std::
     RequireText(text);
     WriteBytes(path, text.data(), text.size(), {}, operation == "appendTextFile" ? O_APPEND : O_TRUNC, canceled);
     return {};
+  }
+  if (operation == "stat" || operation == "lstat" || operation == "exists") {
+    RequireArguments(arguments, 1, attachments);
+    if (operation == "exists") {
+      struct stat status{};
+      return BooleanValue(stat(path.c_str(), &status) == 0);
+    }
+    return StringValue(StatJson(path, operation == "stat"));
+  }
+  if (operation == "access") {
+    RequireArguments(arguments, 2, attachments);
+    auto* modes = yyjson_obj_get(Options(arguments), "mode");
+    if (modes && !yyjson_is_arr(modes)) throw std::invalid_argument("mode must be an array");
+    int flags = F_OK;
+    size_t index, count;
+    yyjson_val* mode;
+    yyjson_arr_foreach(modes, index, count, mode) {
+      if (yyjson_equals_str(mode, "read")) flags |= R_OK;
+      else if (yyjson_equals_str(mode, "write")) flags |= W_OK;
+      else if (yyjson_equals_str(mode, "execute")) flags |= X_OK;
+      else throw std::invalid_argument("mode entries must be read, write, or execute");
+    }
+    return BooleanValue(access(path.c_str(), flags) == 0);
+  }
+  if (operation == "readdir") {
+    RequireArguments(arguments, 2, attachments);
+    return ReadDirectory(path, BooleanOption(Options(arguments), "withFileTypes"), canceled);
   }
   throw std::invalid_argument("Unknown Android filesystem operation");
 }

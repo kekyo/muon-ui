@@ -63,6 +63,17 @@ int main() {
   }
   call("truncate", R"(["file",{"length":67108865}])");
   try { call("readTextFile", R"(["file","utf8"])"); assert(false); } catch (const std::exception&) {}
+  assert(call("exists", R"(["file"])").bool_value);
+  assert(!call("access", R"(["missing",{"mode":["read"]}])").bool_value);
+  assert(call("access", R"(["file",{"mode":["read","write"]}])").bool_value);
+  assert(symlink("file", (std::string(directory) + "/link").c_str()) == 0);
+  assert(call("stat", R"(["link"])").string_value.find("\"type\":\"file\"") != std::string::npos);
+  assert(call("lstat", R"(["link"])").string_value.find("\"type\":\"symlink\"") != std::string::npos);
+  call("writeTextFile", R"(["😀","abc","utf8"])");
+  call("writeTextFile", R"(["\uE000","abc","utf8"])");
+  assert(call("readdir", R"([".",{}])").string_value == "[\"file\",\"link\",\"😀\",\"\uE000\"]");
+  const auto entries = call("readdir", R"([".",{"withFileTypes":true}])").string_value;
+  assert(entries.find("\"name\":\"link\"") != std::string::npos);
   MuonAndroidWireMessage queued;
   queued.attachments.push_back({CreateMuonRpcOwnedBuffer(1024 * 1024), 0, 1024 * 1024});
   std::weak_ptr<MuonRpcBufferStorage> retained = queued.attachments[0].storage;

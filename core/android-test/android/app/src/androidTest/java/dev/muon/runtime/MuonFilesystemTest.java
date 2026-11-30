@@ -130,6 +130,40 @@ public final class MuonFilesystemTest {
         }
     }
 
+    @Test
+    public void listsUnicodeNamesInOrderAndDistinguishesLinks() throws Exception {
+        try (ActivityScenario<MuonActivity> scenario = ActivityScenario.launch(MuonActivity.class)) {
+            AtomicReference<MuonActivity> activity = new AtomicReference<>();
+            scenario.onActivity(activity::set);
+            assertTrue(activity.get().awaitPageReadyForTest(30, TimeUnit.SECONDS));
+            String script = """
+                    void (async () => {
+                      const fs = muon.fs, root = 'fs-metadata-' + Date.now();
+                      await fs.mkdir(root);
+                      try {
+                        const names = ['😀', '\\ue000', 'a'];
+                        for (const name of names) await fs.writeTextFile(root + '/' + name, '世', 'utf8');
+                        await fs.symlink('a', root + '/link');
+                        const entries = await fs.readdir(root, {withFileTypes:true});
+                        const link = root + '/link', file = await fs.stat(link), own = await fs.lstat(link);
+                        if (String(await fs.readdir(root)) !== ['a','link','😀','\\ue000'].join(',') ||
+                            !file.isFile() || !own.isSymbolicLink() || !entries[1].isSymbolicLink() ||
+                            file.size !== 3 || file.mtimeMs <= 0 || file.readonly ||
+                            !(await fs.access(link, {mode:['read']})) || !(await fs.exists(link)))
+                          throw Error('unexpected file metadata');
+                        await fs.unlink(root + '/a');
+                        if (await fs.exists(link) || !(await fs.lstat(link)).isSymbolicLink())
+                          throw Error('dangling link should only be visible to lstat');
+                      } finally { await fs.rm(root, {recursive:true}); }
+                      muonAndroidTest.postMessage('verified');
+                    })().catch(e => muonAndroidTest.postMessage(String(e)));
+                    """;
+            activity.get().clearTestMessages();
+            scenario.onActivity(current -> current.getWebViewForTest().evaluateJavascript(script, null));
+            assertEquals("verified", activity.get().awaitTestMessage(30, TimeUnit.SECONDS));
+        }
+    }
+
     private static void waitReadable(FileDescriptor fd) throws Exception {
         StructPollfd poll = new StructPollfd();
         poll.fd = fd;

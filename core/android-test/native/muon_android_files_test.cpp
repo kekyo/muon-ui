@@ -17,7 +17,7 @@ int main() {
   const auto call = [&](const char* operation, const char* arguments, std::string bytes = "") {
     muon_internal::MuonJsonDocument doc(yyjson_read(arguments, std::strlen(arguments), 0));
     std::vector<MuonRpcBinary> attachments;
-    if (std::string_view(operation) == "writeFile") {
+    if (std::string_view(operation) == "writeFile" || std::string_view(operation) == "appendFile") {
       auto storage = CreateMuonRpcOwnedBuffer(bytes.size());
       MuonRpcBinary binary{storage, 0, bytes.size()};
       if (!bytes.empty()) std::memcpy(GetMuonRpcBinaryData(binary), bytes.data(), bytes.size());
@@ -51,6 +51,18 @@ int main() {
   } catch (const std::exception&) {}
   canceled = false;
   assert(read(R"(["file",{}])") == "x");
+  call("writeTextFile", R"(["file","世界","utf8"])");
+  call("appendTextFile", R"(["file","😀","utf-8"])");
+  assert(call("readTextFile", R"(["file","utf8"])").string_value == "世界😀");
+  call("truncate", R"(["file",{"length":6}])");
+  call("appendFile", R"(["file",{"type":"binary","attachment":0,"byteLength":1}])", "!");
+  assert(call("readTextFile", R"(["file","utf8"])").string_value == "世界!");
+  for (const auto& text : {std::string(1, '\0'), std::string(1, static_cast<char>(0xff))}) {
+    call("writeFile", R"(["file",{"type":"binary","attachment":0,"byteLength":1},{}])", text);
+    try { call("readTextFile", R"(["file","utf8"])"); assert(false); } catch (const std::exception&) {}
+  }
+  call("truncate", R"(["file",{"length":67108865}])");
+  try { call("readTextFile", R"(["file","utf8"])"); assert(false); } catch (const std::exception&) {}
   MuonAndroidWireMessage queued;
   queued.attachments.push_back({CreateMuonRpcOwnedBuffer(1024 * 1024), 0, 1024 * 1024});
   std::weak_ptr<MuonRpcBufferStorage> retained = queued.attachments[0].storage;

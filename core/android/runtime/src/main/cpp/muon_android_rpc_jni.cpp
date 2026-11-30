@@ -1777,6 +1777,13 @@ static void SendWireFailure(MuonAndroidRpcHost* state, uint32_t call_id, std::st
   SendResult(state, result);
 }
 
+static bool IsNativeFileOperation(const std::string& path) {
+  static const std::set<std::string> operations{
+      "muon.fs.readFile", "muon.fs.writeFile", "muon.fs.readTextFile", "muon.fs.writeTextFile",
+      "muon.fs.appendTextFile", "muon.fs.appendFile", "muon.fs.truncate"};
+  return operations.contains(path);
+}
+
 static void DispatchWireCall(MuonAndroidRpcHost* state, MuonAndroidWireMessage& message) {
   if (!message.error.empty()) {
     SendWireFailure(state, message.call_id, std::move(message.error));
@@ -1825,8 +1832,7 @@ static void DispatchWireCall(MuonAndroidRpcHost* state, MuonAndroidWireMessage& 
         return;
       }
     }
-  } else if (has_route && (request.capability.function_path == "muon.fs.readFile" ||
-                           request.capability.function_path == "muon.fs.writeFile")) {
+  } else if (has_route && IsNativeFileOperation(request.capability.function_path)) {
     state->host->DispatchCall(request, [state, &message](const auto& authorized, MuonRpcHostCompletion complete) {
       SubmitFileWork(state, authorized, message, std::move(complete));
     });

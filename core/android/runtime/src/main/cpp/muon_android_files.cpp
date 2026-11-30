@@ -4,6 +4,7 @@
  * https://github.com/kekyo/muon-ui
  */
 #include "muon_android_files.h"
+#include "muon_android_utf.h"
 
 #include <algorithm>
 #include <cmath>
@@ -107,26 +108,83 @@ static const MuonRpcBinary& BinaryArgument(yyjson_val* descriptor, const std::ve
   return attachments[0];
 }
 
+static MuonRpcValue StringValue(std::string text) {
+  MuonRpcValue result;
+  result.type = CreateMuonPrimitiveType(MUON_TYPE_STRING);
+  result.string_value = std::move(text);
+  return result;
+}
+
+static void RequireEncoding(yyjson_val* value) {
+  if (!yyjson_equals_str(value, "utf8") && !yyjson_equals_str(value, "utf-8"))
+    throw std::invalid_argument("encoding must be utf8 or utf-8");
+}
+
+static void RequireText(std::string_view text) {
+  if (text.find('\0') != std::string_view::npos) throw std::invalid_argument("Text must not contain NUL bytes");
+  try { MuonAndroidValidateUtf8(text); }
+  catch (const std::invalid_argument&) { throw std::invalid_argument("Text must contain valid UTF-8"); }
+}
+
+static void RequireArguments(yyjson_val* arguments, size_t count, const std::vector<MuonRpcBinary>& attachments,
+                             size_t binaries = 0) {
+  if (yyjson_arr_size(arguments) != count || attachments.size() != binaries)
+    throw std::invalid_argument("Invalid filesystem arguments");
+}
+
+static yyjson_val* Options(yyjson_val* arguments) {
+  auto* options = yyjson_arr_get_last(arguments);
+  if (!yyjson_is_obj(options)) throw std::invalid_argument("options must be an object");
+  return options;
+}
+
 MuonRpcValue RunMuonAndroidFileOperation(std::string_view operation, const std::string& directory,
     yyjson_val* arguments, const std::vector<MuonRpcBinary>& attachments, const std::atomic_bool& canceled) {
   CheckCanceled(canceled);
-  const bool reading = operation == "readFile";
-  if (!reading && operation != "writeFile") throw std::invalid_argument("Unknown Android filesystem operation");
-  if (yyjson_arr_size(arguments) != (reading ? 2u : 3u) || (reading && !attachments.empty()))
-    throw std::invalid_argument("Invalid filesystem arguments");
   const auto path = ResolveMuonAndroidFilePath(directory, yyjson_arr_get_first(arguments));
-  auto* options = yyjson_arr_get_last(arguments);
-  if (!yyjson_is_obj(options)) throw std::invalid_argument("options must be an object");
-  const auto position = UnsignedOption(options, "position");
-  MuonRpcValue result;
-  if (reading) {
+  if (operation == "readFile") {
+    RequireArguments(arguments, 2, attachments);
+    auto* options = Options(arguments);
+    MuonRpcValue result;
     result.type = CreateMuonPrimitiveType(MUON_TYPE_BUFFER_VIEW);
-    result.binary = ReadBytes(path, position.value_or(0), UnsignedOption(options, "length"), canceled);
-  } else {
-    const auto& data = BinaryArgument(yyjson_arr_get(arguments, 1), attachments);
-    WriteBytes(path, GetMuonRpcBinaryData(data), data.size, position, position ? 0 : O_TRUNC, canceled);
+    result.binary = ReadBytes(path, UnsignedOption(options, "position").value_or(0),
+                              UnsignedOption(options, "length"), canceled);
+    return result;
   }
-  return result;
+  if (operation == "writeFile" || operation == "appendFile") {
+    const auto append = operation == "appendFile";
+    RequireArguments(arguments, append ? 2 : 3, attachments, 1);
+    const auto& data = BinaryArgument(yyjson_arr_get(arguments, 1), attachments);
+    const auto position = append ? std::nullopt : UnsignedOption(Options(arguments), "position");
+    WriteBytes(path, GetMuonRpcBinaryData(data), data.size, position, append ? O_APPEND : position ? 0 : O_TRUNC, canceled);
+    return {};
+  }
+  if (operation == "truncate") {
+    RequireArguments(arguments, 2, attachments);
+    const auto length = UnsignedOption(Options(arguments), "length");
+    if (!length) throw std::invalid_argument("length is required");
+    CheckSystem(truncate(path.c_str(), *length), "truncate");
+    return {};
+  }
+  if (operation == "readTextFile") {
+    RequireArguments(arguments, 2, attachments);
+    RequireEncoding(yyjson_arr_get_last(arguments));
+    const auto data = ReadBytes(path, 0, {}, canceled);
+    auto text = data.size ? std::string(static_cast<const char*>(GetMuonRpcBinaryData(data)), data.size) : std::string{};
+    RequireText(text);
+    return StringValue(std::move(text));
+  }
+  if (operation == "writeTextFile" || operation == "appendTextFile") {
+    RequireArguments(arguments, 3, attachments);
+    RequireEncoding(yyjson_arr_get_last(arguments));
+    auto* value = yyjson_arr_get(arguments, 1);
+    if (!yyjson_is_str(value) || !yyjson_get_len(value)) throw std::invalid_argument("data must be a non-empty string");
+    std::string_view text(yyjson_get_str(value), yyjson_get_len(value));
+    RequireText(text);
+    WriteBytes(path, text.data(), text.size(), {}, operation == "appendTextFile" ? O_APPEND : O_TRUNC, canceled);
+    return {};
+  }
+  throw std::invalid_argument("Unknown Android filesystem operation");
 }
 
 MuonAndroidFileRequest::MuonAndroidFileRequest(std::string directory, std::string operation, MuonAndroidWireMessage message)

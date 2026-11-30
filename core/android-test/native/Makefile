@@ -38,5 +38,5 @@ $(OUT)/wire-test: muon_android_wire_test.cpp $(WIRE) $(RUNTIME)/muon_android_wir
 clean:
 	rm -rf $(OUT)
 
-$(OUT)/files-test: muon_android_files_test.cpp $(RUNTIME)/muon_android_files.cpp $(RUNTIME)/muon_android_files.h $(WIRE) $(OUT)/yyjson.o
+$(OUT)/files-test: muon_android_files_test.cpp $(RUNTIME)/muon_android_utf.cpp $(RUNTIME)/muon_android_files.cpp $(RUNTIME)/muon_android_files.h $(WIRE) $(OUT)/yyjson.o
 	$(CXX) $(CXXFLAGS) -I$(RUNTIME) -I$(COMMON) -I../../../sdk/include -I$(YYJSON) $(filter %.cpp %.o,$^) -o $@

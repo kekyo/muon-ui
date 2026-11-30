@@ -22,11 +22,6 @@ import java.io.File;
 import java.io.FileDescriptor;
 import java.io.IOException;
 import java.io.InterruptedIOException;
-import java.nio.ByteBuffer;
-import java.nio.CharBuffer;
-import java.nio.charset.CharacterCodingException;
-import java.nio.charset.CodingErrorAction;
-import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Map;
@@ -89,7 +84,6 @@ final class MuonAndroidFilesystemService implements AutoCloseable {
         }
     }
 
-    private static final int MAXIMUM_READ_BYTES = 64 * 1024 * 1024;
     private static final int MAXIMUM_WATCHES = 16;
     private static final int COPY_BUFFER_BYTES = 64 * 1024;
     private static final int CREATE_FILE_MODE = 0666;
@@ -194,24 +188,6 @@ final class MuonAndroidFilesystemService implements AutoCloseable {
             @NonNull JSONArray arguments,
             @NonNull byte[][] attachments) throws Exception {
         switch (functionPath) {
-            case "muon.fs.readTextFile": {
-                requireArgumentCount(arguments, 2);
-                requireAttachmentCount(attachments, 0);
-                String path = requirePath(arguments, 0, "path");
-                requireUtf8Encoding(arguments, 1);
-                return () -> OperationResult.stringResult(readTextFile(path));
-            }
-            case "muon.fs.writeTextFile": {
-                requireArgumentCount(arguments, 3);
-                requireAttachmentCount(attachments, 0);
-                String path = requirePath(arguments, 0, "path");
-                String data = requireString(arguments, 1, "data");
-                requireUtf8Encoding(arguments, 2);
-                return () -> {
-                    writeTextFile(path, data, false);
-                    return OperationResult.voidResult();
-                };
-            }
             case "muon.fs.stat":
             case "muon.fs.lstat": {
                 requireArgumentCount(arguments, 1);
@@ -297,37 +273,6 @@ final class MuonAndroidFilesystemService implements AutoCloseable {
                 boolean overwrite = requireOptionalBoolean(options, "overwrite", true);
                 return () -> {
                     copyFile(source, destination, overwrite);
-                    return OperationResult.voidResult();
-                };
-            }
-            case "muon.fs.appendFile": {
-                requireArgumentCount(arguments, 2);
-                byte[] data = requireBinary(arguments, 1, attachments);
-                String path = requirePath(arguments, 0, "path");
-                return () -> {
-                    appendFile(path, data);
-                    return OperationResult.voidResult();
-                };
-            }
-            case "muon.fs.appendTextFile": {
-                requireArgumentCount(arguments, 3);
-                requireAttachmentCount(attachments, 0);
-                String path = requirePath(arguments, 0, "path");
-                String data = requireString(arguments, 1, "data");
-                requireUtf8Encoding(arguments, 2);
-                return () -> {
-                    writeTextFile(path, data, true);
-                    return OperationResult.voidResult();
-                };
-            }
-            case "muon.fs.truncate": {
-                requireArgumentCount(arguments, 2);
-                requireAttachmentCount(attachments, 0);
-                String path = requirePath(arguments, 0, "path");
-                JSONObject options = requireObject(arguments, 1, "options");
-                long length = requireUnsignedLong(options, "length", true, 0);
-                return () -> {
-                    truncate(path, length);
                     return OperationResult.voidResult();
                 };
             }
@@ -468,31 +413,6 @@ final class MuonAndroidFilesystemService implements AutoCloseable {
         }
     }
 
-    private static void requireUtf8Encoding(@NonNull JSONArray arguments, int index)
-            throws JSONException, IOException {
-        String encoding = requireString(arguments, index, "encoding");
-        if (!"utf8".equals(encoding) && !"utf-8".equals(encoding)) {
-            throw new IOException("encoding must be utf8 or utf-8");
-        }
-    }
-
-    @NonNull private static byte[] requireBinary(
-            @NonNull JSONArray arguments,
-            int index,
-            @NonNull byte[][] attachments) throws JSONException, IOException {
-        JSONObject descriptor = requireObject(arguments, index, "data");
-        int attachment = descriptor.getInt("attachment");
-        int byteLength = descriptor.getInt("byteLength");
-        if (attachment < 0
-                || attachment >= attachments.length
-                || attachments[attachment] == null
-                || attachments[attachment].length != byteLength
-                || attachments.length != 1) {
-            throw new IOException("Filesystem binary attachment is invalid");
-        }
-        return attachments[attachment];
-    }
-
     private static boolean requireOptionalBoolean(
             @NonNull JSONObject options,
             @NonNull String name,
@@ -507,91 +427,9 @@ final class MuonAndroidFilesystemService implements AutoCloseable {
         return (Boolean) value;
     }
 
-    private static long requireUnsignedLong(
-            @NonNull JSONObject options,
-            @NonNull String name,
-            boolean required,
-            long defaultValue) throws JSONException, IOException {
-        if (!options.has(name)) {
-            if (required) {
-                throw new IOException(name + " is required");
-            }
-            return defaultValue;
-        }
-        Object value = options.get(name);
-        if (!(value instanceof Number)) {
-            throw new IOException(name + " must be a non-negative safe integer");
-        }
-        double number = ((Number) value).doubleValue();
-        long integer = ((Number) value).longValue();
-        if (!Double.isFinite(number)
-                || number != integer
-                || integer < 0
-                || number > 9007199254740991.0) {
-            throw new IOException(name + " must be a non-negative safe integer");
-        }
-        return integer;
-    }
-
     private static void checkCanceled() throws InterruptedIOException {
         if (Thread.currentThread().isInterrupted()) {
             throw new InterruptedIOException("Filesystem operation was canceled");
-        }
-    }
-
-    @NonNull private static byte[] readFile(
-            @NonNull String path,
-            long position,
-            Long explicitLength,
-            int maximumBytes) throws Exception {
-        FileDescriptor descriptor = Os.open(
-                path, OsConstants.O_RDONLY | OsConstants.O_CLOEXEC, 0);
-        try {
-            StructStat stats = Os.fstat(descriptor);
-            long remaining = Math.max(0, stats.st_size - Math.min(position, stats.st_size));
-            long requested = explicitLength == null
-                    ? remaining
-                    : Math.min(explicitLength, remaining);
-            if (explicitLength == null && requested > maximumBytes) {
-                throw new IOException(
-                        "Filesystem read exceeds the 67108864 byte Android limit");
-            }
-            byte[] result = new byte[(int) requested];
-            int offset = 0;
-            while (offset < result.length) {
-                checkCanceled();
-                int count = Os.pread(
-                        descriptor,
-                        result,
-                        offset,
-                        result.length - offset,
-                        position + offset);
-                if (count <= 0) {
-                    break;
-                }
-                offset += count;
-            }
-            return offset == result.length ? result : Arrays.copyOf(result, offset);
-        } finally {
-            Os.close(descriptor);
-        }
-    }
-
-    private static void writeFile(
-            @NonNull String path,
-            @NonNull byte[] data,
-            @NonNull JSONObject options) throws Exception {
-        boolean hasPosition = options.has("position");
-        long position = requireUnsignedLong(options, "position", false, 0);
-        int flags = OsConstants.O_WRONLY | OsConstants.O_CREAT | OsConstants.O_CLOEXEC;
-        if (!hasPosition) {
-            flags |= OsConstants.O_TRUNC;
-        }
-        FileDescriptor descriptor = Os.open(path, flags, CREATE_FILE_MODE);
-        try {
-            writeBytes(descriptor, data, hasPosition ? position : null);
-        } finally {
-            Os.close(descriptor);
         }
     }
 
@@ -614,47 +452,6 @@ final class MuonAndroidFilesystemService implements AutoCloseable {
                 throw new IOException("Filesystem write made no progress");
             }
             offset += count;
-        }
-    }
-
-    @NonNull private static String readTextFile(@NonNull String path) throws Exception {
-        byte[] data = readFile(path, 0, null, MAXIMUM_READ_BYTES);
-        for (byte value : data) {
-            if (value == 0) {
-                throw new IOException("Text file must not contain NUL bytes");
-            }
-        }
-        try {
-            return StandardCharsets.UTF_8.newDecoder()
-                    .onMalformedInput(CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(CodingErrorAction.REPORT)
-                    .decode(ByteBuffer.wrap(data))
-                    .toString();
-        } catch (CharacterCodingException error) {
-            throw new IOException("Text file must contain valid UTF-8", error);
-        }
-    }
-
-    private static void writeTextFile(
-            @NonNull String path,
-            @NonNull String data,
-            boolean append) throws Exception {
-        validateNoNul(data, "data");
-        byte[] bytes;
-        try {
-            ByteBuffer encoded = StandardCharsets.UTF_8.newEncoder()
-                    .onMalformedInput(CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(CodingErrorAction.REPORT)
-                    .encode(CharBuffer.wrap(data));
-            bytes = new byte[encoded.remaining()];
-            encoded.get(bytes);
-        } catch (CharacterCodingException error) {
-            throw new IOException("Text data must contain valid Unicode", error);
-        }
-        if (append) {
-            appendFile(path, bytes);
-        } else {
-            writeFile(path, bytes, new JSONObject());
         }
     }
 
@@ -863,32 +660,6 @@ final class MuonAndroidFilesystemService implements AutoCloseable {
             }
         } finally {
             Os.close(sourceDescriptor);
-        }
-    }
-
-    private static void appendFile(@NonNull String path, @NonNull byte[] data)
-            throws Exception {
-        FileDescriptor descriptor = Os.open(
-                path,
-                OsConstants.O_WRONLY
-                        | OsConstants.O_CREAT
-                        | OsConstants.O_APPEND
-                        | OsConstants.O_CLOEXEC,
-                CREATE_FILE_MODE);
-        try {
-            writeBytes(descriptor, data, null);
-        } finally {
-            Os.close(descriptor);
-        }
-    }
-
-    private static void truncate(@NonNull String path, long length) throws Exception {
-        FileDescriptor descriptor = Os.open(
-                path, OsConstants.O_WRONLY | OsConstants.O_CLOEXEC, 0);
-        try {
-            Os.ftruncate(descriptor, length);
-        } finally {
-            Os.close(descriptor);
         }
     }
 

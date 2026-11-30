@@ -89,13 +89,21 @@ public final class MuonFilesystemTest {
                           const first = capture(muon.fs.writeFile(root + '/one', data, options));
                           void capture(muon.fs.writeFile(root + '/two', data));
                           const third = capture(muon.fs.writeFile(root + '/queued', data, options));
+                          const watch = capture(muon.fs.watch(root, () => {}, options));
+                          // Round trips on the owner Looper let the watch reserve its slot and queue registration.
+                          await muon.environments.getProcessId();
                           await muon.environments.getProcessId();
                           globalThis.abortWrites = async () => {
                             controller.abort();
-                            const result = [await first, await third];
-                            void capture(muon.fs.writeFile(root + '/queued', data));
-                            await muon.environments.getProcessId();
+                            const result = [await first, await third, await watch];
                             muonAndroidTest.postMessage(result.join(','));
+                          };
+                          globalThis.queueBeforeReload = async () => {
+                            void capture(muon.fs.writeFile(root + '/queued', data));
+                            void capture(muon.fs.watch(root, () => {}));
+                            await muon.environments.getProcessId();
+                            await muon.environments.getProcessId();
+                            muonAndroidTest.postMessage('queued');
                           };
                           muonAndroidTest.postMessage('submitted');
                         })().catch(e => muonAndroidTest.postMessage(String(e)));
@@ -105,11 +113,18 @@ public final class MuonFilesystemTest {
                 assertEquals("submitted", activity.get().awaitTestMessage(30, TimeUnit.SECONDS));
                 // Both writers have entered the kernel. Neither worker can start the queued call.
                 for (FileDescriptor reader : readers) waitReadable(reader);
+                assertEquals(1, activity.get().getActiveFilesystemWatchCountForTest());
                 scenario.onActivity(current -> current.getWebViewForTest().evaluateJavascript("void abortWrites()", null));
-                assertEquals("AbortError,AbortError", activity.get().awaitTestMessage(30, TimeUnit.SECONDS));
+                assertEquals("AbortError,AbortError,AbortError", activity.get().awaitTestMessage(30, TimeUnit.SECONDS));
+                assertEquals("Abort releases the slot before either worker is available", 0,
+                        activity.get().getActiveFilesystemWatchCountForTest());
+                scenario.onActivity(current -> current.getWebViewForTest().evaluateJavascript("void queueBeforeReload()", null));
+                assertEquals("queued", activity.get().awaitTestMessage(30, TimeUnit.SECONDS));
+                assertEquals(1, activity.get().getActiveFilesystemWatchCountForTest());
                 scenario.recreate();
                 scenario.onActivity(activity::set);
                 assertTrue(activity.get().awaitPageReadyForTest(30, TimeUnit.SECONDS));
+                assertEquals(0, activity.get().getActiveFilesystemWatchCountForTest());
                 byte[] buffer = new byte[65536];
                 for (FileDescriptor reader : readers) {
                     int total = 0, count;

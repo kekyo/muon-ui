@@ -20,7 +20,7 @@ struct MuonAndroidPageWatches;
 std::shared_ptr<MuonAndroidPageWatches> CreateMuonAndroidPageWatches(
     std::shared_ptr<cardio::dispatcher_host_android_auto> dispatcher, std::function<void(std::function<void()>)> submit);
 
-/** Handles an authorized acquire, next or release request.
+/** Handles an authorized acquire, start, next or release request.
  * @param watches Registry for this document.
  * @param directory App files directory for resolving relative paths.
  * @param request Common RPC identity and capability.

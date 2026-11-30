@@ -61,7 +61,7 @@ static std::optional<FileState> Inspect(int fd, const char* name) {
       info.st_mtim.tv_sec, info.st_mtim.tv_nsec, info.st_ctim.tv_sec, info.st_ctim.tv_nsec};
 }
 
-static FileSnapshot Snapshot(const std::filesystem::path& path) {
+static FileSnapshot Snapshot(const std::filesystem::path& path, const cardio::cancellation& cancel) {
   FileSnapshot state{Inspect(AT_FDCWD, path.c_str()), {}};
   if (!state.root || !S_ISDIR(state.root->mode)) return state;
   const auto close_dir = [](DIR* directory) { closedir(directory); };
@@ -72,6 +72,7 @@ static FileSnapshot Snapshot(const std::filesystem::path& path) {
     Fail("Open watched directory");
   }
   for (;;) {
+    cancel.throw_if_cancellation_requested();
     errno = 0;
     const auto* entry = readdir(directory.get());
     if (!entry) {
@@ -108,7 +109,7 @@ static void BindTarget(MuonAndroidFileWatch& watch, bool require_existing) {
   ReplaceDescriptor(watch.fd, watch.target, descriptor);
 }
 
-std::shared_ptr<MuonAndroidFileWatch> OpenMuonAndroidFileWatch(const std::string& path) {
+std::shared_ptr<MuonAndroidFileWatch> OpenMuonAndroidFileWatch(const std::string& path, const cardio::cancellation& cancel) {
   auto watch = std::make_shared<MuonAndroidFileWatch>();
   watch->path = path;
   while (watch->path.has_relative_path() && !watch->path.has_filename()) watch->path = watch->path.parent_path();
@@ -119,7 +120,7 @@ std::shared_ptr<MuonAndroidFileWatch> OpenMuonAndroidFileWatch(const std::string
   if (watch->fd < 0) Fail("Create filesystem watch");
   BindParent(*watch);
   BindTarget(*watch, true);
-  watch->snapshot = Snapshot(watch->path);
+  watch->snapshot = Snapshot(watch->path, cancel);
   return watch;
 }
 
@@ -136,10 +137,11 @@ static void Diff(std::vector<MuonAndroidFileWatchEvent>& events, const std::opti
   events.push_back({replaced ? "rename" : "change", name});
 }
 
-static void Reconcile(MuonAndroidFileWatch& watch, std::vector<MuonAndroidFileWatchEvent>& events) {
+static void Reconcile(MuonAndroidFileWatch& watch, std::vector<MuonAndroidFileWatchEvent>& events,
+                      const cardio::cancellation& cancel) {
   BindParent(watch);
   BindTarget(watch, false);
-  auto next = Snapshot(watch.path);
+  auto next = Snapshot(watch.path, cancel);
   Diff(events, {}, watch.snapshot.root, next.root);
   for (const auto& [name, before] : watch.snapshot.children) {
     const auto found = next.children.find(name);
@@ -152,7 +154,8 @@ static void Reconcile(MuonAndroidFileWatch& watch, std::vector<MuonAndroidFileWa
   watch.snapshot = std::move(next);
 }
 
-std::vector<MuonAndroidFileWatchEvent> ReadMuonAndroidFileWatch(const std::shared_ptr<MuonAndroidFileWatch>& watch) {
+std::vector<MuonAndroidFileWatchEvent> ReadMuonAndroidFileWatch(const std::shared_ptr<MuonAndroidFileWatch>& watch,
+                                                              const cardio::cancellation& cancel) {
   alignas(inotify_event) std::array<char, 64 * 1024> buffer;
   ssize_t count;
   do { count = read(watch->fd, buffer.data(), buffer.size()); } while (count < 0 && errno == EINTR);
@@ -189,7 +192,7 @@ std::vector<MuonAndroidFileWatchEvent> ReadMuonAndroidFileWatch(const std::share
     }
   }
   if (reconcile) {
-    Reconcile(*watch, events);
+    Reconcile(*watch, events, cancel);
   } else if (!events.empty()) {
     watch->snapshot.root = Inspect(AT_FDCWD, watch->path.c_str());
     for (const auto& name : dirty) {

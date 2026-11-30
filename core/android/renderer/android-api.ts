@@ -857,14 +857,10 @@ const createMuonAndroidFsApi = (
       if (signal !== undefined && Boolean(signal.aborted)) {
         throw createAbortReason(signal);
       }
-      // Acquiring without cancellation lets us release the token even when the
-      // caller aborts while Android is registering the path.
+      // Reserve the slot on the owner Looper so we can release it even when
+      // cancellation races the reply carrying its token.
       const lease = await parseNativeJson<{ token: string }>(
-        call(
-          'watch',
-          [{ operation: 'acquire', path: validatedPath }],
-          undefined
-        )
+        call('watch', [{ operation: 'acquire' }], undefined)
       );
       if (typeof lease.token !== 'string' || lease.token.length === 0) {
         throw new TypeError('Android filesystem watcher lease is invalid');
@@ -888,6 +884,17 @@ const createMuonAndroidFsApi = (
         }
         await closing;
       };
+      try {
+        await call(
+          'watch',
+          [{ operation: 'start', path: validatedPath, token }],
+          options
+        );
+      } catch (error) {
+        await close();
+        if (signal?.aborted) throw createAbortReason(signal);
+        throw error;
+      }
       signal?.addEventListener('abort', close, { once: true });
       if (signal?.aborted) {
         await close();

@@ -254,6 +254,67 @@ describe('muon Android API metadata', () => {
     expect(call).not.toHaveBeenCalled();
   });
 
+  it('releases an aborted filesystem watch while its initial scan is still queued', async () => {
+    const controller = new AbortController();
+    let markQueued!: () => void;
+    const queued = new Promise<void>((resolve) => {
+      markQueued = resolve;
+    });
+    let resume!: () => void;
+    let released = false;
+    const client: MuonWebViewRpcClient = {
+      call: async (_capability, _path, args, options) => {
+        const request = args[0] as Record<string, unknown>;
+        if (request.path) {
+          markQueued();
+          await new Promise<void>((resolve, reject) => {
+            resume = resolve;
+            options?.signal?.addEventListener('abort', () =>
+              reject(
+                new DOMException('The operation was aborted', 'AbortError')
+              )
+            );
+          });
+        }
+        if (request.operation === 'acquire') return '{"token":"watch-slot"}';
+        if (request.operation === 'release') released = true;
+        return '{}';
+      },
+      dispose: () => {},
+      getPendingCallCount: () => 0,
+    };
+    const api = createMuonAndroidSimpleApi(client, {
+      'muon.browser': '',
+      'muon.environments': '',
+      'muon.fs': 'fs-capability',
+      'muon.services': '',
+      'muon.android.systemBars': '',
+      'muon.android.settings': '',
+      'muon.android.notifications': '',
+      'muon.notifications': '',
+    });
+    let failure: unknown;
+    const watch = async () => {
+      try {
+        await api.fs.watch('/data', () => {}, { signal: controller.signal });
+      } catch (error) {
+        failure = error;
+      }
+    };
+    const settled = watch();
+    try {
+      await queued;
+      controller.abort();
+      // Let all RPC continuations run while the file executor is still occupied.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(failure).toBe(controller.signal.reason);
+      expect(released).toBe(true);
+    } finally {
+      resume();
+      await settled;
+    }
+  });
+
   it('waits for filesystem events without idle traffic and closes inside a listener', async () => {
     vi.useFakeTimers();
     try {
@@ -268,10 +329,13 @@ describe('muon Android API metadata', () => {
           const request = arguments_[0] as Readonly<Record<string, unknown>>;
           operations.push(request.operation);
           if (request.operation === 'acquire') {
-            expect(request.path).toBe('/data');
             return '{"token":"watch-token"}';
           }
           expect(request.token).toBe('watch-token');
+          if (request.operation === 'start') {
+            expect(request.path).toBe('/data');
+            return '{}';
+          }
           if (request.operation === 'next') return await waiting;
           if (request.operation === 'release') return '{"released":true}';
           throw new Error('Unexpected filesystem watch operation');
@@ -304,7 +368,7 @@ describe('muon Android API metadata', () => {
         finished();
       });
       await vi.advanceTimersByTimeAsync(1000);
-      expect(operations).toEqual(['acquire', 'next']);
+      expect(operations).toEqual(['acquire', 'start', 'next']);
       deliver(
         JSON.stringify({
           events: [
@@ -317,7 +381,7 @@ describe('muon Android API metadata', () => {
       await delivered;
       await watcher.close();
       expect(observed).toEqual(['throws', 'value.txt']);
-      expect(operations).toEqual(['acquire', 'next', 'release']);
+      expect(operations).toEqual(['acquire', 'start', 'next', 'release']);
     } finally {
       vi.useRealTimers();
     }

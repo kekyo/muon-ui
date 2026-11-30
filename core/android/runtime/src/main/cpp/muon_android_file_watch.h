@@ -21,9 +21,10 @@ struct MuonAndroidFileWatchEvent {
 
 /** Registers kernel watches before collecting the initial state, on the file executor.
  * @param path Resolved path of an existing file, symlink or directory.
+ * @param cancel Cancellation checked while enumerating the initial directory.
  * @return A watch that remains bound to this name across deletion and replacement.
  * @throws std::system_error If the initial path cannot be watched. */
-std::shared_ptr<MuonAndroidFileWatch> OpenMuonAndroidFileWatch(const std::string& path);
+std::shared_ptr<MuonAndroidFileWatch> OpenMuonAndroidFileWatch(const std::string& path, const cardio::cancellation& cancel = {});
 
 /** Waits on the owning cardio dispatcher while keeping the kernel descriptor alive.
  * @param watch Registered watch.
@@ -34,6 +35,8 @@ cardio::promise<void> WaitMuonAndroidFileWatch(std::shared_ptr<MuonAndroidFileWa
 
 /** Consumes a batch of kernel events and reconciles lost events on the file executor.
  * @param watch Registered watch with no other concurrent reader.
+ * @param cancel Cancellation checked while rescanning a directory after a change.
  * @return Page events, possibly empty for unrelated changes in the parent.
  * @throws std::system_error If the watch can no longer track its pathname. */
-std::vector<MuonAndroidFileWatchEvent> ReadMuonAndroidFileWatch(const std::shared_ptr<MuonAndroidFileWatch>& watch);
+std::vector<MuonAndroidFileWatchEvent> ReadMuonAndroidFileWatch(const std::shared_ptr<MuonAndroidFileWatch>& watch,
+                                                              const cardio::cancellation& cancel = {});

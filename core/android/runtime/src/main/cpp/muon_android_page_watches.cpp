@@ -12,6 +12,7 @@
 
 struct PendingWatchCall {
   cardio::cancellation_source cancel;
+  std::string starting_token;
 };
 
 struct PageWatchLease {
@@ -42,7 +43,11 @@ size_t CountMuonAndroidPageWatches(const std::shared_ptr<MuonAndroidPageWatches>
 void CancelMuonAndroidPageWatch(const std::shared_ptr<MuonAndroidPageWatches>& state, uint32_t id) {
   if (!state) return;
   auto removed = state->calls.extract(id);
-  if (removed) removed.mapped()->cancel.cancel();
+  if (removed) {
+    const auto& call = removed.mapped();
+    if (!call->starting_token.empty()) state->leases.erase(call->starting_token);
+    call->cancel.cancel();
+  }
 }
 
 void CloseMuonAndroidPageWatches(const std::shared_ptr<MuonAndroidPageWatches>& state) {
@@ -91,21 +96,23 @@ static void Reply(const MuonRpcHostCompletion& complete, MuonRpcCallResult& resu
 }
 
 static cardio::promise<void> RunWatch(std::shared_ptr<MuonAndroidPageWatches> state,
-    std::shared_ptr<PageWatchLease> lease, std::shared_ptr<PendingWatchCall> call, std::string token,
+    std::shared_ptr<PageWatchLease> lease, std::shared_ptr<PendingWatchCall> call,
     std::string path, MuonRpcCallResult result, MuonRpcHostCompletion complete) {
-  const bool acquire = !path.empty();
+  const bool starting = !path.empty();
   const auto cancel = call->cancel.get_cancellation();
   std::string json;
   try {
-    if (acquire) {
-      auto ready = OnFileWorker(*state, cancel, [path] { return OpenMuonAndroidFileWatch(path); });
-      lease->watch = co_await ready;
-      json = "{\"token\":\"" + token + "\"}";
+    if (starting) {
+      auto ready = OnFileWorker(*state, cancel, [path, cancel] { return OpenMuonAndroidFileWatch(path, cancel); });
+      auto watch = co_await ready;
+      cancel.throw_if_cancellation_requested();
+      lease->watch = std::move(watch);
+      json = "{}";
     } else {
       while (true) {
         co_await WaitMuonAndroidFileWatch(lease->watch, cancel);
         if (cancel.is_cancellation_requested()) break;
-        auto ready = OnFileWorker(*state, cancel, [watch = lease->watch] { return ReadMuonAndroidFileWatch(watch); });
+        auto ready = OnFileWorker(*state, cancel, [watch = lease->watch, cancel] { return ReadMuonAndroidFileWatch(watch, cancel); });
         auto events = co_await ready;
         if (cancel.is_cancellation_requested()) break;
         if (!events.empty()) {
@@ -119,7 +126,7 @@ static cardio::promise<void> RunWatch(std::shared_ptr<MuonAndroidPageWatches> st
   }
   lease->waiting.reset();
   if (cancel.is_cancellation_requested() || !result.error_message.empty()) {
-    if (acquire) state->leases.erase(token);
+    if (starting) state->leases.erase(call->starting_token);
     if (result.error_message.empty()) result.error_message = "Android filesystem watcher was closed";
   }
   const auto found = state->calls.find(result.call_id);
@@ -146,27 +153,32 @@ void InvokeMuonAndroidPageWatch(const std::shared_ptr<MuonAndroidPageWatches>& s
     std::string path;
     if (operation == "acquire") {
       if (state->leases.size() >= 16) throw std::runtime_error("Android filesystem watcher limit is 16 per WebView");
-      path = ResolveMuonAndroidFilePath(directory, yyjson_obj_get(options, "path"));
       token = std::to_string(state->next++);
-      lease = std::make_shared<PageWatchLease>();
-      state->leases.emplace(token, lease);
+      state->leases.emplace(token, std::make_shared<PageWatchLease>());
+      Reply(complete, result, "{\"token\":\"" + token + "\"}");
+      return;
     } else if (operation == "release") {
       auto removed = state->leases.extract(token);
       if (removed && removed.mapped()->waiting) removed.mapped()->waiting->cancel.cancel();
       Reply(complete, result, "{}");
       return;
-    } else if (operation == "next") {
+    } else if (operation == "start" || operation == "next") {
       const auto entry = state->leases.find(token);
-      if (entry == state->leases.end() || !entry->second->watch) throw std::invalid_argument("Unknown filesystem watcher");
+      if (entry == state->leases.end()) throw std::invalid_argument("Unknown filesystem watcher");
       lease = entry->second;
       if (lease->waiting) throw std::invalid_argument("A filesystem watch call is already waiting");
+      if (operation == "start") {
+        if (lease->watch) throw std::invalid_argument("Filesystem watcher is already started");
+        path = ResolveMuonAndroidFilePath(directory, yyjson_obj_get(options, "path"));
+      } else if (!lease->watch) throw std::invalid_argument("Filesystem watcher has not started");
     } else throw std::invalid_argument("Unknown filesystem watch operation");
     CancelMuonAndroidPageWatch(state, request.call_id);
     auto call = std::make_shared<PendingWatchCall>();
+    if (operation == "start") call->starting_token = token;
     state->calls.emplace(request.call_id, call);
     lease->waiting = call;
     muon_internal::MuonCurrentDispatcherScope owner(state->dispatcher.get());
-    cardio::fire_and_forget(RunWatch(state, lease, call, std::move(token), std::move(path), std::move(result), std::move(complete)));
+    cardio::fire_and_forget(RunWatch(state, lease, call, std::move(path), std::move(result), std::move(complete)));
   } catch (const std::exception& error) {
     result.error_message = error.what();
     complete(result);

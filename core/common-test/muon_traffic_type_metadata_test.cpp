@@ -244,9 +244,22 @@ static bool RunTrafficRetvalSignatureAbiTest() {
                 "retval traffic signature did not use stack argument passing");
 }
 
+static bool RunScopedCallbackRejectionTest() {
+  const muon_type_descriptor void_type = {MUON_TYPE_VOID, nullptr};
+  const muon_function_signature signature = {
+      MUON_RENDERER_SCOPED_ARGS(0), nullptr, &void_type};
+  const muon_type_descriptor callback = {MUON_TYPE_FUNCTION, &signature};
+  MuonTypeMetadata converted;
+  std::string error;
+  return Expect(!ConvertMuonTypeDescriptor(&callback, false, &converted, &error) &&
+                    error.find("top-level plugin functions") != std::string::npos,
+                "a callback signature with a renderer token needs a diagnostic");
+}
+
 int main() {
   const auto passed = RunPrimitiveConversionTest() &&
                       RunNestedFunctionRoundtripTest() &&
+                      RunScopedCallbackRejectionTest() &&
                       RunUnsupportedTypeTest() &&
                       RunTrafficTypeMappingTest() &&
                       RunTrafficSignatureAbiTest() &&

@@ -55,6 +55,7 @@ enum class MuonPluginRuntimeStopState {
 
 struct MuonRegisteredFunction {
   MuonFunctionMetadata metadata;
+  bool renderer_scoped = false;
   muon_native_function function = nullptr;
   std::shared_ptr<MuonFunctionSignatureStorage> signature_storage;
   tra_ffic_function_ref function_ref = {};
@@ -1148,6 +1149,13 @@ static const muon_plugin_helpers kMuonPluginHelpers = {
     LogMuonPluginMessage,
 };
 
+static muon_function_signature GetMuonPluginJsSignature(
+    const muon_plugin_function_metadata& function) {
+  auto signature = function.signature;
+  signature.arg_count &= ~MUON_RENDERER_SCOPED_ARGS(0);
+  return signature;
+}
+
 static bool ValidateMuonPluginFunctionMetadata(
     const muon_plugin_function_metadata& source,
     std::string* error_message) {
@@ -1167,13 +1175,14 @@ static bool ValidateMuonPluginFunctionMetadata(
     return false;
   }
 
-  if (source.signature.arg_count > kMaxMuonPluginFunctionArgs) {
+  const auto signature = GetMuonPluginJsSignature(source);
+  if (signature.arg_count > kMaxMuonPluginFunctionArgs) {
     *error_message = "Function has too many arguments";
     return false;
   }
   std::vector<MuonTypeMetadata> arg_types;
   MuonTypeMetadata return_type;
-  return ConvertMuonFunctionSignature(source.signature, &arg_types,
+  return ConvertMuonFunctionSignature(signature, &arg_types,
                                        &return_type, error_message);
 }
 
@@ -2455,9 +2464,25 @@ static void InvokeMuonTrafficFunction(
     const tra_ffic_function_ref& function_ref,
     const MuonTypeMetadata& return_type,
     const MuonRpcOwner& owner,
+    const std::string& renderer_token,
     uint32_t call_id,
     MuonDecodedArguments decoded_args,
     MuonPluginRuntime::Completion completion) {
+  if (!renderer_token.empty()) {
+    // A page can close between accepting its RPC and entering the native function.
+    if (!impl->active_function_owners.contains(renderer_token)) {
+      decoded_args.ResetFunctionBorrows();
+      MuonRpcCallResult result;
+      result.owner = owner;
+      result.call_id = call_id;
+      result.success = false;
+      result.error_message = "Renderer context was released before the plugin call";
+      completion(result);
+      return;
+    }
+    decoded_args.values.insert(decoded_args.values.begin(),
+                               tra_ffic_value_string(renderer_token.c_str()));
+  }
   auto* state = new MuonTrafficCallState;
   state->completion = std::move(completion);
   state->impl = impl;
@@ -2604,8 +2629,11 @@ static bool RegisterMuonPluginMetadata(MuonPluginRuntimeImpl* impl,
           prepared_namespace.plugin_namespace;
       registered_function->metadata.js_name = js_name;
       registered_function->metadata.public_name = filter_name;
+      const auto js_signature = GetMuonPluginJsSignature(*source);
+      registered_function->renderer_scoped =
+          js_signature.arg_count != source->signature.arg_count;
       if (!ConvertMuonFunctionSignature(
-              source->signature, &registered_function->metadata.arg_types,
+              js_signature, &registered_function->metadata.arg_types,
               &registered_function->metadata.return_type, &error_message)) {
         LogMuonPluginRuntimeMessage(
             impl, MuonPluginRuntimeLogSource::Runtime,
@@ -2613,8 +2641,13 @@ static bool RegisterMuonPluginMetadata(MuonPluginRuntimeImpl* impl,
             "Skipping plugin function " + js_name + ": " + error_message);
         continue;
       }
+      auto native_args = registered_function->metadata.arg_types;
+      if (registered_function->renderer_scoped) {
+        native_args.insert(native_args.begin(),
+                           CreateMuonPrimitiveType(MUON_TYPE_STRING));
+      }
       registered_function->signature_storage = CreateSharedSignature(
-          registered_function->metadata.arg_types,
+          native_args,
           registered_function->metadata.return_type);
 
       tra_ffic_error error;
@@ -3213,7 +3246,8 @@ void MuonPluginRuntime::Invoke(const MuonRpcCallRequest& request,
     return;
   }
 
-  impl_->active_function_owners[CreateMuonFunctionOwnerId(request.owner)] = {
+  auto owner_token = CreateMuonFunctionOwnerId(request.owner);
+  impl_->active_function_owners[owner_token] = {
       request.owner.browser_id,
       request.owner.frame_id,
       request.owner.context_id,
@@ -3222,6 +3256,7 @@ void MuonPluginRuntime::Invoke(const MuonRpcCallRequest& request,
   auto argument_types = std::vector<MuonTypeMetadata>{};
   auto return_type = CreateMuonPrimitiveType(MUON_TYPE_VOID);
   MuonFunctionRetain proxy_retain;
+  std::string renderer_token;
   if (request.kind == MuonRpcCallKind::Plugin) {
     const auto function_iterator =
         impl_->functions_by_id.find(request.function_id);
@@ -3231,6 +3266,7 @@ void MuonPluginRuntime::Invoke(const MuonRpcCallRequest& request,
       return;
     }
     const auto* function = function_iterator->second;
+    if (function->renderer_scoped) renderer_token = std::move(owner_token);
     function_ref = function->function_ref;
     argument_types = function->metadata.arg_types;
     return_type = function->metadata.return_type;
@@ -3281,12 +3317,13 @@ void MuonPluginRuntime::Invoke(const MuonRpcCallRequest& request,
        function_ref,
        return_type,
        owner = request.owner,
+       renderer_token = std::move(renderer_token),
        call_id = request.call_id,
        decoded_args = std::move(decoded_args),
        completion]() mutable {
     InvokeMuonTrafficFunction(
-        impl, &impl->renderer_side, function_ref, return_type, owner, call_id,
-        std::move(decoded_args), std::move(completion));
+        impl, &impl->renderer_side, function_ref, return_type, owner,
+        renderer_token, call_id, std::move(decoded_args), std::move(completion));
   });
 }
 

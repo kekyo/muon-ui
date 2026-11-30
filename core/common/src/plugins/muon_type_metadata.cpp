@@ -75,6 +75,10 @@ static bool ConvertMuonTypeDescriptorWithDepth(
     return false;
   }
   const auto& signature = *source->function_signature;
+  if ((signature.arg_count & MUON_RENDERER_SCOPED_ARGS(0)) != 0) {
+    *error_message = "Only top-level plugin functions can request a renderer context";
+    return false;
+  }
   if (signature.arg_count > 0 && signature.arg_types == nullptr) {
     *error_message = "Function type argument table is null";
     return false;
@@ -112,6 +116,10 @@ bool ConvertMuonFunctionSignature(
     std::vector<MuonTypeMetadata>* arg_types,
     MuonTypeMetadata* return_type,
     std::string* error_message) {
+  if ((source.arg_count & MUON_RENDERER_SCOPED_ARGS(0)) != 0) {
+    *error_message = "Only top-level plugin functions can request a renderer context";
+    return false;
+  }
   if (source.arg_count > 0 && source.arg_types == nullptr) {
     *error_message = "Function argument type table is null";
     return false;

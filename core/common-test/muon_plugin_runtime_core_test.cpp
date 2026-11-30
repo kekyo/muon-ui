@@ -425,6 +425,12 @@ static bool RunPortablePluginRuntimeTest() {
 
 static int builtin_stop_count = 0;
 static std::string builtin_released_owner;
+static std::vector<std::string> observed_owners;
+
+static void ObserveOwner(muon_completion_func complete, const char* owner, int32_t value) {
+  observed_owners.emplace_back(owner);
+  complete(&value, nullptr);
+}
 
 static void StopBuiltin(muon_plugin_stop_completion completion, void* user_data) {
   ++builtin_stop_count;
@@ -439,8 +445,14 @@ static bool RunBuiltinLifecycleTest() {
   auto group = cardio::dispatcher_group(cardio::exit_condition::exit_by_manual);
   auto host = cardio::dispatcher_host(group);
   auto services = CreateRuntimeServices(&cardio::get_current_dispatcher(), std::this_thread::get_id());
-  static const muon_plugin_metadata metadata = {
-      beta_packaged_namespace_pointers, &StopBuiltin, &ReleaseBuiltinOwner};
+  static const muon_type_descriptor i32 = {MUON_TYPE_I32, nullptr};
+  static const muon_plugin_function_metadata observe = {
+      "observe", reinterpret_cast<muon_native_function>(&ObserveOwner),
+      {MUON_RENDERER_SCOPED_ARGS(1), &i32, &i32}, nullptr};
+  static const muon_plugin_function_metadata* const functions[] = {&observe, nullptr};
+  static const muon_plugin_namespace ns = {"muon.test.beta", nullptr, functions};
+  static const muon_plugin_namespace* const namespaces[] = {&ns, nullptr};
+  static const muon_plugin_metadata metadata = {namespaces, &StopBuiltin, &ReleaseBuiltinOwner};
   services.platform_adapter = std::make_shared<MuonPluginRuntimePlatformAdapter>();
   services.platform_adapter->shutdown = [] {};
   services.platform_adapter->initialize = [](
@@ -456,13 +468,29 @@ static bool RunBuiltinLifecycleTest() {
   auto runtime = std::make_shared<MuonPluginRuntime>(std::filesystem::path{},
       std::vector<MuonPluginRuntimeLoadEntry>{internal}, services);
   if (!Expect(runtime->IsReady(), runtime->GetStartupError())) return false;
+  if (!Expect(runtime->GetFunctions().size() == 1, "missing scoped plugin function")) return false;
   MuonRpcCallRequest request;
   request.owner = {7, "frame", 12};
   request.call_id = 1;
   request.function_id = runtime->GetFunctions().front().id;
+  MuonRpcValue value;
+  value.type = CreateMuonPrimitiveType(MUON_TYPE_I32);
+  value.i32_value = 42;
+  request.arguments = {value};
+  auto expired = request;
+  expired.owner.context_id++;
+  bool expired_call_rejected = false;
+  bool value_returned = false;
   auto stopped = false;
   auto timeout = StopAfterTimeout(&group);
-  runtime->Invoke(request, [&](const MuonRpcCallResult&) {
+  runtime->Invoke(expired, [&](const MuonRpcCallResult& result) {
+    expired_call_rejected = !result.success;
+  });
+  MuonRpcContextReleased expired_context;
+  expired_context.owner = expired.owner;
+  runtime->ReleaseFunctionContext(expired_context);
+  runtime->Invoke(request, [&](const MuonRpcCallResult& result) {
+    value_returned = result.success && result.value.i32_value == 42;
     MuonRpcContextReleased release;
     release.owner = request.owner;
     runtime->ReleaseFunctionContext(release);
@@ -470,6 +498,10 @@ static bool RunBuiltinLifecycleTest() {
   });
   host.park();
   return Expect(stopped, "builtin runtime did not stop") &&
+         Expect(value_returned, "the native function did not receive its declared argument") &&
+         Expect(expired_call_rejected, "a queued call ran after its owner's release") &&
+         Expect(observed_owners == std::vector<std::string>{builtin_released_owner},
+                "native registration did not match the released context") &&
          Expect(builtin_stop_count == 1, "builtin stop callback was not called exactly once") &&
          Expect(builtin_released_owner == CreateMuonRpcOwnerKey(request.owner),
                 "builtin did not receive its full renderer owner on release");

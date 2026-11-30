@@ -11,8 +11,11 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
+import android.content.Intent;
+
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
 
 import org.json.JSONObject;
 import org.json.JSONArray;
@@ -30,6 +33,34 @@ public final class MuonNativeRuntimeTest {
         scenario.onActivity(current -> diagnosticsJson.set(
                 current.getNativeRuntimeDiagnosticsForTest()));
         return new JSONObject(diagnosticsJson.get());
+    }
+
+    private static String pageWatchResult(ActivityScenario<MuonActivity> scenario, String expression)
+            throws Exception {
+        AtomicReference<MuonActivity> activity = new AtomicReference<>();
+        scenario.onActivity(activity::set);
+        assertTrue(activity.get().awaitPageReadyForTest(30, TimeUnit.SECONDS));
+        scenario.onActivity(current -> current.getWebViewForTest().evaluateJavascript(
+                "(async () => { try { const plugin = muon.test.functionLifetime;"
+                        + " muonAndroidTest.postMessage(JSON.stringify(" + expression + "));"
+                        + "} catch (error) { muonAndroidTest.postMessage(String(error)); } })()", null));
+        return activity.get().awaitTestMessage(30, TimeUnit.SECONDS);
+    }
+
+    @Test
+    public void closingOnePageRemovesOnlyItsPluginRegistration() throws Exception {
+        try (ActivityScenario<MuonActivity> first = ActivityScenario.launch(MuonActivity.class)) {
+            assertEquals("true", pageWatchResult(first, "await plugin.watchPage()"));
+            Intent anotherTask = new Intent(
+                    InstrumentationRegistry.getInstrumentation().getTargetContext(), MuonActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
+            try (ActivityScenario<MuonActivity> second = ActivityScenario.launch(anotherTask)) {
+                assertEquals("true", pageWatchResult(second, "await plugin.watchPage()"));
+                assertEquals("2", pageWatchResult(second, "await plugin.pageWatchCount()"));
+            }
+            assertEquals("1", pageWatchResult(first, "await plugin.pageWatchCount()"));
+            assertEquals("false", pageWatchResult(first, "await plugin.watchPage()"));
+        }
     }
 
     @Test

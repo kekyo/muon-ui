@@ -117,10 +117,6 @@ static const std::vector<std::string> kFilesystemFunctionPaths = {
 };
 
 static const std::vector<std::string> kPlatformFunctionPaths = {
-    "muon.android.accelerometer.getState",
-    "muon.android.accelerometer.start",
-    "muon.android.accelerometer.stop",
-    "muon.android.accelerometer.waitForChange",
     "muon.services.acquire",
     "muon.services.release",
     "muon.services.getState",
@@ -1495,11 +1491,8 @@ static bool InitializeHost(MuonAndroidRpcHost* state,
   }
   auto settings_policy = std::shared_ptr<MuonPluginPolicy>{};
   auto permissions_policy = std::shared_ptr<MuonPluginPolicy>{};
-  auto accelerometer_policy = std::shared_ptr<MuonPluginPolicy>{};
   if (!CreateBuiltinPolicy(state, state->permission_function_paths,
-                           &permissions_policy, error_message) ||
-      !CreateBuiltinPolicy(state, {"muon.android.accelerometer.getState", "muon.android.accelerometer.start", "muon.android.accelerometer.stop", "muon.android.accelerometer.waitForChange"},
-                           &accelerometer_policy, error_message)) {
+                           &permissions_policy, error_message)) {
     return false;
   }
   if (!CreateBuiltinPolicy(state,
@@ -1600,7 +1593,6 @@ static bool InitializeHost(MuonAndroidRpcHost* state,
       !add_policy("system-bars-capability", system_bars_policy) ||
       !add_policy("settings-capability", settings_policy) ||
       !add_policy("permissions-capability", permissions_policy) ||
-      !add_policy("accelerometer-capability", accelerometer_policy) ||
       (state->notifications_enabled &&
        (!add_policy("android-notifications-capability", notification_policy) ||
         !add_policy("notifications-capability", common_notification_policy))) ||

@@ -12,11 +12,6 @@ import {
   type MuonServicesApi,
 } from '../../common/renderer/services.ts';
 
-import {
-  createMuonAndroidAccelerometerApi,
-  type MuonAndroidAccelerometerApi,
-} from './accelerometer-api.js';
-export * from './accelerometer-api.js';
 import type { MuonWebViewRpcClient } from './webview-rpc.js';
 import {
   createMuonAndroidSystemBarsApi,
@@ -47,8 +42,6 @@ export {
 
 /** Capability ids assigned to Android built-in namespaces. */
 export interface MuonAndroidCapabilityIds {
-  /** Capability for foreground accelerometer readings. */
-  readonly 'muon.android.accelerometer': string;
   /** Capability for document-owned service references. */
   readonly 'muon.services': string;
   /** Capability for browser operations. */
@@ -400,8 +393,6 @@ export interface MuonAndroidSimpleApi {
   readonly notifications: MuonNotificationsApi;
   /** Android-specific operations available in this runtime. */
   readonly android: {
-    /** Page-owned foreground measurements. */
-    readonly accelerometer: MuonAndroidAccelerometerApi;
     /** System bar visibility and state. */
     readonly systemBars: MuonAndroidSystemBarsApi;
     /** App-scoped operating-system settings. */
@@ -1159,10 +1150,6 @@ export const createMuonAndroidSimpleApi = (
         )
     ),
     android: Object.freeze({
-      accelerometer: createMuonAndroidAccelerometerApi(
-        client,
-        capabilityIds['muon.android.accelerometer']
-      ),
       settings: createMuonAndroidSettingsApi(
         client,
         capabilityIds['muon.android.settings']

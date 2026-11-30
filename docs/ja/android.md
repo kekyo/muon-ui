@@ -131,8 +131,6 @@ npx muon build --target android --assets ./dist
 
 位置情報には `navigator.geolocation` を使います。`android.permissions` に `android.permission.ACCESS_COARSE_LOCATION` を指定し、精密な位置が必要なアプリでは `android.permission.ACCESS_FINE_LOCATION` も指定します。利用者が画面で位置情報を要求した時点で Android の許可画面が開きます。
 
-加速度を使うページには `muon.android.accelerometer` の操作を許可します。`start()` は重力を含む加速度を約 100 ミリ秒間隔で要求します。実際の間隔は端末によって異なります。`waitForChange(revision)` は次の状態変化か測定値を返し、`getState()` では最新の状態を読めます。測定時刻と受信時刻の単位は、端末起動からのマイクロ秒です。ホーム画面に移ると測定は一時停止し、アプリに戻ると再開します。`stop()` を呼ぶかページを閉じると購読が終了します。[Android の加速度センサー](https://developer.android.com/develop/sensors-and-location/sensors/sensors_motion)
-
 Muon APIはアプリのJavaScriptより先に初期化されます。独自adapterのimportは不要です。simpleモードでTypeScriptから使う例を示します。
 
 ```ts

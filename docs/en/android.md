@@ -131,8 +131,6 @@ If the site uses a private certificate authority, set `android.web.certificateAu
 
 For `navigator.geolocation`, declare `android.permission.ACCESS_COARSE_LOCATION` and, if precise location is required, `android.permission.ACCESS_FINE_LOCATION`. Android prompts when the foreground page requests location.
 
-Allow `muon.android.accelerometer` methods for foreground motion. `start()` requests gravity-inclusive samples at an interval of 100 ms. Actual intervals depend on the device. `waitForChange(revision)` returns the next state change or sample, and `getState()` reads the latest snapshot. Both measurement and receipt timestamps use microseconds since boot. Acquisition suspends while the Activity is paused and resumes on return. `stop()` or navigating away releases the document's registration. [Android motion sensors](https://developer.android.com/develop/sensors-and-location/sensors/sensors_motion).
-
 Muon APIs initialize before your application JavaScript. No custom adapter import is needed. In simple mode:
 
 ```ts

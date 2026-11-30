@@ -90,10 +90,6 @@ export const notificationFunctionNames = [
 
 /** Fully-qualified built-in function paths implemented by the Android backend. */
 export const muonAndroidBuiltinFunctionPaths = [
-  'muon.android.accelerometer.getState',
-  'muon.android.accelerometer.start',
-  'muon.android.accelerometer.stop',
-  'muon.android.accelerometer.waitForChange',
   ...browserFunctionNames.map((name) => `muon.browser.${name}` as const),
   ...environmentFunctionNames.map(
     (name) => `muon.environments.${name}` as const

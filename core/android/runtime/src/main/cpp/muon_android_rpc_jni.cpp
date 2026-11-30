@@ -1738,6 +1738,11 @@ static void DispatchWireCall(MuonAndroidRpcHost* state, MuonAndroidWireMessage& 
         return;
       }
     }
+  } else if (has_route && IsMuonAndroidNativeEnvironmentCall(request.capability.function_path)) {
+    if (yyjson_arr_size(arguments) != 0) {
+      SendWireFailure(state, message.call_id, request.capability.function_path + " does not accept arguments");
+      return;
+    }
   } else {
     // Only Android SDK operations need the JSON argument array and its indexed payloads.
     size_t length = 0;

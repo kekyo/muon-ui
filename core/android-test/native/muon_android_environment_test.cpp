@@ -34,10 +34,6 @@ int main() {
   call.function_id = 1;
   call.capability.id = "environment";
   call.capability.function_path = path;
-  MuonRpcValue args;
-  args.type = CreateMuonPrimitiveType(MUON_TYPE_STRING);
-  args.string_value = "[]";
-  call.arguments.push_back(args);
   if (!host->DispatchCall(call) || results.size() != 1 || !results[0].success ||
       results[0].value.type.type != MUON_TYPE_U32 ||
       results[0].value.u32_value != static_cast<uint32_t>(getpid())) {
@@ -45,7 +41,10 @@ int main() {
     return 1;
   }
   call.call_id++;
-  call.arguments.front().string_value = "[123]";
+  MuonRpcValue extra;
+  extra.type = CreateMuonPrimitiveType(MUON_TYPE_I32);
+  extra.i32_value = 123;
+  call.arguments.push_back(extra);
   if (!host->DispatchCall(call) || results.size() != 2 || results[1].success) {
     std::cerr << "Unexpected getProcessId argument accepted\n";
     return 1;

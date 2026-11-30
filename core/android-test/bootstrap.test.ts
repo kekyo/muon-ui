@@ -4,6 +4,72 @@ import { muonAndroidBuiltinFunctionPaths } from '../android/renderer/android-api
 import type { MuonWebViewJavaScriptBridge } from '../android/renderer/webview-rpc.js';
 
 describe('packaged Android renderer', () => {
+  it('dispatches a resource grant to the package that registered the target', async () => {
+    const sent: string[] = [];
+    const bridge: MuonWebViewJavaScriptBridge = {
+      onmessage: null,
+      postMessage: (m) => {
+        sent.push(String(m));
+      },
+    };
+    const target: Record<PropertyKey, unknown> = {};
+    const namespace = 'muon.permissions.attachments';
+    const dispose = bootstrapMuonAndroid(
+      bridge,
+      {
+        version: 1,
+        contextId: 1,
+        mode: 'simple',
+        builtinFunctions: [],
+        namespaces: [
+          { namespace, setupScript: '', allowedFunctions: ['request'] },
+        ],
+        functions: [
+          {
+            id: 7,
+            namespace,
+            capabilityId: 'fixture-cap',
+            name: 'request',
+            publicName: 'request',
+            args: [{ type: 'string' }],
+            returnType: { type: 'string' },
+          },
+        ],
+      },
+      target
+    );
+    const api = (
+      target.muon as {
+        permissions: {
+          request(target: { id: string; resourceId: string }): Promise<string>;
+        };
+      }
+    ).permissions;
+    expect(Object.keys(api)).toEqual(['request']);
+    await expect(
+      api.request({ id: 'attachments', resourceId: '' })
+    ).rejects.toThrow();
+    const reply = api.request({
+      id: 'attachments',
+      resourceId: 'second-connection',
+    });
+    const call = JSON.parse(sent[0]!);
+    expect(call.capabilityId).toBe('fixture-cap');
+    expect(call.functionPath).toBe(namespace + '.request');
+    expect(call.arguments).toEqual(['second-connection']);
+    bridge.onmessage?.({
+      data: JSON.stringify({
+        version: 1,
+        type: 'result',
+        callId: call.callId,
+        success: true,
+        valueType: 'string',
+        value: 'granted',
+      }),
+    });
+    await expect(reply).resolves.toBe('granted');
+    dispose();
+  });
   it('dispatches a permission request only for the published target', async () => {
     const sent: string[] = [];
     const bridge: MuonWebViewJavaScriptBridge = {

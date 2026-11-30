@@ -3,12 +3,14 @@
 // Under MIT.
 // https://github.com/kekyo/muon-ui
 
-import { createMuonPermissionsApi } from './permissions.ts';
 import {
   createMuonAndroidSimpleApi,
   muonAndroidBuiltinFunctionPaths,
 } from './android-api.js';
-import { installMuonAndroidNativePluginApi } from './native-plugin-api.js';
+import {
+  createMuonAndroidPagePermissions,
+  installMuonAndroidNativePluginApi,
+} from './native-plugin-api.js';
 import type { MuonAndroidRendererMetadata } from './native-plugin-metadata.js';
 import {
   createMuonWebViewRpcClient,
@@ -104,11 +106,7 @@ export const bootstrapMuonAndroid = (
   });
   const allowed = new Set(metadata.builtinFunctions);
   const builtin = selectAllowedFunctions(api, 'muon', allowed);
-  const permissions = createMuonPermissionsApi(
-    metadata.builtinFunctions,
-    async (path, args) =>
-      await client.call('permissions-capability', path, args)
-  );
+  const permissions = createMuonAndroidPagePermissions(client, metadata);
   if (Object.keys(permissions).length > 0) builtin.permissions = permissions;
   const uninstallApi = installMuonAndroidNativePluginApi(
     client,

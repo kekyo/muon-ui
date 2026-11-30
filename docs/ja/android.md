@@ -184,6 +184,10 @@ Manifestへの宣言だけでは実行時の許可ダイアログは開きませ
 
 戻り値は `"granted"`（許可済み）、`"denied"`（未許可）、`"not-required"`（この OS では要求不要）のいずれかです。OS が要求を中断した場合や画面が前景にない場合は Promise が失敗します。[Android の実行時権限](https://developer.android.com/training/permissions/requesting)
 
+機器ごとに許可を求めるプラグインは、既存のネイティブプラグインのカタログに `muon.permissions.<対象名>.getState` と `muon.permissions.<対象名>.request` を登録します。引数にはプラグインが発行した接続 ID（文字列）を受け取り、権限状態を文字列で返します。機器を指定しない権限の操作は引数なしで登録できます。OS の結果が届くまで要求を保留し、機器を取り外したときは古い ID への要求を `permission_target_gone` で失敗させます。機器を開くときにもプラグインが許可を確認してください。
+
+たとえばプラグインが `attachments` という対象を登録した場合、ページは `muon.permissions.request({ id: "attachments", resourceId: connectionId })` を呼びます。`validate` モードでは `muon:permissions` から `request` を import し、この呼び出し元に `muon.permissions.attachments.request` を許可します。許可リストは提供元プラグインの項目に記述します。Android 固有のクラスや Manifest が必要なら、プラグインの AAR を `android.libraries` に含めます。
+
 USB ホストを使うアプリでは `muon.android.usb.listDevices()` が接続中の機器を列挙します。USB ビデオ機器はカメラ権限を得た後、利用者が選んだ機器の `connectionId` を `muon.android.usb.requestPermission(connectionId)` に渡します。この ID は取り外すと失効します。Android サービスのコードは `MuonUsbDeviceProvider.open(context, connectionId)` で許可済みの機器を開き、使用後に接続を閉じます。列挙と許可要求には前景サービスの起動は不要です。[Android の USB ホスト](https://developer.android.com/develop/connectivity/usb/host)
 
 Java の Android 拡張は、`MuonUsbDeviceProvider.observe(context, changed)` で接続・切断の通知を受け取れます。通知を受けたら `MuonUsbDeviceProvider.list(context)` で現在の機器一覧を読みます。JSON に含まれる接続 ID は画面から取得したものと共通です。通知は拡張を登録したプロセスのメインスレッドに届きます。監視を終えるときは戻り値の `close()` を呼びます。[Android の USB ホスト](https://developer.android.com/develop/connectivity/usb/host)

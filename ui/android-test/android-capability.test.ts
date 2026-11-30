@@ -17,6 +17,46 @@ afterEach(() => {
 });
 
 describe("Android capability modules", () => {
+  it("binds each permission target to the capability granted by its producer", async () => {
+    const paths = [
+      "muon.permissions.mic.request",
+      "muon.permissions.attachments.request",
+      "muon.permissions.camera.request",
+    ];
+    const resolver = createMuonCapabilityModuleResolver("/app", {
+      backend: "android",
+      functionPaths: paths,
+      imports: [
+        { sources: ["src/**"], allow: [paths[0]!] },
+        { sources: ["src/**"], allow: [paths[1]!] },
+        { sources: ["private/**"], allow: [paths[2]!] },
+      ],
+    });
+    const calls: unknown[][] = [];
+    Reflect.set(
+      globalThis,
+      "__muon_plugin_call",
+      async (...args: unknown[]) => {
+        calls.push(args);
+        return "granted";
+      },
+    );
+    const id = resolver.resolveId("muon:permissions", "/app/src/main.ts")!.id;
+    const module = await import(
+      `data:text/javascript,${encodeURIComponent(resolver.load(id)!)}`
+    );
+    await module.request("mic");
+    await module.request({
+      id: "attachments",
+      resourceId: "second-connection",
+    });
+    await expect(module.request("camera")).rejects.toThrow();
+    const entries = resolver.getRuntimePluginConfig().capabilities;
+    expect(calls).toEqual([
+      [entries[0]!.id, paths[0], []],
+      [entries[1]!.id, paths[1], ["second-connection"]],
+    ]);
+  });
   it("binds a generic permission import to the allowed target operation", async () => {
     const calls: unknown[][] = [];
     Reflect.set(

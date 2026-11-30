@@ -718,18 +718,32 @@ declare global {
   /** Current OS grant for a registered target. */
   type MuonPermissionState = "granted" | "denied" | "not-required";
 
+  /** A target ID or a live resource selected from that provider. */
+  type MuonPermissionTarget =
+    | string
+    | {
+        /** Target ID registered by the plugin. */
+        readonly id: string;
+        /** Identifier issued by the provider for this connection. */
+        readonly resourceId: string;
+      };
+
   /** Permission operations authorized for this page by the application. */
   interface MuonPermissionsApi {
     /** Check the registered target without prompting the user.
-     * @param target - Target ID declared by the application.
+     * @param target - Declared target ID or provider-issued resource.
      * @returns Current grant or not-required when no OS grant is needed.
      */
-    readonly getState: (target: string) => Promise<MuonPermissionState>;
+    readonly getState: (
+      target: MuonPermissionTarget,
+    ) => Promise<MuonPermissionState>;
     /** Ask for a grant from the foreground Activity.
-     * @param target - Target ID declared by the application.
+     * @param target - Declared target ID or provider-issued resource.
      * @returns Current grant. Rejects if interrupted or no foreground Activity is available.
      */
-    readonly request: (target: string) => Promise<MuonPermissionState>;
+    readonly request: (
+      target: MuonPermissionTarget,
+    ) => Promise<MuonPermissionState>;
   }
 
   /** Observe USB attachments and explicitly ask the user to grant access. */

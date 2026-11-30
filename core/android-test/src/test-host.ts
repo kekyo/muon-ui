@@ -1,4 +1,3 @@
-import { createMuonPermissionsApi } from '../../android/renderer/permissions.ts';
 // muon - Multi-platform GUI application framework that uses CEF as its backend
 // Copyright (c) Kouji Matsui. (@kekyo@mi.kekyo.net)
 // Under MIT.
@@ -14,7 +13,10 @@ import {
   createMuonAndroidSimpleApi,
   type MuonAndroidInsetsWatcher,
 } from '../../android/renderer/android-api.js';
-import { installMuonAndroidNativePluginApi } from '../../android/renderer/native-plugin-api.js';
+import {
+  createMuonAndroidPagePermissions,
+  installMuonAndroidNativePluginApi,
+} from '../../android/renderer/native-plugin-api.js';
 import { readMuonAndroidRendererMetadata } from '../../android/renderer/native-plugin-metadata.js';
 import type {
   MuonNotificationEvent,
@@ -59,11 +61,7 @@ if (bridge === undefined) {
     'muon.notifications': 'notifications-capability',
   });
   const androidApi = {
-    permissions: createMuonPermissionsApi(
-      rendererMetadata.builtinFunctions,
-      async (path, args) =>
-        await client.call('permissions-capability', path, args)
-    ),
+    permissions: createMuonAndroidPagePermissions(client, rendererMetadata),
     browser: simpleApi.browser,
     environments: simpleApi.environments,
     fs: simpleApi.fs,

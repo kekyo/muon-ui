@@ -268,11 +268,13 @@ public final class MuonSettingsPermissionServiceTest {
             });
             assertTrue(background.await().contains("foreground Activity"));
             if (Build.VERSION.SDK_INT < 33) {
-                Result requested = new Result();
+                Result state = new Result(), requested = new Result();
                 scenario.onActivity(activity -> {
+                    service.get().invoke(1, "muon.permissions.notifications.getState", new JSONArray(), new byte[0][], state);
                     service.get().setResumed(true);
                     service.get().invoke(2, "muon.permissions.notifications.request", new JSONArray(), new byte[0][], requested);
                 });
+                assertEquals("not-required", state.await());
                 assertEquals("not-required", requested.await());
             }
             Result closed = new Result();

@@ -19,7 +19,6 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.File;
-import java.io.FileDescriptor;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.util.Arrays;
@@ -74,9 +73,6 @@ final class MuonAndroidFilesystemService implements AutoCloseable {
     }
 
     private static final int MAXIMUM_WATCHES = 16;
-    private static final int COPY_BUFFER_BYTES = 64 * 1024;
-    private static final int CREATE_FILE_MODE = 0666;
-    private static final int CREATE_DIRECTORY_MODE = 0777;
 
     private final Handler mainHandler;
     private final File filesDirectory;
@@ -177,93 +173,6 @@ final class MuonAndroidFilesystemService implements AutoCloseable {
             @NonNull JSONArray arguments,
             @NonNull byte[][] attachments) throws Exception {
         switch (functionPath) {
-            case "muon.fs.mkdir": {
-                requireArgumentCount(arguments, 2);
-                requireAttachmentCount(attachments, 0);
-                String path = requirePath(arguments, 0, "path");
-                JSONObject options = requireObject(arguments, 1, "options");
-                boolean recursive = requireOptionalBoolean(options, "recursive", false);
-                return () -> {
-                    makeDirectory(path, recursive);
-                    return OperationResult.voidResult();
-                };
-            }
-            case "muon.fs.rm": {
-                requireArgumentCount(arguments, 2);
-                requireAttachmentCount(attachments, 0);
-                String path = requirePath(arguments, 0, "path");
-                JSONObject options = requireObject(arguments, 1, "options");
-                boolean recursive = requireOptionalBoolean(options, "recursive", false);
-                boolean force = requireOptionalBoolean(options, "force", false);
-                return () -> {
-                    removePath(path, recursive, force);
-                    return OperationResult.voidResult();
-                };
-            }
-            case "muon.fs.unlink":
-            case "muon.fs.rmdir": {
-                requireArgumentCount(arguments, 1);
-                requireAttachmentCount(attachments, 0);
-                String path = requirePath(arguments, 0, "path");
-                boolean directory = functionPath.endsWith(".rmdir");
-                return () -> {
-                    removeSinglePath(path, directory);
-                    return OperationResult.voidResult();
-                };
-            }
-            case "muon.fs.rename": {
-                requireArgumentCount(arguments, 2);
-                requireAttachmentCount(attachments, 0);
-                String oldPath = requirePath(arguments, 0, "oldPath");
-                String newPath = requirePath(arguments, 1, "newPath");
-                return () -> {
-                    Os.rename(oldPath, newPath);
-                    return OperationResult.voidResult();
-                };
-            }
-            case "muon.fs.copyFile": {
-                requireArgumentCount(arguments, 3);
-                requireAttachmentCount(attachments, 0);
-                String source = requirePath(arguments, 0, "source");
-                String destination = requirePath(arguments, 1, "destination");
-                JSONObject options = requireObject(arguments, 2, "options");
-                boolean overwrite = requireOptionalBoolean(options, "overwrite", true);
-                return () -> {
-                    copyFile(source, destination, overwrite);
-                    return OperationResult.voidResult();
-                };
-            }
-            case "muon.fs.realpath": {
-                requireArgumentCount(arguments, 1);
-                requireAttachmentCount(attachments, 0);
-                String path = requirePath(arguments, 0, "path");
-                return () -> OperationResult.stringResult(realpath(path));
-            }
-            case "muon.fs.readlink": {
-                requireArgumentCount(arguments, 1);
-                requireAttachmentCount(attachments, 0);
-                String path = requirePath(arguments, 0, "path");
-                return () -> OperationResult.stringResult(Os.readlink(path));
-            }
-            case "muon.fs.symlink": {
-                requireArgumentCount(arguments, 3);
-                requireAttachmentCount(attachments, 0);
-                String target = requireString(arguments, 0, "target");
-                validateNoNul(target, "target");
-                String path = requirePath(arguments, 1, "path");
-                String type = requireString(arguments, 2, "type");
-                if ("junction".equals(type)) {
-                    throw new IOException(
-                            "junction symbolic links are unavailable on Android");
-                }
-                if (!"file".equals(type) && !"dir".equals(type)) {
-                    throw new IOException("type must be file or dir on Android");
-                }
-                return () -> {
-                    Os.symlink(target, path);
-                    return OperationResult.voidResult();
-                };
-            }
             case "muon.fs.watch": {
                 requireArgumentCount(arguments, 1);
                 requireAttachmentCount(attachments, 0);
@@ -314,17 +223,6 @@ final class MuonAndroidFilesystemService implements AutoCloseable {
     }
 
     @NonNull private static String requireString(
-            @NonNull JSONArray arguments,
-            int index,
-            @NonNull String name) throws JSONException, IOException {
-        Object value = arguments.get(index);
-        if (!(value instanceof String) || ((String) value).isEmpty()) {
-            throw new IOException(name + " must be a non-empty string");
-        }
-        return (String) value;
-    }
-
-    @NonNull private static String requireString(
             @NonNull JSONObject object,
             @NonNull String name) throws JSONException, IOException {
         if (!object.has(name)) {
@@ -335,13 +233,6 @@ final class MuonAndroidFilesystemService implements AutoCloseable {
             throw new IOException(name + " must be a non-empty string");
         }
         return (String) value;
-    }
-
-    @NonNull private String requirePath(
-            @NonNull JSONArray arguments,
-            int index,
-            @NonNull String name) throws JSONException, IOException {
-        return validatePath(requireString(arguments, index, name), name);
     }
 
     @NonNull private String requirePath(
@@ -370,45 +261,9 @@ final class MuonAndroidFilesystemService implements AutoCloseable {
         }
     }
 
-    private static boolean requireOptionalBoolean(
-            @NonNull JSONObject options,
-            @NonNull String name,
-            boolean defaultValue) throws JSONException, IOException {
-        if (!options.has(name)) {
-            return defaultValue;
-        }
-        Object value = options.get(name);
-        if (!(value instanceof Boolean)) {
-            throw new IOException(name + " must be a boolean");
-        }
-        return (Boolean) value;
-    }
-
     private static void checkCanceled() throws InterruptedIOException {
         if (Thread.currentThread().isInterrupted()) {
             throw new InterruptedIOException("Filesystem operation was canceled");
-        }
-    }
-
-    private static void writeBytes(
-            @NonNull FileDescriptor descriptor,
-            @NonNull byte[] data,
-            Long position) throws Exception {
-        int offset = 0;
-        while (offset < data.length) {
-            checkCanceled();
-            int count = position == null
-                    ? Os.write(descriptor, data, offset, data.length - offset)
-                    : Os.pwrite(
-                            descriptor,
-                            data,
-                            offset,
-                            data.length - offset,
-                            position + offset);
-            if (count <= 0) {
-                throw new IOException("Filesystem write made no progress");
-            }
-            offset += count;
         }
     }
 
@@ -446,112 +301,6 @@ final class MuonAndroidFilesystemService implements AutoCloseable {
         result.put("mtimeMs", stats.st_mtime * 1000.0);
         result.put("readonly", readonly);
         return result;
-    }
-
-    private static void makeDirectory(@NonNull String path, boolean recursive)
-            throws Exception {
-        if (!recursive) {
-            Os.mkdir(path, CREATE_DIRECTORY_MODE);
-            return;
-        }
-        File directory = new File(path);
-        if (directory.mkdirs()) {
-            return;
-        }
-        StructStat stats = Os.stat(path);
-        if (!OsConstants.S_ISDIR(stats.st_mode)) {
-            throw new IOException("mkdir path exists and is not a directory");
-        }
-    }
-
-    private static void removePath(
-            @NonNull String path,
-            boolean recursive,
-            boolean force) throws Exception {
-        StructStat stats;
-        try {
-            stats = Os.lstat(path);
-        } catch (ErrnoException error) {
-            if (force && error.errno == OsConstants.ENOENT) {
-                return;
-            }
-            throw error;
-        }
-        if (OsConstants.S_ISDIR(stats.st_mode) && !recursive) {
-            throw new IOException("rm requires recursive=true for directories");
-        }
-        removeRecursively(path, stats);
-    }
-
-    private static void removeRecursively(
-            @NonNull String path,
-            @NonNull StructStat stats) throws Exception {
-        checkCanceled();
-        if (OsConstants.S_ISDIR(stats.st_mode)) {
-            String[] names = new File(path).list();
-            if (names == null) {
-                throw new IOException("Could not enumerate directory for removal");
-            }
-            for (String name : names) {
-                String child = new File(path, name).getPath();
-                removeRecursively(child, Os.lstat(child));
-            }
-        }
-        Os.remove(path);
-    }
-
-    private static void removeSinglePath(@NonNull String path, boolean directory)
-            throws Exception {
-        StructStat stats = Os.lstat(path);
-        boolean isDirectory = OsConstants.S_ISDIR(stats.st_mode);
-        if (directory != isDirectory) {
-            throw new IOException(directory
-                    ? "rmdir path is not a directory"
-                    : "unlink path is a directory");
-        }
-        Os.remove(path);
-    }
-
-    private static void copyFile(
-            @NonNull String source,
-            @NonNull String destination,
-            boolean overwrite) throws Exception {
-        FileDescriptor sourceDescriptor = Os.open(
-                source, OsConstants.O_RDONLY | OsConstants.O_CLOEXEC, 0);
-        try {
-            if (!OsConstants.S_ISREG(Os.fstat(sourceDescriptor).st_mode)) {
-                throw new IOException("copyFile source is not a regular file");
-            }
-            int flags = OsConstants.O_WRONLY
-                    | OsConstants.O_CREAT
-                    | OsConstants.O_CLOEXEC
-                    | (overwrite ? OsConstants.O_TRUNC : OsConstants.O_EXCL);
-            FileDescriptor destinationDescriptor = Os.open(
-                    destination, flags, CREATE_FILE_MODE);
-            try {
-                byte[] buffer = new byte[COPY_BUFFER_BYTES];
-                while (true) {
-                    checkCanceled();
-                    int count = Os.read(sourceDescriptor, buffer, 0, buffer.length);
-                    if (count <= 0) {
-                        break;
-                    }
-                    writeBytes(
-                            destinationDescriptor,
-                            count == buffer.length ? buffer : Arrays.copyOf(buffer, count),
-                            null);
-                }
-            } finally {
-                Os.close(destinationDescriptor);
-            }
-        } finally {
-            Os.close(sourceDescriptor);
-        }
-    }
-
-    @NonNull private static String realpath(@NonNull String path) throws Exception {
-        Os.stat(path);
-        return new File(path).getCanonicalPath();
     }
 
     @NonNull private JSONObject acquireWatch() throws Exception {

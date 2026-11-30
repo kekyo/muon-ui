@@ -74,6 +74,21 @@ int main() {
   assert(call("readdir", R"([".",{}])").string_value == "[\"file\",\"link\",\"😀\",\"\uE000\"]");
   const auto entries = call("readdir", R"([".",{"withFileTypes":true}])").string_value;
   assert(entries.find("\"name\":\"link\"") != std::string::npos);
+  call("mkdir", R"(["tree/child",{"recursive":true}])");
+  call("symlink", R"(["../../file","tree/child/target","file"])");
+  assert(call("readlink", R"(["tree/child/target"])").string_value == "../../file");
+  assert(call("realpath", R"(["tree/child/target"])").string_value == std::string(directory) + "/file");
+  try { call("rmdir", R"(["tree"])"); assert(false); } catch (const std::exception&) {}
+  try { call("rm", R"(["tree",{}])"); assert(false); } catch (const std::exception&) {}
+  call("rm", R"(["tree",{"recursive":true}])");
+  assert(!call("exists", R"(["tree"])").bool_value && call("exists", R"(["file"])").bool_value);
+  call("rm", R"(["missing",{"force":true}])");
+  call("writeTextFile", R"(["file","コピー","utf8"])");
+  call("copyFile", R"(["file","copy",{"overwrite":false}])");
+  try { call("copyFile", R"(["file","copy",{"overwrite":false}])"); assert(false); } catch (const std::exception&) {}
+  call("rename", R"(["copy","renamed"])");
+  assert(call("readTextFile", R"(["renamed","utf8"])").string_value == "コピー");
+  call("unlink", R"(["renamed"])");
   MuonAndroidWireMessage queued;
   queued.attachments.push_back({CreateMuonRpcOwnedBuffer(1024 * 1024), 0, 1024 * 1024});
   std::weak_ptr<MuonRpcBufferStorage> retained = queued.attachments[0].storage;

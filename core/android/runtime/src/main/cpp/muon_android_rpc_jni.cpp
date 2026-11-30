@@ -1778,11 +1778,7 @@ static void SendWireFailure(MuonAndroidRpcHost* state, uint32_t call_id, std::st
 }
 
 static bool IsNativeFileOperation(const std::string& path) {
-  static const std::set<std::string> operations{
-      "muon.fs.readFile", "muon.fs.writeFile", "muon.fs.readTextFile", "muon.fs.writeTextFile",
-      "muon.fs.appendTextFile", "muon.fs.appendFile", "muon.fs.truncate", "muon.fs.stat", "muon.fs.lstat",
-      "muon.fs.exists", "muon.fs.access", "muon.fs.readdir"};
-  return operations.contains(path);
+  return path.starts_with("muon.fs.") && path != "muon.fs.watch";
 }
 
 static void DispatchWireCall(MuonAndroidRpcHost* state, MuonAndroidWireMessage& message) {

@@ -7,7 +7,10 @@
 #include "muon_android_utf.h"
 
 #include <algorithm>
+#include <array>
+#include <dirent.h>
 #include <cmath>
+#include <cstring>
 #include <fcntl.h>
 #include <filesystem>
 #include <stdexcept>
@@ -82,21 +85,26 @@ static MuonRpcBinary ReadBytes(const std::string& path, int64_t position, std::o
   return binary;
 }
 
-static void WriteBytes(const std::string& path, const void* bytes, size_t size,
-                       std::optional<int64_t> position, int flags, const std::atomic_bool& canceled) {
-  FileDescriptor file(path, O_WRONLY | O_CREAT | flags);
+static void WriteDescriptor(int fd, const void* bytes, size_t size, std::optional<int64_t> position,
+                            const std::atomic_bool& canceled) {
   const auto* data = static_cast<const uint8_t*>(bytes);
   size_t offset = 0;
   while (offset < size) {
     CheckCanceled(canceled);
     const auto length = std::min(chunk_bytes, size - offset);
-    const auto count = position ? pwrite(file.fd, data + offset, length, *position + offset)
-                                : write(file.fd, data + offset, length);
+    const auto count = position ? pwrite(fd, data + offset, length, *position + offset)
+                                : write(fd, data + offset, length);
     if (count < 0 && errno == EINTR) continue;
     CheckSystem(count, "write");
     if (!count) throw std::runtime_error("Filesystem write made no progress");
     offset += count;
   }
+}
+
+static void WriteBytes(const std::string& path, const void* bytes, size_t size,
+                       std::optional<int64_t> position, int flags, const std::atomic_bool& canceled) {
+  FileDescriptor file(path, O_WRONLY | O_CREAT | flags);
+  WriteDescriptor(file.fd, bytes, size, position, canceled);
 }
 
 static const MuonRpcBinary& BinaryArgument(yyjson_val* descriptor, const std::vector<MuonRpcBinary>& attachments) {
@@ -198,9 +206,80 @@ static MuonRpcValue ReadDirectory(const std::string& path, bool with_types, cons
   return StringValue(json + "]");
 }
 
+// Descend through directory descriptors. A concurrent replacement of a child
+// with a symlink cannot redirect recursive removal into its target.
+static void RemoveEntry(int parent, const char* name, bool recursive, bool force, const std::atomic_bool& canceled) {
+  CheckCanceled(canceled);
+  struct stat status{};
+  if (fstatat(parent, name, &status, AT_SYMLINK_NOFOLLOW) < 0) {
+    if (force && errno == ENOENT) return;
+    CheckSystem(-1, "lstat");
+  }
+  if (!S_ISDIR(status.st_mode)) {
+    CheckSystem(unlinkat(parent, name, 0), "unlink");
+    return;
+  }
+  if (!recursive) throw std::invalid_argument("rm requires recursive=true for directories");
+  const auto child = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  CheckSystem(child, "open directory");
+  DIR* stream = fdopendir(child);
+  if (!stream) {
+    const auto error = errno;
+    close(child);
+    throw std::system_error(error, std::generic_category(), "fdopendir");
+  }
+  const std::unique_ptr<DIR, int(*)(DIR*)> contents(stream, closedir);
+  while (true) {
+    errno = 0;
+    auto* entry = readdir(stream);
+    if (!entry) {
+      if (errno) CheckSystem(-1, "readdir");
+      break;
+    }
+    const std::string_view child_name(entry->d_name);
+    if (child_name != "." && child_name != "..") RemoveEntry(child, entry->d_name, true, force, canceled);
+  }
+  CheckSystem(unlinkat(parent, name, AT_REMOVEDIR), "rmdir");
+}
+
+static void CopyFile(const std::string& source, const std::string& destination, bool overwrite,
+                     const std::atomic_bool& canceled) {
+  FileDescriptor input(source, O_RDONLY);
+  struct stat from{}, to{};
+  CheckSystem(fstat(input.fd, &from), "fstat");
+  if (!S_ISREG(from.st_mode)) throw std::invalid_argument("copyFile source is not a regular file");
+  FileDescriptor output(destination, O_WRONLY | O_CREAT | (overwrite ? 0 : O_EXCL));
+  CheckSystem(fstat(output.fd, &to), "fstat");
+  if (from.st_dev == to.st_dev && from.st_ino == to.st_ino)
+    throw std::invalid_argument("copyFile source and destination refer to the same file");
+  CheckSystem(ftruncate(output.fd, 0), "ftruncate");
+  std::array<uint8_t, chunk_bytes> buffer;
+  while (true) {
+    CheckCanceled(canceled);
+    const auto count = read(input.fd, buffer.data(), buffer.size());
+    if (count < 0 && errno == EINTR) continue;
+    CheckSystem(count, "read");
+    if (!count) break;
+    WriteDescriptor(output.fd, buffer.data(), count, {}, canceled);
+  }
+}
+
 MuonRpcValue RunMuonAndroidFileOperation(std::string_view operation, const std::string& directory,
     yyjson_val* arguments, const std::vector<MuonRpcBinary>& attachments, const std::atomic_bool& canceled) {
   CheckCanceled(canceled);
+  if (operation == "symlink") {
+    RequireArguments(arguments, 3, attachments);
+    auto* target = yyjson_arr_get_first(arguments);
+    auto* type = yyjson_arr_get_last(arguments);
+    if (yyjson_equals_str(type, "junction")) throw std::invalid_argument("junction symbolic links are unavailable on Android");
+    if (!yyjson_equals_str(type, "file") && !yyjson_equals_str(type, "dir"))
+      throw std::invalid_argument("type must be file or dir on Android");
+    if (!yyjson_is_str(target) || !yyjson_get_len(target) || std::memchr(yyjson_get_str(target), 0, yyjson_get_len(target)))
+      throw std::invalid_argument("target must be a non-empty path without NUL");
+    const auto link = ResolveMuonAndroidFilePath(directory, yyjson_arr_get(arguments, 1));
+    CheckSystem(symlink(yyjson_get_str(target), link.c_str()), "symlink");
+    return {};
+  }
   const auto path = ResolveMuonAndroidFilePath(directory, yyjson_arr_get_first(arguments));
   if (operation == "readFile") {
     RequireArguments(arguments, 2, attachments);
@@ -270,6 +349,39 @@ MuonRpcValue RunMuonAndroidFileOperation(std::string_view operation, const std::
   if (operation == "readdir") {
     RequireArguments(arguments, 2, attachments);
     return ReadDirectory(path, BooleanOption(Options(arguments), "withFileTypes"), canceled);
+  }
+  if (operation == "mkdir" || operation == "rm") {
+    RequireArguments(arguments, 2, attachments);
+    auto* options = Options(arguments);
+    const auto recursive = BooleanOption(options, "recursive");
+    if (operation == "rm") {
+      auto leaf = path;
+      while (leaf.size() > 1 && leaf.back() == '/') leaf.pop_back();
+      const auto name = std::filesystem::path(leaf).filename();
+      if (name.empty() || name == "." || name == "..") throw std::invalid_argument("rm requires a named entry");
+      RemoveEntry(AT_FDCWD, leaf.c_str(), recursive, BooleanOption(options, "force"), canceled);
+    }
+    else if (recursive) std::filesystem::create_directories(path);
+    else CheckSystem(mkdir(path.c_str(), 0777), "mkdir");
+    return {};
+  }
+  if (operation == "unlink" || operation == "rmdir") {
+    RequireArguments(arguments, 1, attachments);
+    CheckSystem(operation == "unlink" ? unlink(path.c_str()) : rmdir(path.c_str()), operation.data());
+    return {};
+  }
+  if (operation == "rename" || operation == "copyFile") {
+    const auto copy = operation == "copyFile";
+    RequireArguments(arguments, copy ? 3 : 2, attachments);
+    const auto destination = ResolveMuonAndroidFilePath(directory, yyjson_arr_get(arguments, 1));
+    if (copy) CopyFile(path, destination, BooleanOption(Options(arguments), "overwrite", true), canceled);
+    else CheckSystem(rename(path.c_str(), destination.c_str()), "rename");
+    return {};
+  }
+  if (operation == "realpath" || operation == "readlink") {
+    RequireArguments(arguments, 1, attachments);
+    const auto resolved = operation == "realpath" ? std::filesystem::canonical(path) : std::filesystem::read_symlink(path);
+    return StringValue(resolved.native());
   }
   throw std::invalid_argument("Unknown Android filesystem operation");
 }

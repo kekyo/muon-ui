@@ -164,6 +164,45 @@ public final class MuonFilesystemTest {
         }
     }
 
+    @Test
+    public void preservesLinkTargetsAndRejectsConflictingCopies() throws Exception {
+        try (ActivityScenario<MuonActivity> scenario = ActivityScenario.launch(MuonActivity.class)) {
+            AtomicReference<MuonActivity> activity = new AtomicReference<>();
+            scenario.onActivity(activity::set);
+            assertTrue(activity.get().awaitPageReadyForTest(30, TimeUnit.SECONDS));
+            String script = """
+                    void (async () => {
+                      const fs = muon.fs, base = 'fs-tree-' + Date.now(), tree = base + '/dir';
+                      const rejects = async (work) => { try { await work; return false; } catch { return true; } };
+                      await fs.mkdir(tree + '/nested', {recursive:true});
+                      try {
+                        const path = base + '/source', copy = base + '/copy', link = tree + '/nested/link';
+                        await fs.writeTextFile(path, 'keep', 'utf8');
+                        await fs.symlink('../../source', link);
+                        if (await fs.readlink(link) !== '../../source' ||
+                            (await fs.realpath(link)) !== (await fs.realpath(path))) throw Error('link mismatch');
+                        if (!await rejects(fs.rmdir(tree)) || !await rejects(fs.rm(tree)))
+                          throw Error('non-empty directory removed');
+                        await fs.rm(tree, {recursive:true});
+                        if (await fs.exists(tree) || (await fs.readTextFile(path, 'utf8')) !== 'keep')
+                          throw Error('recursive removal followed the symlink');
+                        await fs.rm(tree, {force:true});
+                        await fs.writeTextFile(copy, 'old', 'utf8');
+                        if (!await rejects(fs.copyFile(path, copy, {overwrite:false})) ||
+                            (await fs.readTextFile(copy, 'utf8')) !== 'old') throw Error('copy overwrote destination');
+                        await fs.copyFile(path, copy);
+                        await fs.rename(copy, base + '/renamed');
+                        if ((await fs.readTextFile(base + '/renamed', 'utf8')) !== 'keep') throw Error('copy mismatch');
+                      } finally { await fs.rm(base, {recursive:true}); }
+                      muonAndroidTest.postMessage('verified');
+                    })().catch(e => muonAndroidTest.postMessage(String(e)));
+                    """;
+            activity.get().clearTestMessages();
+            scenario.onActivity(current -> current.getWebViewForTest().evaluateJavascript(script, null));
+            assertEquals("verified", activity.get().awaitTestMessage(30, TimeUnit.SECONDS));
+        }
+    }
+
     private static void waitReadable(FileDescriptor fd) throws Exception {
         StructPollfd poll = new StructPollfd();
         poll.fd = fd;

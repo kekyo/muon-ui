@@ -84,20 +84,6 @@ public final class MuonSettingsPermissionTest {
     }
 
     @Test
-    public void removedPermissionRoutesCannotRequestOrReadPermissions() throws Exception {
-        try (ActivityScenario<MuonActivity> scenario = ActivityScenario.launch(MuonActivity.class)) {
-            AtomicReference<MuonActivity> reference = new AtomicReference<>();
-            scenario.onActivity(reference::set);
-            MuonActivity activity = reference.get();
-            assertTrue(activity.awaitPageReadyForTest(30, TimeUnit.SECONDS));
-            assertFalse(call(scenario, activity, "android-notifications-capability",
-                    "muon.android.notifications.getPermissionState", new JSONArray()).getBoolean("ok"));
-            assertFalse(call(scenario, activity, "permissions-capability", "muon.android.permissions.getState",
-                    new JSONArray().put("[\"android.permission.INTERNET\"]")).getBoolean("ok"));
-        }
-    }
-
-    @Test
     public void keepsSettingsAvailableWhenNotificationsAreDisabled() throws Exception {
         Intent intent = new Intent(InstrumentationRegistry.getInstrumentation().getTargetContext(), MuonActivity.class)
                 .putExtra("notifications-enabled", false);

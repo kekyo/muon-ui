@@ -254,43 +254,27 @@ describe('muon Android API metadata', () => {
     expect(call).not.toHaveBeenCalled();
   });
 
-  it('can close a watcher from an asynchronous change listener', async () => {
+  it('waits for filesystem events without idle traffic and closes inside a listener', async () => {
     vi.useFakeTimers();
     try {
-      let snapshotCount = 0;
-      let released = false;
+      let deliver!: (batch: string) => void;
+      const waiting = new Promise<string>((resolve) => {
+        deliver = resolve;
+      });
+      const operations: unknown[] = [];
       const call = vi.fn<MuonWebViewRpcClient['call']>(
         async (_capabilityId, functionPath, arguments_) => {
           expect(functionPath).toBe('muon.fs.watch');
           const request = arguments_[0] as Readonly<Record<string, unknown>>;
+          operations.push(request.operation);
           if (request.operation === 'acquire') {
+            expect(request.path).toBe('/data');
             return '{"token":"watch-token"}';
           }
-          if (request.operation === 'release') {
-            released = true;
-            return '{"released":true}';
-          }
-          snapshotCount += 1;
-          return JSON.stringify({
-            root: {
-              type: 'directory',
-              size: 0,
-              mtimeMs: 1,
-              readonly: false,
-            },
-            entries:
-              snapshotCount === 1
-                ? []
-                : [
-                    {
-                      name: 'value.txt',
-                      type: 'file',
-                      size: 1,
-                      mtimeMs: 2,
-                      readonly: false,
-                    },
-                  ],
-          });
+          expect(request.token).toBe('watch-token');
+          if (request.operation === 'next') return await waiting;
+          if (request.operation === 'release') return '{"released":true}';
+          throw new Error('Unexpected filesystem watch operation');
         }
       );
       const client: MuonWebViewRpcClient = {
@@ -308,24 +292,32 @@ describe('muon Android API metadata', () => {
         'muon.android.notifications': 'android-notifications-capability',
         'muon.notifications': 'notifications-capability',
       });
-      let closeWatcher: (() => Promise<void>) | undefined;
-      let listenerCompleted = false;
-      const watcher = await api.fs.watch('/data', async (event) => {
-        if (event.filename !== 'value.txt' || closeWatcher === undefined) {
-          return;
-        }
-        await closeWatcher();
-        listenerCompleted = true;
+      let finished!: () => void;
+      const delivered = new Promise<void>((resolve) => {
+        finished = resolve;
       });
-      closeWatcher = watcher.close;
-
-      vi.advanceTimersByTime(100);
-      for (let index = 0; index < 20; index += 1) {
-        await Promise.resolve();
-      }
-
-      expect(listenerCompleted).toBe(true);
-      expect(released).toBe(true);
+      const observed: Array<string | null> = [];
+      const watcher = await api.fs.watch('/data', async (event) => {
+        observed.push(event.filename);
+        if (event.filename === 'throws') throw new Error('listener failed');
+        await watcher.close();
+        finished();
+      });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(operations).toEqual(['acquire', 'next']);
+      deliver(
+        JSON.stringify({
+          events: [
+            { eventType: 'change', filename: 'throws' },
+            { eventType: 'rename', filename: 'value.txt' },
+            { eventType: 'change', filename: 'after-close' },
+          ],
+        })
+      );
+      await delivered;
+      await watcher.close();
+      expect(observed).toEqual(['throws', 'value.txt']);
+      expect(operations).toEqual(['acquire', 'next', 'release']);
     } finally {
       vi.useRealTimers();
     }

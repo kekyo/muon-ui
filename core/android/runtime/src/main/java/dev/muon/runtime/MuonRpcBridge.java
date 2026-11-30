@@ -80,7 +80,7 @@ final class MuonRpcBridge implements WebViewCompat.WebMessageListener, AutoClose
         this.listener = listener;
         pluginEnabled = config.pluginEnabled;
         deployment = config.web;
-        platformService = new MuonAndroidPlatformService(activity, webView, config, permissions, fileExecutor);
+        platformService = new MuonAndroidPlatformService(activity, webView, config, permissions);
         try {
             ArrayList<String> targets = new ArrayList<>();
             config.permissionTargets.keys().forEachRemaining(targets::add);
@@ -208,15 +208,13 @@ final class MuonRpcBridge implements WebViewCompat.WebMessageListener, AutoClose
     private void invokePlatformFunction(
             int callId,
             @NonNull String functionPath,
-            @NonNull String argumentsJson,
-            @NonNull byte[][] attachments) {
+            @NonNull String argumentsJson) {
         try {
             JSONArray arguments = new JSONArray(argumentsJson);
             platformService.invoke(
                     callId,
                     functionPath,
                     arguments,
-                    attachments,
                     new MuonAndroidPlatformService.Completion() {
                         @Override
                         public void completeVoid() {
@@ -339,9 +337,11 @@ final class MuonRpcBridge implements WebViewCompat.WebMessageListener, AutoClose
         return platformService.getManagedZoomFactor();
     }
 
-    int getActiveFilesystemWatchCountForTest() {
-        return platformService.getActiveFilesystemWatchCount();
+    int getFilesystemWatchCountForTest(boolean requests) {
+        return nativeHandle == 0 ? 0 : nativeGetWatchCount(nativeHandle, requests);
     }
+
+    private static native int nativeGetWatchCount(long handle, boolean requests);
 
     void startNativeRuntimeProbeForTest() {
         if (nativeHandle == 0) {

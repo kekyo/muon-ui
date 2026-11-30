@@ -56,7 +56,7 @@ public final class MuonSystemBarsServiceTest {
             scenario.onActivity(activity -> {
                 service.set(new MuonAndroidSystemBarsService(activity.getWindow(),
                         activity.getResources().getDisplayMetrics().density, config, null));
-                service.get().invoke(1, "muon.android.systemBars.getState", new JSONArray(), new byte[0][], state);
+                service.get().invoke(1, "muon.android.systemBars.getState", new JSONArray(), state);
             });
             JSONObject initial = new JSONObject(state.await()).getJSONObject("requested");
             assertEquals("edge-to-edge", initial.getString("contentLayout"));
@@ -67,10 +67,10 @@ public final class MuonSystemBarsServiceTest {
             scenario.onActivity(activity -> service.get().invoke(2, "muon.android.systemBars.configure",
                     new JSONArray().put("{\"contentLayout\":\"safe-area\","
                             + "\"statusBar\":{\"visible\":true,\"icons\":\"light\"},"
-                            + "\"navigationBar\":{\"icons\":\"dark\"}}"), new byte[0][], configured));
+                            + "\"navigationBar\":{\"icons\":\"dark\"}}"), configured));
             String outcome = configured.await();
             scenario.onActivity(activity -> service.get().invoke(3, "muon.android.systemBars.getState",
-                    new JSONArray(), new byte[0][], state));
+                    new JSONArray(), state));
             JSONObject after = new JSONObject(state.await());
             if (Build.VERSION.SDK_INT < 26) {
                 assertTrue(outcome, outcome.startsWith("error:"));
@@ -94,9 +94,9 @@ public final class MuonSystemBarsServiceTest {
             scenario.onActivity(activity -> {
                 service.set(new MuonAndroidSystemBarsService(activity.getWindow(),
                         activity.getResources().getDisplayMetrics().density, new JSONObject(), null));
-                service.get().invoke(1, "muon.android.systemBars.getInsets", new JSONArray(), new byte[0][], insets);
+                service.get().invoke(1, "muon.android.systemBars.getInsets", new JSONArray(), insets);
                 service.get().invoke(2, "muon.android.systemBars.watchInsets",
-                        new JSONArray().put("{\"operation\":\"acquire\"}"), new byte[0][], acquired);
+                        new JSONArray().put("{\"operation\":\"acquire\"}"), acquired);
                 assertNull(insets.values.peek());
                 assertNull(acquired.values.peek());
                 assertEquals(1, service.get().getActiveWatchCount());

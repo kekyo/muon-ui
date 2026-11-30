@@ -64,7 +64,7 @@ public final class MuonNotificationServiceTest {
                 String[] operation = operations[index];
                 Result result = new Result();
                 scenario.onActivity(activity -> reference.get().invoke(0, "muon.notifications." + operation[0],
-                        new JSONArray().put(operation[1]), new byte[0][], result));
+                        new JSONArray().put(operation[1]), result));
                 assertEquals("void", result.await());
                 var active = manager.get().getActiveNotifications();
                 assertEquals(new int[] { 1, 2, 2, 1, 0 }[index], active.length);
@@ -85,12 +85,12 @@ public final class MuonNotificationServiceTest {
             for (String path : new String[] { "getChannel", "ensureChannel" }) {
                 Result result = new Result();
                 scenario.onActivity(activity -> reference.get().invoke(0, "muon.android.notifications." + path,
-                        new JSONArray().put("general"), new byte[0][], result));
+                        new JSONArray().put("general"), result));
                 assertTrue(result.await().contains("require Android API 26"));
             }
             Result status = new Result();
             scenario.onActivity(activity -> reference.get().invoke(0, "muon.notifications.getStatus",
-                    new JSONArray().put("{\"category\":\"general\"}"), new byte[0][], status));
+                    new JSONArray().put("{\"category\":\"general\"}"), status));
             assertEquals("unknown", new JSONObject(status.await()).getJSONObject("category").getString("state"));
             scenario.onActivity(activity -> reference.get().close());
         }
@@ -111,7 +111,7 @@ public final class MuonNotificationServiceTest {
                 Result result = new Result();
                 scenario.onActivity(activity -> reference.get().invoke(0, "muon.notifications.post",
                         new JSONArray().put("{\"id\":\"invalid\",\"title\":\"Title\",\"body\":\"\"" + category + "}"),
-                        new byte[0][], result));
+                        result));
                 String error = result.await();
                 assertTrue(error, error.contains(category.isEmpty() ? "defaultCategory is required" : "Unregistered"));
             }
@@ -127,13 +127,13 @@ public final class MuonNotificationServiceTest {
             });
             Result disabled = new Result();
             scenario.onActivity(activity -> reference.get().invoke(0, "muon.notifications.getCapabilities",
-                    new JSONArray(), new byte[0][], disabled));
+                    new JSONArray(), disabled));
             assertTrue(disabled.await().contains("disabled"));
             Result settingsAvailable = new Result();
             scenario.onActivity(activity -> {
                 MuonAndroidSettingsService settings = new MuonAndroidSettingsService(activity, reference.get()::hasChannel);
                 settings.invoke("muon.android.settings.isAvailable", new JSONArray().put(
-                        "{\"target\":\"notification-channel\",\"channelId\":\"general\"}"), new byte[0][], settingsAvailable);
+                        "{\"target\":\"notification-channel\",\"channelId\":\"general\"}"), settingsAvailable);
                 settings.close();
                 if (Build.VERSION.SDK_INT >= 26) {
                     assertEquals(null, activity.getSystemService(NotificationManager.class).getNotificationChannel("disabled-unregistered"));
@@ -158,14 +158,14 @@ public final class MuonNotificationServiceTest {
             Result ensured = new Result();
             scenario.onActivity(activity -> reference.get().invoke(0, "muon.android.notifications.ensureChannel",
                     new JSONArray().put("{\"id\":\"" + id + "\",\"name\":\"Replacement\",\"importance\":\"high\"}"),
-                    new byte[0][], ensured));
+                    ensured));
             JSONObject state = new JSONObject(ensured.await());
             assertEquals("none", state.getString("importance"));
             assertEquals("Blocked", state.getString("name"));
             assertFalse(state.getBoolean("enabled"));
             Result status = new Result();
             scenario.onActivity(activity -> reference.get().invoke(0, "muon.notifications.getStatus",
-                    new JSONArray().put("{\"category\":\"" + id + "\"}"), new byte[0][], status));
+                    new JSONArray().put("{\"category\":\"" + id + "\"}"), status));
             assertEquals("disabled", new JSONObject(status.await()).getJSONObject("category").getString("state"));
             scenario.onActivity(activity -> reference.get().close());
         }

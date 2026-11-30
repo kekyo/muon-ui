@@ -37,9 +37,9 @@ public final class MuonSettingsPermissionServiceTest {
             scenario.onActivity(activity -> {
                 try (MuonAndroidPermissions permissions = new MuonAndroidPermissions(activity, targets)) {
                     permissions.setResumed(true);
-                    permissions.invoke(1, "muon.permissions.network.request", new JSONArray(), new byte[0][], granted);
-                    permissions.invoke(2, "muon.permissions.microphone.getState", new JSONArray(), new byte[0][], undeclared);
-                    permissions.invoke(3, "muon.permissions.unknown.request", new JSONArray(), new byte[0][], unknown);
+                    permissions.invoke(1, "muon.permissions.network.request", new JSONArray(), granted);
+                    permissions.invoke(2, "muon.permissions.microphone.getState", new JSONArray(), undeclared);
+                    permissions.invoke(3, "muon.permissions.unknown.request", new JSONArray(), unknown);
                 }
             });
             assertEquals("granted", granted.await());
@@ -71,9 +71,9 @@ public final class MuonSettingsPermissionServiceTest {
             scenario.onActivity(activity -> {
                 service.set(new MuonAndroidSettingsService(activity, id -> false));
                 service.get().invoke("muon.android.settings.isAvailable",
-                        new JSONArray().put("{\"target\":\"app-details\"}"), new byte[0][], available);
+                        new JSONArray().put("{\"target\":\"app-details\"}"), available);
                 service.get().invoke("muon.android.settings.open",
-                        new JSONArray().put("{\"target\":\"app-details\"}"), new byte[0][], opened);
+                        new JSONArray().put("{\"target\":\"app-details\"}"), opened);
                 service.get().close();
             });
             assertEquals("true", available.await());
@@ -91,13 +91,13 @@ public final class MuonSettingsPermissionServiceTest {
                 service.set(new MuonAndroidSettingsService(activity, id -> false));
                 service.get().setResumed(true);
                 service.get().invoke("muon.android.settings.isAvailable",
-                        new JSONArray().put("{\"target\":\"notifications\"}"), new byte[0][], available);
+                        new JSONArray().put("{\"target\":\"notifications\"}"), available);
             });
             assertEquals(Boolean.toString(Build.VERSION.SDK_INT >= 26), available.await());
             if (Build.VERSION.SDK_INT < 26) {
                 Result unavailable = new Result();
                 scenario.onActivity(activity -> service.get().invoke("muon.android.settings.open",
-                        new JSONArray().put("{\"target\":\"notifications\"}"), new byte[0][], unavailable));
+                        new JSONArray().put("{\"target\":\"notifications\"}"), unavailable));
                 assertTrue(unavailable.await().startsWith("error:"));
             }
             Result opened = new Result();
@@ -108,7 +108,7 @@ public final class MuonSettingsPermissionServiceTest {
             try {
                 scenario.onActivity(activity -> service.get().invoke("muon.android.settings.open",
                         new JSONArray().put("{\"target\":\"notifications\",\"fallback\":\"app-details\"}"),
-                        new byte[0][], opened));
+                        opened));
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
                 while (true) {
                     var root = automation.getRootInActiveWindow();
@@ -134,7 +134,7 @@ public final class MuonSettingsPermissionServiceTest {
             scenario.onActivity(activity -> service.get().close());
             Result closed = new Result();
             scenario.onActivity(activity -> service.get().invoke("muon.android.settings.isAvailable",
-                    new JSONArray().put("{\"target\":\"app-details\"}"), new byte[0][], closed));
+                    new JSONArray().put("{\"target\":\"app-details\"}"), closed));
             assertTrue(closed.await().startsWith("error:"));
         }
     }
@@ -151,15 +151,15 @@ public final class MuonSettingsPermissionServiceTest {
                 settings.set(new MuonAndroidSettingsService(activity, notifications.get()::hasChannel));
                 settings.get().setResumed(true);
                 settings.get().invoke("muon.android.settings.isAvailable", new JSONArray().put(
-                        "{\"target\":\"notification-channel\",\"channelId\":\"general\"}"), new byte[0][], available);
+                        "{\"target\":\"notification-channel\",\"channelId\":\"general\"}"), available);
                 settings.get().invoke("muon.android.settings.isAvailable", new JSONArray().put(
-                        "{\"target\":\"notification-channel\",\"channelId\":\"missing-channel\"}"), new byte[0][], unknown);
+                        "{\"target\":\"notification-channel\",\"channelId\":\"missing-channel\"}"), unknown);
             });
             assertEquals(Boolean.toString(Build.VERSION.SDK_INT >= 26), available.await());
             assertEquals("false", unknown.await());
             Result rejected = new Result();
             scenario.onActivity(activity -> settings.get().invoke("muon.android.settings.open", new JSONArray().put(
-                    "{\"target\":\"notification-channel\",\"channelId\":\"missing-channel\"}"), new byte[0][], rejected));
+                    "{\"target\":\"notification-channel\",\"channelId\":\"missing-channel\"}"), rejected));
             assertTrue(rejected.await().contains("unavailable"));
             var automation = InstrumentationRegistry.getInstrumentation().getUiAutomation();
             Semaphore changes = new Semaphore(0);
@@ -167,7 +167,7 @@ public final class MuonSettingsPermissionServiceTest {
             Result opened = new Result();
             try {
                 scenario.onActivity(activity -> settings.get().invoke("muon.android.settings.open", new JSONArray().put(
-                        "{\"target\":\"notification-channel\",\"channelId\":\"general\",\"fallback\":\"app-details\"}"), new byte[0][], opened));
+                        "{\"target\":\"notification-channel\",\"channelId\":\"general\",\"fallback\":\"app-details\"}"), opened));
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
                 while (true) {
                     var root = automation.getRootInActiveWindow();
@@ -202,15 +202,15 @@ public final class MuonSettingsPermissionServiceTest {
             Result background = new Result();
             scenario.onActivity(activity -> {
                 service.set(new MuonAndroidPermissions(activity, MuonAppConfig.load(activity).permissionTargets));
-                service.get().invoke(1, "muon.permissions.notifications.request", new JSONArray(), new byte[0][], background);
+                service.get().invoke(1, "muon.permissions.notifications.request", new JSONArray(), background);
             });
             assertTrue(background.await().contains("foreground Activity"));
             if (Build.VERSION.SDK_INT < 33) {
                 Result state = new Result(), requested = new Result();
                 scenario.onActivity(activity -> {
-                    service.get().invoke(1, "muon.permissions.notifications.getState", new JSONArray(), new byte[0][], state);
+                    service.get().invoke(1, "muon.permissions.notifications.getState", new JSONArray(), state);
                     service.get().setResumed(true);
-                    service.get().invoke(2, "muon.permissions.notifications.request", new JSONArray(), new byte[0][], requested);
+                    service.get().invoke(2, "muon.permissions.notifications.request", new JSONArray(), requested);
                 });
                 assertEquals("not-required", state.await());
                 assertEquals("not-required", requested.await());
@@ -218,7 +218,7 @@ public final class MuonSettingsPermissionServiceTest {
             Result closed = new Result();
             scenario.onActivity(activity -> {
                 service.get().close();
-                service.get().invoke(3, "muon.permissions.notifications.getState", new JSONArray(), new byte[0][], closed);
+                service.get().invoke(3, "muon.permissions.notifications.getState", new JSONArray(), closed);
             });
             assertTrue(closed.await().contains("Activity is unavailable"));
         }

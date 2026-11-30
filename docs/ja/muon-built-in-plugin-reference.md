@@ -544,7 +544,7 @@ Windowsでは、通常表記の長いパスを読み書き、列挙、コピー�
 | `readlink(path, options?)`                       | `path: string`, `options?: { signal?: AbortSignal }`                                                                 | `Promise<string>`         | シンボリックリンクのリンク先を返します。                                                                                                                   |
 | `symlink(target, path, type?, options?)`         | `target: string`, `path: string`, `type?: "file" \| "dir" \| "junction"`, `options?: { signal?: AbortSignal }`       | `Promise<void>`           | シンボリックリンクを作成します。`type` 省略時は `"file"` です。`"dir"` と `"junction"` はディレクトリリンクを作成します。                                  |
 | `symlink(target, path, options)`                 | `target: string`, `path: string`, `options: { signal?: AbortSignal }`                                                | `Promise<void>`           | `options` を第3引数に渡し、ファイルリンクを作成します。                                                                                                    |
-| `watch(path, listener, options?)`                | `path: string`, `listener: (event: MuonFsWatchEvent) => void \| Promise<void>`, `options?: { signal?: AbortSignal }` | `Promise<MuonFsWatcher>`  | パスの変更を監視し、watcherを返します。現在はスナップショットのポーリングで差分を通知します。                                                              |
+| `watch(path, listener, options?)`                | `path: string`, `listener: (event: MuonFsWatchEvent) => void \| Promise<void>`, `options?: { signal?: AbortSignal }` | `Promise<MuonFsWatcher>`  | 指定したパスと、ディレクトリならその直下の項目を監視し、watcherを返します。                                                              |
 
 - `readFile()` は、ネイティブ層で1回の操作ごとに読み取り上限を強制します。既定値は64 MiB (`67108864` byte) です。
   明示した `length` が上限を超える場合は、ファイルへのアクセス前に `Promise` をrejectします。
@@ -598,6 +598,8 @@ Windowsでは、通常表記の長いパスを読み書き、列挙、コピー�
 | `filename`  | `string \| null`                  | 変更されたエントリ名です。監視対象そのものの変更では `null` です。 |
 | `message`   | `string`                          | `eventType === "error"` の場合のエラーメッセージです。             |
 
+- Android版はOSから変更通知が届くまで待機します。監視対象を同じパスで置き換えたり、削除してから作り直したりしても監視を続けます。OSに未処理の通知がたまりすぎた場合は、最後に確認した状態と現在の状態の差分を通知します。監視を続けられない場合は `error` を通知して監視を終了します。[inotifyの通知と制限](https://man7.org/linux/man-pages/man7/inotify.7.html)
+- デスクトップ版は定期的にパスの状態を調べ、前回との差分を通知します。
 - `MuonFsWatcher` は `close(): Promise<void>` を持ちます。
 - `close()` は複数回呼んでも問題ありません。
 - `watch()` の `listener` が例外を投げたりrejectされた `Promise` を返した場合、そのエラーは無視されます。

@@ -11,8 +11,6 @@ import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.os.Build;
-import android.os.Handler;
-import android.os.Looper;
 import android.webkit.WebView;
 
 import androidx.annotation.NonNull;
@@ -45,7 +43,6 @@ final class MuonAndroidPlatformService implements AutoCloseable {
 
     private Activity activity;
     private WebView webView;
-    private final MuonAndroidFilesystemService filesystemService;
     private final MuonAndroidSystemBarsService systemBarsService;
     private final MuonAndroidSettingsService settingsService;
     private final MuonAndroidPermissions permissions;
@@ -58,13 +55,10 @@ final class MuonAndroidPlatformService implements AutoCloseable {
     MuonAndroidPlatformService(
             @NonNull Activity activity,
             @NonNull WebView webView,
-            @NonNull MuonAppConfig config, @NonNull MuonAndroidPermissions permissions,
-            @NonNull java.util.concurrent.ExecutorService fileExecutor) {
+            @NonNull MuonAppConfig config, @NonNull MuonAndroidPermissions permissions) {
         this.permissions = permissions;
         this.activity = activity;
         this.webView = webView;
-        filesystemService = new MuonAndroidFilesystemService(
-                new Handler(Looper.getMainLooper()), activity.getFilesDir(), fileExecutor);
         Object retained = activity.getLastNonConfigurationInstance();
         systemBarsService = new MuonAndroidSystemBarsService(activity.getWindow(),
                 activity.getResources().getDisplayMetrics().density,
@@ -81,38 +75,32 @@ final class MuonAndroidPlatformService implements AutoCloseable {
             int callId,
             @NonNull String functionPath,
             @NonNull JSONArray arguments,
-            @NonNull byte[][] attachments,
             @NonNull Completion completion) {
         if (activity == null || webView == null) {
             completion.fail("Android platform service was released");
             return;
         }
-        if (functionPath.startsWith("muon.fs.")) {
-            filesystemService.invoke(
-                    callId, functionPath, arguments, attachments, completion);
-            return;
-        }
         if (functionPath.startsWith("muon.services.")) {
-            invokeService(functionPath, arguments, attachments, completion);
+            invokeService(functionPath, arguments, completion);
             return;
         }
         if (functionPath.startsWith("muon.android.systemBars.")) {
-            systemBarsService.invoke(callId, functionPath, arguments, attachments, completion);
+            systemBarsService.invoke(callId, functionPath, arguments, completion);
             return;
         }
         if (functionPath.startsWith("muon.android.settings.")) {
-            settingsService.invoke(functionPath, arguments, attachments, completion);
+            settingsService.invoke(functionPath, arguments, completion);
             return;
         }
         if (functionPath.startsWith("muon.permissions.")) {
-            permissions.invoke(callId, functionPath, arguments, attachments, completion);
+            permissions.invoke(callId, functionPath, arguments, completion);
             return;
         }
         if (functionPath.startsWith("muon.notifications.") || functionPath.startsWith("muon.android.notifications.")) {
-            notificationService.invoke(callId, functionPath, arguments, attachments, completion);
+            notificationService.invoke(callId, functionPath, arguments, completion);
             return;
         }
-        if (arguments.length() != 0 || attachments.length != 0) {
+        if (arguments.length() != 0) {
             completion.fail(functionPath + " does not accept arguments");
             return;
         }
@@ -167,14 +155,12 @@ final class MuonAndroidPlatformService implements AutoCloseable {
     }
 
     void cancel(int callId) {
-        filesystemService.cancel(callId);
         systemBarsService.cancel(callId);
         permissions.cancel(callId);
         notificationService.cancel(callId);
     }
 
     void cancelAll() {
-        filesystemService.cancelAll();
         systemBarsService.cancelAll();
         permissions.cancelRpcCalls();
         notificationService.cancelAll();
@@ -185,9 +171,9 @@ final class MuonAndroidPlatformService implements AutoCloseable {
         }
     }
 
-    private void invokeService(String path, JSONArray arguments, byte[][] attachments, Completion completion) {
+    private void invokeService(String path, JSONArray arguments, Completion completion) {
         try {
-            if (arguments.length() != 1 || !(arguments.get(0) instanceof String) || attachments.length != 0)
+            if (arguments.length() != 1 || !(arguments.get(0) instanceof String))
                 throw new IllegalArgumentException(path + " requires one JSON string");
             JSONTokener parser = new JSONTokener(arguments.getString(0));
             Object value = parser.nextValue();
@@ -237,13 +223,8 @@ final class MuonAndroidPlatformService implements AutoCloseable {
         return managedZoomFactor;
     }
 
-    int getActiveFilesystemWatchCount() {
-        return filesystemService.getActiveWatchCount();
-    }
-
     @Override
     public void close() {
-        filesystemService.close();
         systemBarsService.close();
         settingsService.close();
         notificationService.close();

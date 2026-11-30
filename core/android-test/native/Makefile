@@ -40,3 +40,12 @@ clean:
 
 $(OUT)/files-test: muon_android_files_test.cpp $(RUNTIME)/muon_android_utf.cpp $(RUNTIME)/muon_android_files.cpp $(RUNTIME)/muon_android_files.h $(WIRE) $(OUT)/yyjson.o
 	$(CXX) $(CXXFLAGS) -I$(RUNTIME) -I$(COMMON) -I../../../sdk/include -I$(YYJSON) $(filter %.cpp %.o,$^) -o $@
+
+.PHONY: watch-test
+test: watch-test
+watch-test: $(OUT)/watch-test
+	$(OUT)/watch-test
+
+$(OUT)/watch-test: muon_android_file_watch_test.cpp $(RUNTIME)/muon_android_file_watch.cpp $(RUNTIME)/muon_android_file_watch.h
+	mkdir -p $(OUT)
+	$(CXX) $(CXXFLAGS) -pthread -I$(RUNTIME) -I../../../deps/cardio/include $(filter %.cpp,$^) -o $@

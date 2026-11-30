@@ -41,12 +41,11 @@ final class MuonAndroidPermissions implements AutoCloseable {
         return activity.checkSelfPermission(name) == PackageManager.PERMISSION_GRANTED;
     }
 
-    void invoke(int callId, String path, JSONArray arguments, byte[][] attachments,
-            MuonAndroidPlatformService.Completion reply) {
+    void invoke(int callId, String path, JSONArray arguments, MuonAndroidPlatformService.Completion reply) {
         try {
             if (Looper.myLooper() != Looper.getMainLooper() || activity == null || activity.isDestroyed()
                     || activity.isFinishing()) throw new IllegalStateException("Permission Activity is unavailable");
-            if (arguments.length() != 0 || attachments.length != 0)
+            if (arguments.length() != 0)
                 throw new IllegalArgumentException(path + " does not accept arguments");
             int end = path.lastIndexOf('.');
             if (!path.startsWith(PREFIX) || end <= PREFIX.length())

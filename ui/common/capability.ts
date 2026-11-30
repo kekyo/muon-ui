@@ -10,6 +10,7 @@ import { getMuonAndroidBuiltinFunctionPaths } from "../../core/android/function-
 
 declare const __MUON_NOTIFICATION_RENDERER_SOURCE__: string;
 declare const __MUON_SERVER_RENDERER_SOURCE__: string;
+declare const __MUON_PERMISSION_RENDERER_SOURCE__: string;
 declare const __MUON_SERVICE_RENDERER_SOURCE__: string;
 
 /**
@@ -1315,6 +1316,42 @@ const createEnvironmentsGetConfigValuesExport = (
 ): string =>
   `export const getConfigValues = async () => JSON.parse(await __muonCall(${JSON.stringify(capabilityId)}, ${JSON.stringify(functionPath)}, []));`;
 
+// A permission import can span several producer packages, each with its own host capability.
+const createPermissionModuleSource = (
+  rules: readonly ResolvedRule[],
+): string => {
+  const capabilities = new Map<string, string>();
+  for (const entry of rules) {
+    for (const path of entry.rule.allow) {
+      if (
+        /^muon\.permissions\.[A-Za-z][A-Za-z0-9_]*\.(getState|request)$/u.test(
+          path,
+        ) &&
+        !capabilities.has(path)
+      )
+        capabilities.set(path, entry.id);
+    }
+  }
+  const paths = [...capabilities.keys()];
+  const methods = ["getState", "request"].filter((method) =>
+    paths.some((path) => path.endsWith("." + method)),
+  );
+  if (methods.length === 0)
+    throw new Error("No allowed permission targets for muon:permissions");
+  return [
+    __MUON_PERMISSION_RENDERER_SOURCE__,
+    "const __call = globalThis.__muon_plugin_call;",
+    "const __capabilities = new Map(" +
+      JSON.stringify([...capabilities]) +
+      ");",
+    "const __permissions = MuonPermissionRenderer.createMuonPermissionsApi([...__capabilities.keys()], " +
+      "async (path, args) => await __call(__capabilities.get(path), path, args));",
+    ...methods.map(
+      (method) => "export const " + method + " = __permissions." + method + ";",
+    ),
+  ].join("\n");
+};
+
 const createModuleSource = (rule: ResolvedRule): string => {
   const exportedFunctions = getExportedFunctions(
     rule.namespace,
@@ -1480,19 +1517,20 @@ export const createMuonCapabilityModuleResolver = (
     createRuleRuntimeEntry(rule, createCapabilityId(usedCapabilityIds)),
   );
 
-  const resolveRule = (
+  const permissionModules = new Map<string, string>();
+  const resolveRules = (
     source: string,
     importer: string | undefined,
-  ): ResolvedRule | undefined => {
+  ): ResolvedRule[] => {
     const parsed = parseCapabilitySpecifier(source);
     if (parsed === undefined) {
-      return undefined;
+      return [];
     }
     const namespaceConfigured = rules.some((rule) =>
       hasNamespaceFunctionAllow(parsed.namespace, rule.allow),
     );
     if (!namespaceConfigured) {
-      return undefined;
+      return [];
     }
     if (importer === undefined) {
       throw new Error(
@@ -1500,6 +1538,7 @@ export const createMuonCapabilityModuleResolver = (
       );
     }
 
+    const resolved: ResolvedRule[] = [];
     const relativeImporter = toRootRelativeImporter(root, importer);
     for (let index = 0; index < rules.length; index += 1) {
       const rule = rules[index];
@@ -1512,7 +1551,7 @@ export const createMuonCapabilityModuleResolver = (
       ) {
         continue;
       }
-      return {
+      resolved.push({
         index,
         id: runtimeEntry.id,
         rule,
@@ -1520,9 +1559,12 @@ export const createMuonCapabilityModuleResolver = (
         moduleName: parsed.moduleName,
         functionPaths,
         backend,
-      };
+      });
+      if (backend !== "android" || parsed.namespace !== "muon.permissions")
+        break;
     }
 
+    if (resolved.length > 0) return resolved;
     throw new Error(
       `muon capability import is not allowed: ${source} from ${relativeImporter}`,
     );
@@ -1530,14 +1572,23 @@ export const createMuonCapabilityModuleResolver = (
 
   return {
     resolveId: (source, importer) => {
-      const rule = resolveRule(source, importer);
-      return rule === undefined
-        ? undefined
-        : {
-            id: createModuleVirtualId(rule),
-          };
+      const rules = resolveRules(source, importer);
+      const first = rules[0];
+      if (first === undefined) return undefined;
+      if (backend === "android" && source === "muon:permissions") {
+        const id =
+          virtualModulePrefix +
+          rules.map((rule) => rule.index).join(",") +
+          ":" +
+          source;
+        permissionModules.set(id, createPermissionModuleSource(rules));
+        return { id };
+      }
+      return { id: createModuleVirtualId(first) };
     },
     load: (id) => {
+      const permissions = permissionModules.get(id);
+      if (permissions !== undefined) return permissions;
       const parsed = parseModuleVirtualId(id);
       if (parsed === undefined) {
         return undefined;

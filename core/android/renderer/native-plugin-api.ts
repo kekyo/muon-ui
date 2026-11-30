@@ -3,11 +3,54 @@
 // Under MIT.
 // https://github.com/kekyo/muon-ui
 
+import {
+  createMuonPermissionsApi,
+  type MuonPermissionsApi,
+} from './permissions.ts';
 import type {
   MuonAndroidRendererMetadata,
   MuonNativeNamespaceMetadata,
 } from './native-plugin-metadata.js';
 import type { MuonWebViewRpcClient } from './webview-rpc.js';
+
+const isPermissionNamespace = (name: string): boolean =>
+  /^muon\.permissions\.[A-Za-z][A-Za-z0-9_]*$/u.test(name);
+
+/** Bind each published permission operation to the capability of its owner.
+ * @param client - Document-owned RPC client.
+ * @param metadata - Authorized built-in and native plugin functions for the page.
+ * @returns The available permission operations in simple mode.
+ */
+export const createMuonAndroidPagePermissions = (
+  client: MuonWebViewRpcClient,
+  metadata: MuonAndroidRendererMetadata
+): Partial<MuonPermissionsApi> => {
+  const capabilities = new Map<string, string>();
+  for (const path of metadata.builtinFunctions) {
+    if (path.startsWith('muon.permissions.'))
+      capabilities.set(path, 'permissions-capability');
+  }
+  for (const fn of metadata.functions) {
+    if (isPermissionNamespace(fn.namespace)) {
+      const path = fn.namespace + '.' + fn.publicName;
+      if (
+        (fn.publicName !== 'request' && fn.publicName !== 'getState') ||
+        fn.returnType.type !== 'string' ||
+        fn.args.length > 1 ||
+        (fn.args.length === 1 && fn.args[0]?.type !== 'string') ||
+        capabilities.has(path)
+      )
+        throw new Error(
+          'Invalid Android permission provider operation: ' + path
+        );
+      capabilities.set(path, fn.capabilityId);
+    }
+  }
+  return createMuonPermissionsApi(
+    [...capabilities.keys()],
+    async (path, args) => await client.call(capabilities.get(path)!, path, args)
+  );
+};
 
 /** Existing root objects merged with native namespaces in simple mode. */
 export type MuonAndroidNativePluginBaseRoots = Readonly<Record<string, object>>;
@@ -113,7 +156,10 @@ export const installMuonAndroidNativePluginApi = (
     roots[name] = { ...(value as Record<string, unknown>) };
   }
 
-  for (const pluginNamespace of metadata.namespaces) {
+  const publicNamespaces = metadata.namespaces.filter(
+    (entry) => !isPermissionNamespace(entry.namespace)
+  );
+  for (const pluginNamespace of publicNamespaces) {
     getOrCreateNamespace(roots, pluginNamespace.namespace);
   }
   for (const function_ of metadata.functions) {
@@ -126,6 +172,7 @@ export const installMuonAndroidNativePluginApi = (
         `Android native plugin function is not allowed: ${function_.namespace}.${function_.name}`
       );
     }
+    if (isPermissionNamespace(function_.namespace)) continue;
     const namespaceObject = getOrCreateNamespace(roots, function_.namespace);
     if (Reflect.has(namespaceObject, function_.name)) {
       throw new Error(
@@ -160,7 +207,7 @@ export const installMuonAndroidNativePluginApi = (
     });
   }
   try {
-    for (const pluginNamespace of metadata.namespaces) {
+    for (const pluginNamespace of publicNamespaces) {
       executeSetupScript(
         pluginNamespace,
         getOrCreateNamespace(roots, pluginNamespace.namespace),

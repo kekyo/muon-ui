@@ -29,70 +29,22 @@ import java.util.concurrent.atomic.AtomicReference;
 /** Verifies settings and permission boundaries without requiring a recent WebView. */
 @RunWith(AndroidJUnit4.class)
 public final class MuonSettingsPermissionServiceTest {
-    @Test public void observesDeclaredGrantsAndCurrentUsbAttachmentsBeforeServiceStartup() throws Exception {
+    @Test public void honorsOnlyRegisteredAndDeclaredPermissions() throws Exception {
         try (ActivityScenario<MuonWindowActivity> scenario = ActivityScenario.launch(MuonWindowActivity.class)) {
-            Result granted = new Result(), undeclared = new Result(), listed = new Result(), detached = new Result();
+            Result granted = new Result(), undeclared = new Result(), unknown = new Result();
+            JSONObject targets = new JSONObject().put("network", "android.permission.INTERNET")
+                    .put("microphone", "android.permission.RECORD_AUDIO");
             scenario.onActivity(activity -> {
-                try (MuonAndroidDeviceService service = new MuonAndroidDeviceService(activity)) {
-                    service.setResumed(true);
-                    service.invoke(1, "muon.android.permissions.request",
-                            new JSONArray().put("[\"android.permission.INTERNET\"]"), new byte[0][], granted);
-                    service.invoke(2, "muon.android.permissions.getState",
-                            new JSONArray().put("[\"android.permission.RECORD_AUDIO\"]"), new byte[0][], undeclared);
-                    service.invoke(3, "muon.android.usb.listDevices", new JSONArray(), new byte[0][], listed);
-                    service.invoke(4, "muon.android.usb.requestPermission",
-                            new JSONArray().put("expired-attachment"), new byte[0][], detached);
+                try (MuonAndroidPermissions permissions = new MuonAndroidPermissions(activity, targets)) {
+                    permissions.setResumed(true);
+                    permissions.invoke(1, "muon.permissions.network.request", new JSONArray(), new byte[0][], granted);
+                    permissions.invoke(2, "muon.permissions.microphone.getState", new JSONArray(), new byte[0][], undeclared);
+                    permissions.invoke(3, "muon.permissions.unknown.request", new JSONArray(), new byte[0][], unknown);
                 }
             });
-            assertTrue(new JSONObject(granted.await()).getBoolean("android.permission.INTERNET"));
+            assertEquals("granted", granted.await());
             assertTrue(undeclared.await().contains("not declared"));
-            JSONArray devices = new JSONArray(listed.await());
-            for (int i = 0; i < devices.length(); i++) {
-                JSONObject device = devices.getJSONObject(i);
-                assertFalse(device.getString("connectionId").isEmpty());
-                assertFalse(device.has("fileDescriptor"));
-                assertNotNull(device.getJSONArray("interfaceClasses"));
-            }
-            assertTrue(detached.await().contains("usb_disconnected"));
-        }
-    }
-
-    @Test public void observesForegroundAccelerationAndReleasesItWithTheDocument() throws Exception {
-        try (ActivityScenario<MuonWindowActivity> scenario = ActivityScenario.launch(MuonWindowActivity.class)) {
-            AtomicReference<MuonAndroidAccelerometer> sensor = new AtomicReference<>();
-            Result start = new Result(), sample = new Result(), resumed = new Result(), stopped = new Result();
-            scenario.onActivity(activity -> {
-                sensor.set(new MuonAndroidAccelerometer(activity));
-                sensor.get().invoke(1, "muon.android.accelerometer.start", new JSONArray(), new byte[0][], start);
-            });
-            JSONObject initial = new JSONObject(start.await());
-            assertEquals("suspended", initial.getJSONObject("status").getString("state"));
-            scenario.onActivity(activity -> {
-                sensor.get().setResumed(true);
-                sensor.get().invoke(2, "muon.android.accelerometer.getState", new JSONArray(), new byte[0][], resumed);
-            });
-            JSONObject active = new JSONObject(resumed.await());
-            if (active.getJSONObject("status").getString("state").equals("active")) {
-                long revision = active.getLong("revision");
-                scenario.onActivity(activity -> sensor.get().invoke(3, "muon.android.accelerometer.waitForChange",
-                        new JSONArray().put(revision), new byte[0][], sample));
-                JSONObject reading = new JSONObject(sample.await()).getJSONObject("sample");
-                assertTrue(reading.getLong("elapsedUs") > 0);
-                assertTrue(reading.getLong("receivedElapsedUs") >= reading.getLong("elapsedUs"));
-                assertTrue(Double.isFinite(reading.getDouble("z")));
-            } else {
-                assertEquals("unavailable", active.getJSONObject("status").getString("state"));
-            }
-            Result suspended = new Result();
-            scenario.onActivity(activity -> {
-                sensor.get().setResumed(false);
-                sensor.get().invoke(4, "muon.android.accelerometer.getState", new JSONArray(), new byte[0][], suspended);
-                sensor.get().releasePage();
-                sensor.get().setResumed(true);
-                sensor.get().invoke(5, "muon.android.accelerometer.getState", new JSONArray(), new byte[0][], stopped);
-            });
-            assertEquals("suspended", new JSONObject(suspended.await()).getJSONObject("status").getString("state"));
-            assertEquals("stopped", new JSONObject(stopped.await()).getJSONObject("status").getString("state"));
+            assertTrue(unknown.await().contains("Unknown permission target"));
         }
     }
 
@@ -101,7 +53,7 @@ public final class MuonSettingsPermissionServiceTest {
         @Override public void completeVoid() { values.add("void"); }
         @Override public void completeString(@NonNull String value) { values.add(value); }
         @Override public void fail(@NonNull String diagnostic) { values.add("error:" + diagnostic); }
-        @Override public void completeUnsignedInteger(long value) { throw new AssertionError("Unexpected integer result"); }
+
         @Override public void completeBoolean(boolean value) { values.add(Boolean.toString(value)); }
         @Override public void completeBinary(@NonNull byte[] value) { throw new AssertionError("Unexpected binary result"); }
         String await() throws InterruptedException {
@@ -247,29 +199,27 @@ public final class MuonSettingsPermissionServiceTest {
     @Test
     public void distinguishesUnsupportedRuntimePermissionAndUnavailableActivity() throws Exception {
         try (ActivityScenario<MuonWindowActivity> scenario = ActivityScenario.launch(MuonWindowActivity.class)) {
-            AtomicReference<MuonAndroidNotificationPermissionService> service = new AtomicReference<>();
+            AtomicReference<MuonAndroidPermissions> service = new AtomicReference<>();
             Result background = new Result();
             scenario.onActivity(activity -> {
-                service.set(new MuonAndroidNotificationPermissionService(activity, true));
-                service.get().invoke(1, "muon.android.notifications.requestPermission", new JSONArray(), new byte[0][], background);
+                service.set(new MuonAndroidPermissions(activity, MuonAppConfig.load(activity).permissionTargets));
+                service.get().invoke(1, "muon.permissions.notifications.request", new JSONArray(), new byte[0][], background);
             });
             assertTrue(background.await().contains("foreground Activity"));
             if (Build.VERSION.SDK_INT < 33) {
-                Result requested = new Result();
+                Result state = new Result(), requested = new Result();
                 scenario.onActivity(activity -> {
+                    service.get().invoke(1, "muon.permissions.notifications.getState", new JSONArray(), new byte[0][], state);
                     service.get().setResumed(true);
-                    service.get().invoke(2, "muon.android.notifications.requestPermission", new JSONArray(), new byte[0][], requested);
+                    service.get().invoke(2, "muon.permissions.notifications.request", new JSONArray(), new byte[0][], requested);
                 });
-                JSONObject result = new JSONObject(requested.await());
-                assertEquals("not-required", result.getString("result"));
-                JSONObject state = result.getJSONObject("state");
-                assertEquals("not-required", state.getString("runtimePermission"));
-                assertFalse(state.getBoolean("shouldShowRationale"));
+                assertEquals("not-required", state.await());
+                assertEquals("not-required", requested.await());
             }
             Result closed = new Result();
             scenario.onActivity(activity -> {
                 service.get().close();
-                service.get().invoke(3, "muon.android.notifications.getPermissionState", new JSONArray(), new byte[0][], closed);
+                service.get().invoke(3, "muon.permissions.notifications.getState", new JSONArray(), new byte[0][], closed);
             });
             assertTrue(closed.await().contains("Activity is unavailable"));
         }

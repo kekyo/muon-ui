@@ -51,6 +51,7 @@ final class MuonWebViewHost implements MuonRpcBridge.Listener {
     private String startPage;
     private MuonWebDeployment deployment;
     private MuonWebPermissions webPermissions;
+    private MuonAndroidPermissions permissions;
     private LinearLayout pageError;
     private boolean pageLoadStarted;
     private boolean pluginEnabled;
@@ -82,7 +83,8 @@ final class MuonWebViewHost implements MuonRpcBridge.Listener {
             assets = new MuonAssetRequestHandler(activity, deployment);
             assets.configureServiceWorkers();
             webView = new WebView(activity);
-            webPermissions = new MuonWebPermissions(activity,webView,deployment,this::retryPage);
+            permissions = new MuonAndroidPermissions(activity, config.permissionTargets);
+            webPermissions = new MuonWebPermissions(permissions, webView, deployment, this::retryPage);
             webView.setWebChromeClient(webPermissions);
             content = new FrameLayout(activity);
             content.addView(webView, new FrameLayout.LayoutParams(
@@ -94,7 +96,7 @@ final class MuonWebViewHost implements MuonRpcBridge.Listener {
             webView.setWebViewClient(new WebViewClient() {
                 @Override
                 public void onPageStarted(WebView view, String url, Bitmap favicon) {
-                    webPermissions.cancelLocation();
+                    webPermissions.cancelPage();
                     if (documentStarted) { bridge.releasePageContext(); }
                     documentStarted = true;
                     if (!deployment.allowsNavigation(url)) view.stopLoading();
@@ -139,7 +141,7 @@ final class MuonWebViewHost implements MuonRpcBridge.Listener {
                     listener.pageFinished(url);
                 }
             });
-            bridge = new MuonRpcBridge(activity, webView, this, config);
+            bridge = new MuonRpcBridge(activity, webView, this, config, permissions);
             bridge.onNotificationIntent(activity.getIntent());
             bridge.getSystemBarsService().attach(content, this::updateInsets);
             if (bridge.isNativeHostReady()) {
@@ -234,7 +236,7 @@ final class MuonWebViewHost implements MuonRpcBridge.Listener {
     boolean wasPageLoadStarted() { return pageLoadStarted; }
 
     void setResumed(boolean value) {
-        if (webPermissions != null) webPermissions.resumed = value;
+        if (permissions != null) permissions.setResumed(value);
         if (bridge != null) { bridge.setResumed(value); }
     }
 
@@ -271,18 +273,18 @@ final class MuonWebViewHost implements MuonRpcBridge.Listener {
     }
 
     boolean onRequestPermissionsResult(int code, @NonNull String[] permissions, @NonNull int[] results) {
-        if (webPermissions != null && webPermissions.completed(code)) return true;
-        return bridge != null && bridge.onRequestPermissionsResult(code, permissions, results);
+        return this.permissions != null && this.permissions.completed(code, permissions, results);
     }
 
     void close(boolean changingConfigurations) {
-        if (webPermissions != null) webPermissions.cancelLocation();
+        if (webPermissions != null) webPermissions.cancelPage();
         if (script != null) { script.remove(); script = null; }
         if (cssScript != null) { cssScript.remove(); cssScript = null; }
         if (webView != null) {
             WebViewCompat.removeWebMessageListener(webView, RPC_OBJECT_NAME);
         }
         if (bridge != null) { bridge.close(changingConfigurations); bridge = null; }
+        if (permissions != null) { permissions.close(); permissions = null; }
         if (assets != null) { assets.close(); assets = null; }
         if (webView != null) { webView.destroy(); webView = null; }
         content = null;

@@ -86,8 +86,6 @@ it.each([true, false])(
       "ensureChannel",
       "getCapabilities",
       "getChannel",
-      "getPermissionState",
-      "requestPermission",
     ]);
     const commonId = resolver.resolveId(
       "muon:notifications",
@@ -122,7 +120,10 @@ it("resolves Android wildcards per plugin and checks source/package importers", 
     join(root, "alpha.json"),
     JSON.stringify({
       schemaVersion: 1,
-      functions: ["muon.test.alpha.alphaAdd"],
+      functions: [
+        "muon.test.alpha.alphaAdd",
+        "muon.permissions.attachments.request",
+      ],
       sha256: {
         "arm64-v8a": createHash("sha256").update(library).digest("hex"),
       },
@@ -154,7 +155,10 @@ it("resolves Android wildcards per plugin and checks source/package importers", 
               {
                 sources: ["src/**"],
                 packages: ["approved"],
-                allow: ["muon.test.alpha.*"],
+                allow: [
+                  "muon.test.alpha.*",
+                  "muon.permissions.attachments.request",
+                ],
               },
             ],
           },
@@ -174,7 +178,13 @@ it("resolves Android wildcards per plugin and checks source/package importers", 
     access,
   );
   expect(catalog.imports[0]!.allow).not.toContain("muon.test.alpha.alphaAdd");
-  expect(catalog.imports[1]!.allow).toEqual(["muon.test.alpha.alphaAdd"]);
+  expect(catalog.imports[0]!.allow).not.toContain(
+    "muon.permissions.attachments.request",
+  );
+  expect(catalog.imports[1]!.allow).toEqual([
+    "muon.test.alpha.alphaAdd",
+    "muon.permissions.attachments.request",
+  ]);
   const resolver = createMuonCapabilityModuleResolver(root, {
     backend: "android",
     ...catalog,

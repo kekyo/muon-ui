@@ -237,6 +237,32 @@ describe("public Android builds", () => {
     }
     expect(buildAndroid).not.toHaveBeenCalled();
   });
+  it("packages declared permission targets as independently authorized operations", async () => {
+    const root = await project({
+      android: {
+        permissionTargets: {
+          camera: "android.permission.CAMERA",
+          mic: "android.permission.RECORD_AUDIO",
+        },
+      },
+      plugin: {
+        plugins: [{ name: "internal", allow: ["muon.permissions.mic.*"] }],
+      },
+    });
+    await buildMuonApp({ root, targets: ["android"] });
+    const input = buildAndroid.mock.calls[0]![0];
+    expect(input.permissions).toEqual(
+      expect.arrayContaining([
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
+      ]),
+    );
+    expect(input.pluginAccess.internalAllow).toEqual([
+      "muon.permissions.mic.getState",
+      "muon.permissions.mic.request",
+    ]);
+    expect(input.permissionTargets.mic).toBe("android.permission.RECORD_AUDIO");
+  });
   it.each([true, false])(
     "respects explicit boot permission on an app without services: %s",
     async (requested) => {
@@ -269,7 +295,7 @@ describe("public Android builds", () => {
       ).toBe(enabled === true);
       expect(
         input.pluginAccess.internalAllow.includes(
-          "muon.android.notifications.requestPermission",
+          "muon.permissions.notifications.request",
         ),
       ).toBe(enabled === true);
       expect(input.pluginAccess.internalAllow).toContain(

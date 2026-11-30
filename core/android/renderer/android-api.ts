@@ -12,19 +12,7 @@ import {
   type MuonServicesApi,
 } from '../../common/renderer/services.ts';
 
-import {
-  createMuonAndroidAccelerometerApi,
-  type MuonAndroidAccelerometerApi,
-} from './accelerometer-api.js';
-export * from './accelerometer-api.js';
 import type { MuonWebViewRpcClient } from './webview-rpc.js';
-import {
-  createMuonAndroidPermissionsApi,
-  createMuonAndroidUsbApi,
-  type MuonAndroidPermissionsApi,
-  type MuonAndroidUsbApi,
-} from './devices-api.js';
-export * from './devices-api.js';
 import {
   createMuonAndroidSystemBarsApi,
   type MuonAndroidSystemBarsApi,
@@ -37,9 +25,9 @@ import {
 import {
   createMuonAndroidNotificationsApi,
   type MuonAndroidNotificationsApi,
-} from './notification-permission-api.js';
+} from './notification-channels-api.js';
 export * from './settings-api.js';
-export * from './notification-permission-api.js';
+export * from './notification-channels-api.js';
 
 import {
   browserFunctionNames,
@@ -54,12 +42,6 @@ export {
 
 /** Capability ids assigned to Android built-in namespaces. */
 export interface MuonAndroidCapabilityIds {
-  /** Capability for foreground accelerometer readings. */
-  readonly 'muon.android.accelerometer': string;
-  /** Capability for runtime permission queries and requests. */
-  readonly 'muon.android.permissions': string;
-  /** Capability for USB device enumeration and user grants. */
-  readonly 'muon.android.usb': string;
   /** Capability for document-owned service references. */
   readonly 'muon.services': string;
   /** Capability for browser operations. */
@@ -75,7 +57,7 @@ export interface MuonAndroidCapabilityIds {
   readonly 'muon.android.systemBars': string;
   /** Capability for app-scoped Android settings screens. */
   readonly 'muon.android.settings': string;
-  /** Capability for Android notification permission operations. */
+  /** Capability for Android notification channel operations. */
   readonly 'muon.android.notifications': string;
   /** Capability for shared notification operations. */
   readonly 'muon.notifications': string;
@@ -411,17 +393,11 @@ export interface MuonAndroidSimpleApi {
   readonly notifications: MuonNotificationsApi;
   /** Android-specific operations available in this runtime. */
   readonly android: {
-    /** Page-owned foreground measurements. */
-    readonly accelerometer: MuonAndroidAccelerometerApi;
-    /** Runtime permissions declared by the application. */
-    readonly permissions: MuonAndroidPermissionsApi;
-    /** USB host attachments and grants. */
-    readonly usb: MuonAndroidUsbApi;
     /** System bar visibility and state. */
     readonly systemBars: MuonAndroidSystemBarsApi;
     /** App-scoped operating-system settings. */
     readonly settings: MuonAndroidSettingsApi;
-    /** Android notification permission operations. */
+    /** Android notification channel operations. */
     readonly notifications: MuonAndroidNotificationsApi;
   };
   /** Operations for the owning Activity and WebView. */
@@ -1174,15 +1150,6 @@ export const createMuonAndroidSimpleApi = (
         )
     ),
     android: Object.freeze({
-      permissions: createMuonAndroidPermissionsApi(
-        client,
-        capabilityIds['muon.android.permissions']
-      ),
-      accelerometer: createMuonAndroidAccelerometerApi(
-        client,
-        capabilityIds['muon.android.accelerometer']
-      ),
-      usb: createMuonAndroidUsbApi(client, capabilityIds['muon.android.usb']),
       settings: createMuonAndroidSettingsApi(
         client,
         capabilityIds['muon.android.settings']

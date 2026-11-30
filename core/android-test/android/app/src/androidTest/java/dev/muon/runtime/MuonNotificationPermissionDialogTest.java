@@ -24,7 +24,6 @@ import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.os.Build;
 import android.os.ParcelFileDescriptor;
-import android.util.Log;
 import android.view.accessibility.AccessibilityNodeInfo;
 import androidx.lifecycle.Lifecycle;
 import androidx.test.core.app.ActivityScenario;
@@ -51,7 +50,6 @@ public final class MuonNotificationPermissionDialogTest {
         // user-set/user-fixed flags with adb before instrumentation starts.
         assertEquals("The connected-test task must reset POST_NOTIFICATIONS before instrumentation",
                 PackageManager.PERMISSION_DENIED, context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS));
-        context.getSharedPreferences("muon.notifications", Context.MODE_PRIVATE).edit().clear().apply();
         UiAutomation automation = instrumentation.getUiAutomation();
         AccessibilityServiceInfo automationInfo = automation.getServiceInfo();
         int originalFlags = automationInfo.flags;
@@ -103,8 +101,8 @@ public final class MuonNotificationPermissionDialogTest {
                     if (action.equals("dismiss")) {
                         // A second call cannot replace the first callback while Android owns the dialog.
                         scenario.onActivity(current -> current.getWebViewForTest().evaluateJavascript(
-                                "void (async()=>{try{await __muon_plugin_call('android-notifications-capability',"
-                                        + "'muon.android.notifications.requestPermission',[]);"
+                                "void (async()=>{try{await __muon_plugin_call('permissions-capability',"
+                                        + "'muon.permissions.camera.request',[]);"
                                         + "muonAndroidTest.postMessage('unexpected-second-request');}catch(error){"
                                         + "muonAndroidTest.postMessage('rejected-second-request');}})();", null));
                         assertEquals("rejected-second-request", activity.awaitTestMessage(30, TimeUnit.SECONDS));
@@ -119,27 +117,14 @@ public final class MuonNotificationPermissionDialogTest {
                     String message = activity.awaitTestMessage(30, TimeUnit.SECONDS);
                     assertNotNull("Permission request must settle after " + action, message);
                     JSONObject reply = new JSONObject(message);
-                    assertTrue(reply.toString(), reply.getBoolean("ok"));
-                    JSONObject result = new JSONObject(reply.getString("value"));
-                    Log.i("MuonPermissionTest", action + ": " + result);
-                    JSONObject state = result.getJSONObject("state");
-                    assertTrue(state.getBoolean("requestedBefore"));
-                    assertEquals(5, state.length());
-                    if (action.equals("allow")) {
-                        assertEquals("granted", result.getString("result"));
-                        assertEquals("granted", state.getString("runtimePermission"));
-                        assertTrue(state.getBoolean("notificationsEnabled"));
-                        assertFalse(state.getBoolean("settingsSuggested"));
+                    if (!reply.getBoolean("ok")) {
+                        assertEquals(reply.toString(), "dismiss", action);
+                        assertTrue(reply.toString(), reply.getString("error").contains("permission_request_interrupted"));
                     } else {
-                        assertEquals("denied", state.getString("runtimePermission"));
-                        assertFalse(state.getBoolean("notificationsEnabled"));
-                        if (action.equals("deny")) {
-                            assertEquals("not-granted", result.getString("result"));
-                        } else {
-                            assertTrue(result.toString(), result.getString("result").equals("interrupted")
-                                    || result.getString("result").equals("not-granted"));
-                        }
+                        assertEquals(action.equals("allow") ? "granted" : "denied", reply.getString("value"));
                     }
+                    assertEquals(action.equals("allow") ? PackageManager.PERMISSION_GRANTED : PackageManager.PERMISSION_DENIED,
+                            activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS));
                     scenario.moveToState(Lifecycle.State.RESUMED);
                     assertEquals(0, activity.getNativePendingCallCountForTest());
                 }
@@ -247,16 +232,14 @@ public final class MuonNotificationPermissionDialogTest {
                     assertTrue(recreated.awaitPageReadyForTest(30, TimeUnit.SECONDS));
                     recreated.clearTestMessages();
                     instrumentation.runOnMainSync(() -> recreated.getWebViewForTest().evaluateJavascript(
-                            "void (async()=>{const value=await __muon_plugin_call('android-notifications-capability',"
-                                    + "'muon.android.notifications.getPermissionState',[]);"
+                            "void (async()=>{const value=await __muon_plugin_call('permissions-capability',"
+                                    + "'muon.permissions.notifications.getState',[]);"
                                     + "const events=JSON.parse(await __muon_plugin_call('notifications-capability','muon.notifications.getPendingEvents',[]));"
-                                    + "muonAndroidTest.postMessage(JSON.stringify({state:JSON.parse(value),events}));})();", null));
+                                    + "muonAndroidTest.postMessage(JSON.stringify({state:value,events}));})();", null));
                     String restored = recreated.awaitTestMessage(30, TimeUnit.SECONDS);
                     assertNotNull(restored);
                     JSONObject restoredReply = new JSONObject(restored);
-                    JSONObject state = restoredReply.getJSONObject("state");
-                    assertEquals("granted", state.getString("runtimePermission"));
-                    assertTrue(state.getBoolean("requestedBefore"));
+                    assertEquals("granted", restoredReply.getString("state"));
                     assertEquals(1, restoredReply.getJSONArray("events").length());
                     assertEquals(event.getString("eventId"), restoredReply.getJSONArray("events").getJSONObject(0).getString("eventId"));
                     int originalOrientation = recreated.getResources().getConfiguration().orientation;
@@ -368,8 +351,8 @@ public final class MuonNotificationPermissionDialogTest {
         try {
             activity.clearTestMessages();
             scenario.onActivity(current -> current.getWebViewForTest().evaluateJavascript(
-                    "void (async()=>{try{const value=await __muon_plugin_call('android-notifications-capability',"
-                            + "'muon.android.notifications.requestPermission',[]);"
+                    "void (async()=>{try{const value=await __muon_plugin_call('permissions-capability',"
+                            + "'muon.permissions.notifications.request',[]);"
                             + "muonAndroidTest.postMessage(JSON.stringify({ok:true,value}));}catch(error){"
                             + "muonAndroidTest.postMessage(JSON.stringify({ok:false,error:String(error)}));}})();", null));
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);

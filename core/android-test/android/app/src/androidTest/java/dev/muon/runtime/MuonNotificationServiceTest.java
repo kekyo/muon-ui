@@ -35,7 +35,7 @@ public final class MuonNotificationServiceTest {
         @Override public void completeVoid() { values.add("void"); }
         @Override public void completeString(@NonNull String value) { values.add(value); }
         @Override public void fail(@NonNull String diagnostic) { values.add("error:" + diagnostic); }
-        @Override public void completeUnsignedInteger(long value) { throw new AssertionError("Unexpected integer result"); }
+
         @Override public void completeBoolean(boolean value) { values.add(Boolean.toString(value)); }
         @Override public void completeBinary(@NonNull byte[] value) { throw new AssertionError("Unexpected binary result"); }
         String await() throws InterruptedException {

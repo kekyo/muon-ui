@@ -31,29 +31,11 @@ declare module "muon:notifications" {
   export const acknowledgeEvent: MuonNotificationsApi["acknowledgeEvent"];
 }
 
-declare module "muon:android.permissions" {
-  /** Check current grants for manifest permissions. */
-  export const getState: MuonAndroidPermissionsApi["getState"];
+declare module "muon:permissions" {
+  /** Check the current OS grant for a declared target. */
+  export const getState: MuonPermissionsApi["getState"];
   /** Ask for runtime permissions from the foreground Activity. */
-  export const request: MuonAndroidPermissionsApi["request"];
-}
-
-declare module "muon:android.accelerometer" {
-  /** Read the current foreground acquisition state. */
-  export const getState: MuonAndroidAccelerometerApi["getState"];
-  /** Request gravity-inclusive measurements. */
-  export const start: MuonAndroidAccelerometerApi["start"];
-  /** Release the current document’s sensor registration. */
-  export const stop: MuonAndroidAccelerometerApi["stop"];
-  /** Wait for the next acquisition change or sample. */
-  export const waitForChange: MuonAndroidAccelerometerApi["waitForChange"];
-}
-
-declare module "muon:android.usb" {
-  /** Enumerate attached devices without starting a foreground service. */
-  export const listDevices: MuonAndroidUsbApi["listDevices"];
-  /** Ask the user to grant this application access to one attachment. */
-  export const requestPermission: MuonAndroidUsbApi["requestPermission"];
+  export const request: MuonPermissionsApi["request"];
 }
 
 declare module "muon:android.settings" {
@@ -70,10 +52,6 @@ declare module "muon:android.notifications" {
   export const ensureChannel: MuonAndroidNotificationsApi["ensureChannel"];
   /** Read effective settings for an OS channel, or null when absent. */
   export const getChannel: MuonAndroidNotificationsApi["getChannel"];
-  /** Read current runtime permission and app-wide notification state. */
-  export const getPermissionState: MuonAndroidNotificationsApi["getPermissionState"];
-  /** Explicitly request notification permission from the foreground Activity. */
-  export const requestPermission: MuonAndroidNotificationsApi["requestPermission"];
 }
 
 declare module "muon:android.systemBars" {

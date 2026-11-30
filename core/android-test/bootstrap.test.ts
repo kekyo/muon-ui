@@ -4,32 +4,114 @@ import { muonAndroidBuiltinFunctionPaths } from '../android/renderer/android-api
 import type { MuonWebViewJavaScriptBridge } from '../android/renderer/webview-rpc.js';
 
 describe('packaged Android renderer', () => {
+  it('dispatches a resource grant to the package that registered the target', async () => {
+    const sent: string[] = [];
+    const bridge: MuonWebViewJavaScriptBridge = {
+      onmessage: null,
+      postMessage: (m) => {
+        sent.push(String(m));
+      },
+    };
+    const target: Record<PropertyKey, unknown> = {};
+    const namespace = 'muon.permissions.attachments';
+    const dispose = bootstrapMuonAndroid(
+      bridge,
+      {
+        version: 1,
+        contextId: 1,
+        mode: 'simple',
+        builtinFunctions: [],
+        namespaces: [
+          { namespace, setupScript: '', allowedFunctions: ['request'] },
+        ],
+        functions: [
+          {
+            id: 7,
+            namespace,
+            capabilityId: 'fixture-cap',
+            name: 'request',
+            publicName: 'request',
+            args: [{ type: 'string' }],
+            returnType: { type: 'string' },
+          },
+        ],
+      },
+      target
+    );
+    const api = (
+      target.muon as {
+        permissions: {
+          request(target: { id: string; resourceId: string }): Promise<string>;
+        };
+      }
+    ).permissions;
+    expect(Object.keys(api)).toEqual(['request']);
+    await expect(
+      api.request({ id: 'attachments', resourceId: '' })
+    ).rejects.toThrow();
+    const reply = api.request({
+      id: 'attachments',
+      resourceId: 'second-connection',
+    });
+    const call = JSON.parse(sent[0]!);
+    expect(call.capabilityId).toBe('fixture-cap');
+    expect(call.functionPath).toBe(namespace + '.request');
+    expect(call.arguments).toEqual(['second-connection']);
+    bridge.onmessage?.({
+      data: JSON.stringify({
+        version: 1,
+        type: 'result',
+        callId: call.callId,
+        success: true,
+        valueType: 'string',
+        value: 'granted',
+      }),
+    });
+    await expect(reply).resolves.toBe('granted');
+    dispose();
+  });
+  it('dispatches a permission request only for the published target', async () => {
+    const sent: string[] = [];
+    const bridge: MuonWebViewJavaScriptBridge = {
+      onmessage: null,
+      postMessage: (message) => {
+        sent.push(String(message));
+      },
+    };
+    const target: Record<PropertyKey, unknown> = {};
+    const dispose = bootstrapMuonAndroid(
+      bridge,
+      {
+        version: 1,
+        contextId: 1,
+        mode: 'simple',
+        namespaces: [],
+        functions: [],
+        builtinFunctions: ['muon.permissions.mic.request'],
+      },
+      target
+    );
+    const muon = target.muon as {
+      permissions: { request(target: string): Promise<string> };
+    };
+    await expect(muon.permissions.request('camera')).rejects.toThrow();
+    expect(sent).toHaveLength(0);
+    const pending = muon.permissions.request('mic');
+    const request = JSON.parse(sent[0]!);
+    expect(request.functionPath).toBe('muon.permissions.mic.request');
+    bridge.onmessage?.({
+      data: JSON.stringify({
+        version: 1,
+        type: 'result',
+        callId: request.callId,
+        success: true,
+        value: 'granted',
+      }),
+    });
+    await expect(pending).resolves.toBe('granted');
+    dispose();
+  });
   it.each([
-    [
-      'muon.android.permissions.request',
-      [['android.permission.CAMERA']],
-      ['["android.permission.CAMERA"]'],
-      { 'android.permission.CAMERA': true },
-    ],
-    [
-      'muon.android.usb.listDevices',
-      [],
-      [],
-      [
-        {
-          connectionId: 'attachment',
-          vendorId: 123,
-          productId: 456,
-          permitted: false,
-        },
-      ],
-    ],
-    [
-      'muon.android.usb.requestPermission',
-      ['attachment'],
-      ['attachment'],
-      true,
-    ],
     [
       'muon.android.settings.open',
       ['notifications', { fallback: 'app-details' }],
@@ -39,12 +121,6 @@ describe('packaged Android renderer', () => {
         target: 'app-details',
         fallbackUsed: true,
       },
-    ],
-    [
-      'muon.android.notifications.getPermissionState',
-      [],
-      [],
-      { runtimePermission: 'denied', notificationsEnabled: false },
     ],
   ])(
     'converts enabled validate calls with their page capability: %s',

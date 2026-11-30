@@ -81,6 +81,9 @@ public final class MuonActivity extends Activity {
                 config.put("notifications", new JSONObject().put("enabled",
                         getIntent().getBooleanExtra("notifications-enabled", false)));
             }
+            if (getIntent().getBooleanExtra("validate-permissions", false)) {
+                config.getJSONObject("plugin").put("mode", "validate");
+            }
             host.start("", new MuonAppConfig(config));
         } catch (JSONException error) {
             throw new IllegalStateException("Invalid test host configuration", error);

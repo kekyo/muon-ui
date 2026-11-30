@@ -22,6 +22,7 @@ final class MuonAppConfig {
     final String startPage;
     final JSONObject values;
     final JSONObject systemBars;
+    final JSONObject permissionTargets;
     final boolean pluginEnabled;
     final boolean notificationsEnabled;
     final boolean servicesConfigured;
@@ -36,6 +37,7 @@ final class MuonAppConfig {
         startPage = config.getString("startPage");
         web = new MuonWebDeployment(startPage, config.optJSONObject("web"));
         values = config.getJSONObject("values");
+        permissionTargets = config.has("permissionTargets") ? config.getJSONObject("permissionTargets") : new JSONObject();
         JSONObject services = config.optJSONObject("services");
         servicesConfigured = services != null && services.length() != 0;
         systemBars = config.has("systemBars") ? config.getJSONObject("systemBars") : new JSONObject();

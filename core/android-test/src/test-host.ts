@@ -13,7 +13,10 @@ import {
   createMuonAndroidSimpleApi,
   type MuonAndroidInsetsWatcher,
 } from '../../android/renderer/android-api.js';
-import { installMuonAndroidNativePluginApi } from '../../android/renderer/native-plugin-api.js';
+import {
+  createMuonAndroidPagePermissions,
+  installMuonAndroidNativePluginApi,
+} from '../../android/renderer/native-plugin-api.js';
 import { readMuonAndroidRendererMetadata } from '../../android/renderer/native-plugin-metadata.js';
 import type {
   MuonNotificationEvent,
@@ -52,13 +55,11 @@ if (bridge === undefined) {
     'muon.services': 'services-capability',
     'muon.android.systemBars': 'system-bars-capability',
     'muon.android.settings': 'settings-capability',
-    'muon.android.permissions': 'permissions-capability',
-    'muon.android.accelerometer': 'accelerometer-capability',
-    'muon.android.usb': 'usb-capability',
     'muon.android.notifications': 'android-notifications-capability',
     'muon.notifications': 'notifications-capability',
   });
   const androidApi = {
+    permissions: createMuonAndroidPagePermissions(client, rendererMetadata),
     browser: simpleApi.browser,
     environments: simpleApi.environments,
     fs: simpleApi.fs,
@@ -267,10 +268,10 @@ if (bridge === undefined) {
   const refreshPermission = async (): Promise<void> => {
     try {
       permissionOutput.textContent =
-        androidApi.android.notifications === undefined
+        androidApi.permissions.getState === undefined
           ? 'Notifications are disabled in this application.'
           : JSON.stringify(
-              await androidApi.android.notifications.getPermissionState(),
+              await androidApi.permissions.getState('notifications'),
               null,
               2
             );
@@ -286,10 +287,9 @@ if (bridge === undefined) {
     [
       'Request notification permission',
       async () => {
-        if (androidApi.android.notifications === undefined)
+        if (androidApi.permissions.request === undefined)
           throw new Error('Notifications are disabled');
-        const result =
-          await androidApi.android.notifications.requestPermission();
+        const result = await androidApi.permissions.request('notifications');
         await refreshPermission();
         return result;
       },

@@ -124,15 +124,11 @@ See the [Android guide](./android.md#system-bars-and-safe-areas) for initial lay
 
 | Function | Behavior |
 | --- | --- |
-| `getPermissionState()` | Read runtime permission and application-wide notification settings |
-| `requestPermission()` | Explicitly request permission from the foreground Activity |
 | `getCapabilities()` | Read Android-specific `channels` support |
 | `ensureChannel(options)` | Register a channel and return its effective OS settings |
 | `getChannel(id)` | Read channel settings; return `null` if unregistered |
 
-`getPermissionState()` returns `runtimePermission: "not-required" | "granted" | "denied"`, `notificationsEnabled`, `requestedBefore`, `shouldShowRationale`, and `settingsSuggested`. Below API 33, runtime permission is `not-required`, but OS settings can still disable notifications. `denied` includes never requested. `requestedBefore` records that Muon called the request API; it does not prove that a dialog appeared. `settingsSuggested` is not a permanent-denial diagnosis.
-
-`requestPermission()` returns fresh `state` and `result: "granted" | "not-granted" | "interrupted" | "not-required"`. `not-granted` cannot distinguish every denial, dismissal, and suppressed dialog. Concurrent requests, a missing foreground Activity, and destruction of the requesting page are errors. Startup and posting never display a permission dialog automatically. See [Android permission outcomes](https://developer.android.com/develop/ui/views/notifications/notification-permission).
+Call `muon.permissions.getState("notifications")` to check the grant or `muon.permissions.request("notifications")` to request it. Both return `"not-required"` below API 33. Users can still disable notifications in OS settings. Check `app.state` from `muon.notifications.getStatus()` before posting. [Android notification permission](https://developer.android.com/develop/ui/views/notifications/notification-permission)
 
 Channels are available on API 26 and later. Registration requires `id`, `name`, and `importance: "min" | "low" | "default" | "high"`; `description` is optional. Existing user settings are preserved. The returned object is `{ id, name, description, importance, enabled }`; a disabled importance is `none`. API 24 and 25 reject channel operations and accept posts only to statically declared categories. See [Android channels](https://developer.android.com/develop/ui/views/notifications/channels).
 

@@ -13,7 +13,6 @@ import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.Process;
 import android.webkit.WebView;
 
 import androidx.annotation.NonNull;
@@ -34,8 +33,6 @@ final class MuonAndroidPlatformService implements AutoCloseable {
 
         void completeString(@NonNull String value);
 
-        void completeUnsignedInteger(long value);
-
         void completeBoolean(boolean value);
 
         void completeBinary(@NonNull byte[] value);
@@ -47,15 +44,12 @@ final class MuonAndroidPlatformService implements AutoCloseable {
     private static final float MINIMUM_ZOOM = 0.25f;
     private static final float MAXIMUM_ZOOM = 5.0f;
 
-    private final JSONObject configValues;
     private Activity activity;
     private WebView webView;
     private final MuonAndroidFilesystemService filesystemService;
     private final MuonAndroidSystemBarsService systemBarsService;
     private final MuonAndroidSettingsService settingsService;
-    private final MuonAndroidAccelerometer accelerometer;
-    private final MuonAndroidDeviceService deviceService;
-    private final MuonAndroidNotificationPermissionService notificationPermissionService;
+    private final MuonAndroidPermissions permissions;
     private final MuonAndroidNotificationService notificationService;
     private MuonServiceClient serviceClient;
     private final boolean servicesConfigured;
@@ -65,11 +59,9 @@ final class MuonAndroidPlatformService implements AutoCloseable {
     MuonAndroidPlatformService(
             @NonNull Activity activity,
             @NonNull WebView webView,
-            @NonNull MuonAppConfig config) {
+            @NonNull MuonAppConfig config, @NonNull MuonAndroidPermissions permissions) {
+        this.permissions = permissions;
         this.activity = activity;
-        accelerometer = new MuonAndroidAccelerometer(activity);
-        deviceService = new MuonAndroidDeviceService(activity);
-        configValues = config.values;
         this.webView = webView;
         filesystemService = new MuonAndroidFilesystemService(
                 new Handler(Looper.getMainLooper()), activity.getFilesDir());
@@ -80,7 +72,6 @@ final class MuonAndroidPlatformService implements AutoCloseable {
                 retained instanceof String ? (String) retained : null);
         notificationService = new MuonAndroidNotificationService(activity, config);
         settingsService = new MuonAndroidSettingsService(activity, notificationService::hasChannel);
-        notificationPermissionService = new MuonAndroidNotificationPermissionService(activity, config.notificationsEnabled);
         serviceClient = new MuonServiceClient(activity);
         servicesConfigured = config.servicesConfigured;
         if (servicesConfigured) serviceClient.activate();
@@ -101,14 +92,6 @@ final class MuonAndroidPlatformService implements AutoCloseable {
                     callId, functionPath, arguments, attachments, completion);
             return;
         }
-        if (functionPath.startsWith("muon.android.accelerometer.")) {
-            accelerometer.invoke(callId, functionPath, arguments, attachments, completion);
-            return;
-        }
-        if (functionPath.startsWith("muon.android.permissions.") || functionPath.startsWith("muon.android.usb.")) {
-            deviceService.invoke(callId, functionPath, arguments, attachments, completion);
-            return;
-        }
         if (functionPath.startsWith("muon.services.")) {
             invokeService(functionPath, arguments, attachments, completion);
             return;
@@ -121,9 +104,8 @@ final class MuonAndroidPlatformService implements AutoCloseable {
             settingsService.invoke(functionPath, arguments, attachments, completion);
             return;
         }
-        if (functionPath.equals("muon.android.notifications.getPermissionState")
-                || functionPath.equals("muon.android.notifications.requestPermission")) {
-            notificationPermissionService.invoke(callId, functionPath, arguments, attachments, completion);
+        if (functionPath.startsWith("muon.permissions.")) {
+            permissions.invoke(callId, functionPath, arguments, attachments, completion);
             return;
         }
         if (functionPath.startsWith("muon.notifications.") || functionPath.startsWith("muon.android.notifications.")) {
@@ -139,12 +121,6 @@ final class MuonAndroidPlatformService implements AutoCloseable {
             switch (functionPath) {
                 case "muon.environments.getVariables":
                     completion.completeString(createEnvironmentVariables().toString());
-                    return;
-                case "muon.environments.getConfigValues":
-                    completion.completeString(createConfigValues().toString());
-                    return;
-                case "muon.environments.getProcessId":
-                    completion.completeUnsignedInteger(Integer.toUnsignedLong(Process.myPid()));
                     return;
                 case "muon.environments.getRuntimeInfo":
                     completion.completeString(createRuntimeInfo().toString());
@@ -191,20 +167,16 @@ final class MuonAndroidPlatformService implements AutoCloseable {
     }
 
     void cancel(int callId) {
-        accelerometer.cancel(callId);
-        deviceService.cancel(callId);
         filesystemService.cancel(callId);
         systemBarsService.cancel(callId);
-        notificationPermissionService.cancel(callId);
+        permissions.cancel(callId);
         notificationService.cancel(callId);
     }
 
     void cancelAll() {
-        accelerometer.releasePage();
-        deviceService.cancelAll();
         filesystemService.cancelAll();
         systemBarsService.cancelAll();
-        notificationPermissionService.cancelAll();
+        permissions.cancelRpcCalls();
         notificationService.cancelAll();
         serviceClient.close();
         if (activity != null) {
@@ -246,10 +218,7 @@ final class MuonAndroidPlatformService implements AutoCloseable {
     }
 
     void setResumed(boolean value) {
-        accelerometer.setResumed(value);
-        deviceService.setResumed(value);
         settingsService.setResumed(value);
-        notificationPermissionService.setResumed(value);
         resumed = value;
         serviceClient.setResumed(value);
         if (value && servicesConfigured) serviceClient.activate();
@@ -257,11 +226,6 @@ final class MuonAndroidPlatformService implements AutoCloseable {
 
     void onNotificationIntent(Intent intent) { notificationService.onNotificationIntent(intent); }
     int getActiveNotificationWatchCount() { return notificationService.getActiveWatchCount(); }
-
-    boolean onRequestPermissionsResult(int code, @NonNull String[] permissions, @NonNull int[] results) {
-        return deviceService.onRequestPermissionsResult(code, permissions, results)
-                || notificationPermissionService.onRequestPermissionsResult(code, permissions, results);
-    }
 
     MuonAndroidSystemBarsService getSystemBarsService() { return systemBarsService; }
 
@@ -279,12 +243,9 @@ final class MuonAndroidPlatformService implements AutoCloseable {
 
     @Override
     public void close() {
-        accelerometer.releasePage();
-        deviceService.close();
         filesystemService.close();
         systemBarsService.close();
         settingsService.close();
-        notificationPermissionService.close();
         notificationService.close();
         serviceClient.close();
         activity = null;
@@ -298,10 +259,6 @@ final class MuonAndroidPlatformService implements AutoCloseable {
             result.put(entry.getKey(), entry.getValue());
         }
         return result;
-    }
-
-    @NonNull private JSONObject createConfigValues() {
-        return configValues;
     }
 
     @NonNull private JSONObject createRuntimeInfo() throws JSONException {

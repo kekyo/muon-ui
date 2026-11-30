@@ -27,6 +27,8 @@ declare global {
     readonly executor: MuonExecutorApi;
     /** Filesystem operations exposed by the built-in muon filesystem plugin. */
     readonly fs: MuonFsApi;
+    /** Application permission targets published to this page. */
+    readonly permissions?: MuonPermissionsApi;
     /** Android-only operations, present when permitted by the plugin policy. */
     readonly android?: MuonAndroidApi;
     /** Native local notifications, present only when enabled and permitted. */
@@ -620,73 +622,8 @@ declare global {
     readonly channels: MuonNotificationSupport;
   }
 
-  /** Latest gravity-inclusive reading in the device's natural orientation. */
-  interface MuonAndroidAccelerationSample {
-    /** Measurement time in microseconds since boot, including sleep. */
-    readonly elapsedUs: number;
-    /** Native callback time on the same clock, in microseconds. */
-    readonly receivedElapsedUs: number;
-    /** Acceleration to the right in metres per second squared. */
-    readonly x: number;
-    /** Acceleration toward the top in metres per second squared. */
-    readonly y: number;
-    /** Acceleration out of the screen in metres per second squared. */
-    readonly z: number;
-    /** Android sensor accuracy indicator. */
-    readonly accuracy: number;
-  }
-
-  /** Current ownership, sampling state and most recent foreground measurement. */
-  interface MuonAndroidAccelerationSnapshot {
-    /** Monotonically increasing change number, scoped to this Activity. */
-    readonly revision: number;
-    /** A requested and suspended sensor resumes when the Activity returns. */
-    readonly status: {
-      /** Current registration state. */
-      readonly state:
-        "stopped" | "suspended" | "active" | "unavailable" | "failed";
-      /** Stable failure code when acquisition cannot proceed. */
-      readonly error: string | null;
-      /** Requested sampling interval in microseconds. */
-      readonly intervalUs: number;
-    };
-    /** Latest sample since the last state transition, or null before the first reading. */
-    readonly sample: MuonAndroidAccelerationSample | null;
-  }
-
-  /** Page-owned foreground access to the device accelerometer. */
-  interface MuonAndroidAccelerometerApi {
-    /** Read current ownership without registering a listener.
-     * @returns The latest snapshot.
-     */
-    readonly getState: () => Promise<MuonAndroidAccelerationSnapshot>;
-    /** Request readings at approximately 10 Hz while the Activity is resumed.
-     * @returns The resulting state. Repeated requests share one registration.
-     */
-    readonly start: () => Promise<MuonAndroidAccelerationSnapshot>;
-    /** Release this document's registration, including its request to resume later.
-     * @returns The resulting snapshot.
-     */
-    readonly stop: () => Promise<MuonAndroidAccelerationSnapshot>;
-    /** Wait for the next state transition or reading. A slow reader receives the latest snapshot.
-     * @param revision - Last revision observed by this document.
-     * @param options - Optional cancellation of this wait.
-     * @returns The latest snapshot after the supplied revision.
-     */
-    readonly waitForChange: (
-      revision: number,
-      options?: { signal?: AbortSignal },
-    ) => Promise<MuonAndroidAccelerationSnapshot>;
-  }
-
   /** Operations specific to the Android WebView backend. */
   interface MuonAndroidApi {
-    /** Runtime permission queries and requests for this application. */
-    readonly permissions: MuonAndroidPermissionsApi;
-    /** Page-owned foreground measurements. */
-    readonly accelerometer: MuonAndroidAccelerometerApi;
-    /** USB host attachments and their temporary grants. */
-    readonly usb: MuonAndroidUsbApi;
     /** Control and observe the Android system bars. */
     readonly systemBars: MuonAndroidSystemBarsApi;
     /** Open app-scoped Android system settings. */
@@ -695,55 +632,35 @@ declare global {
     readonly notifications?: MuonAndroidNotificationsApi;
   }
 
-  /** Android USB device as observed during this attachment. */
-  interface MuonAndroidUsbDevice {
-    /** Opaque ID that expires when this attachment ends. */
-    readonly connectionId: string;
-    /** USB vendor and product identifiers from the device descriptor. */
-    readonly vendorId: number;
-    /** USB product identifier. */
-    readonly productId: number;
-    /** Manufacturer-provided product name, when readable. */
-    readonly productName: string | null;
-    /** Serial number, available only after permission and when supplied. */
-    readonly serialNumber: string | null;
-    /** USB device class. Composite devices can report zero. */
-    readonly deviceClass: number;
-    /** Classes of the interfaces offered by the attached device. */
-    readonly interfaceClasses: readonly number[];
-    /** Whether the application currently has USB permission for this device. */
-    readonly permitted: boolean;
-  }
+  /** Current OS grant for a registered target. */
+  type MuonPermissionState = "granted" | "denied" | "not-required";
 
-  /** Runtime permissions declared by the application manifest. */
-  interface MuonAndroidPermissionsApi {
-    /** Read current grants for the supplied Android permission names.
-     * @param names - Fully qualified names from the application manifest.
-     * @returns A map from each requested name to its current grant.
+  /** A target ID or a live resource selected from that provider. */
+  type MuonPermissionTarget =
+    | string
+    | {
+        /** Target ID registered by the plugin. */
+        readonly id: string;
+        /** Identifier issued by the provider for this connection. */
+        readonly resourceId: string;
+      };
+
+  /** Permission operations authorized for this page by the application. */
+  interface MuonPermissionsApi {
+    /** Check the registered target without prompting the user.
+     * @param target - Declared target ID or provider-issued resource.
+     * @returns Current grant or not-required when no OS grant is needed.
      */
     readonly getState: (
-      names: readonly string[],
-    ) => Promise<Readonly<Record<string, boolean>>>;
-    /** Request runtime grants together from the foreground Activity.
-     * @param names - Fully qualified names from the application manifest.
-     * @returns Current grants after the OS responds. Rejects on interruption.
+      target: MuonPermissionTarget,
+    ) => Promise<MuonPermissionState>;
+    /** Ask for a grant from the foreground Activity.
+     * @param target - Declared target ID or provider-issued resource.
+     * @returns Current grant. Rejects if interrupted or no foreground Activity is available.
      */
     readonly request: (
-      names: readonly string[],
-    ) => Promise<Readonly<Record<string, boolean>>>;
-  }
-
-  /** Observe USB attachments and explicitly ask the user to grant access. */
-  interface MuonAndroidUsbApi {
-    /** List current devices without starting a foreground service.
-     * @returns One entry per attachment, including devices without permission.
-     */
-    readonly listDevices: () => Promise<readonly MuonAndroidUsbDevice[]>;
-    /** Ask Android to grant the application access to one attachment.
-     * @param connectionId - Opaque ID returned by listDevices.
-     * @returns The grant state. Rejects if the device detached.
-     */
-    readonly requestPermission: (connectionId: string) => Promise<boolean>;
+      target: MuonPermissionTarget,
+    ) => Promise<MuonPermissionState>;
   }
 
   /** System settings screens scoped to this application. */
@@ -797,37 +714,7 @@ declare global {
     ) => Promise<MuonAndroidSettingsResult>;
   }
 
-  /** Current notification permission observations; not a permanent-denial diagnosis. */
-  interface MuonAndroidNotificationPermissionState {
-    /** API <33 needs no runtime permission; denied includes never requested. */
-    readonly runtimePermission: "not-required" | "granted" | "denied";
-    /** Whether Android currently permits notifications for this application. */
-    readonly notificationsEnabled: boolean;
-    /** Whether Muon invoked the OS request API before; does not prove a dialog appeared. */
-    readonly requestedBefore: boolean;
-    /** Android's current recommendation to explain the permission before requesting. */
-    readonly shouldShowRationale: boolean;
-    /**
-     * Whether directing the user to settings may help; not proof of permanent denial.
-     * @remarks True when notifications are disabled and runtime permission is not
-     * needed or already granted, or when a previous request has no rationale flag.
-     */
-    readonly settingsSuggested: boolean;
-  }
-
-  /** Observations after a notification permission request settles. */
-  interface MuonAndroidNotificationPermissionResult {
-    /** Fresh OS permission and app-wide notification state. */
-    readonly state: MuonAndroidNotificationPermissionState;
-    /**
-     * Limited outcome provided by the OS callback.
-     * @remarks Interrupted means an empty permission result. Not-granted does
-     * not distinguish denial from every dismissal or suppressed dialog.
-     */
-    readonly result: "granted" | "not-granted" | "interrupted" | "not-required";
-  }
-
-  /** Android notification permission operations, exposed only when notifications are enabled. */
+  /** Android notification channel operations, exposed only when notifications are enabled. */
   interface MuonAndroidNotificationsApi {
     /**
      * Reads availability of Android-only notification features.
@@ -850,19 +737,6 @@ declare global {
     readonly getChannel: (
       id: string,
     ) => Promise<MuonAndroidNotificationChannel | null>;
-    /**
-     * Reads current OS state without requesting permission.
-     * @returns Fresh runtime permission and app-wide notification observations.
-     */
-    readonly getPermissionState: () => Promise<MuonAndroidNotificationPermissionState>;
-    /**
-     * Explicitly requests notification permission from the foreground Activity.
-     * @returns State after the limited OS outcome; API <33 returns not-required.
-     * @remarks Only one request can be pending. Rejects if the Activity is not
-     * available or foreground, or when its page context is destroyed. No request
-     * runs automatically at startup or when a notification is posted.
-     */
-    readonly requestPermission: () => Promise<MuonAndroidNotificationPermissionResult>;
   }
 
   /** Placement of web content relative to system bars and display cutouts. */

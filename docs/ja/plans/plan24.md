@@ -10,15 +10,15 @@ Muon 自身が解釈するデータと呼び出しの管理を NDK の C/C++ に
 
 ## 現行コードから分かったこと
 
-調査時点は `develop` の `f9f4a88f`。製品ランタイムには Java が28ファイル、計6,918行あり、Kotlin の `.kt` はない。このほかにアプリのビルド時に論理サービスごとの Java クラスを生成する。Gradle の Kotlin スクリプトとテスト用 Java は製品ランタイムの集計から除いた。最小対応は API 24、対象の ABI は `arm64-v8a` と `x86_64` である。利用アプリにはビルド済み Android ライブラリ（AAR）を配布している。[ランタイムのソース](../../../core/android/runtime/src/main)・[サービスクラスの生成](../../../ui/android/build.ts)・[対応環境](../../../core/android/toolchain.json)・[Android 版の配布方法](../android.md)
+調査時点は `develop` の `f9f4a88f`。製品ランタイムには Java が28ファイル、計6,918行あり、Kotlin の `.kt` はない。このほかにアプリのビルド時に論理サービスごとの Java クラスを生成する。Gradle の Kotlin スクリプトとテスト用 Java は製品ランタイムの集計から除いた。最小対応は API 24、対象の ABI は `arm64-v8a` と `x86_64` である。利用アプリにはビルド済み Android ライブラリ（AAR）を配布している。[ランタイムのソース](https://github.com/kekyo/muon-ui/blob/f9f4a88f1b88e5fe480cbe688c1d965a6b8ae239/core/android/runtime/src/main)・[サービスクラスの生成](https://github.com/kekyo/muon-ui/blob/f9f4a88f1b88e5fe480cbe688c1d965a6b8ae239/ui/android/build.ts)・[対応環境](https://github.com/kekyo/muon-ui/blob/f9f4a88f1b88e5fe480cbe688c1d965a6b8ae239/core/android/toolchain.json)・[Android 版の配布方法](../android.md)
 
 ### ページからネイティブコードを呼ぶ経路
 
-Muon はページからの関数呼び出し（RPC）を共通の C++ ホストで管理し、tra-ffic でネイティブプラグインの関数を呼ぶ。cardio は Android の Looper に接続し、処理を所有するスレッドへ非同期の仕事を戻す。Android の Java と C/C++ の呼び出しには JNI を使う。[共通 RPC ホスト](../../../core/common/src/rpc/muon_rpc_host.cpp)・[ネイティブプラグインの実行](../../../core/common/src/plugins/muon_plugin_runtime.cpp)・[Android の cardio 接続](../../../core/android/runtime/src/main/cpp/muon_android_dispatcher.cpp)
+Muon はページからの関数呼び出し（RPC）を共通の C++ ホストで管理し、tra-ffic でネイティブプラグインの関数を呼ぶ。cardio は Android の Looper に接続し、処理を所有するスレッドへ非同期の仕事を戻す。Android の Java と C/C++ の呼び出しには JNI を使う。[共通 RPC ホスト](https://github.com/kekyo/muon-ui/blob/f9f4a88f1b88e5fe480cbe688c1d965a6b8ae239/core/common/src/rpc/muon_rpc_host.cpp)・[ネイティブプラグインの実行](https://github.com/kekyo/muon-ui/blob/f9f4a88f1b88e5fe480cbe688c1d965a6b8ae239/core/common/src/plugins/muon_plugin_runtime.cpp)・[Android の cardio 接続](https://github.com/kekyo/muon-ui/blob/f9f4a88f1b88e5fe480cbe688c1d965a6b8ae239/core/android/runtime/src/main/cpp/muon_android_dispatcher.cpp)
 
-現在の WebView では Java の `MuonRpcBridge` が送信元のオリジンとメインフレームかどうかを確認する。さらに要求の JSON を読み、同じ引数から JSON 文字列と `NativeArgument[]` を作る。分割して受け取るバイナリも Java で組み立てる。C++ は呼び先に応じて使う表現を選ぶ。ネイティブプラグインはそのまま C++ から呼び出せるが、Android 組み込み関数には引数を再び Java に渡す経路がある。[WebView の受信と完了通知](../../../core/android/runtime/src/main/java/dev/muon/runtime/MuonRpcBridge.java)・[JNI と呼び先の選択](../../../core/android/runtime/src/main/cpp/muon_android_rpc_jni.cpp)
+現在の WebView では Java の `MuonRpcBridge` が送信元のオリジンとメインフレームかどうかを確認する。さらに要求の JSON を読み、同じ引数から JSON 文字列と `NativeArgument[]` を作る。分割して受け取るバイナリも Java で組み立てる。C++ は呼び先に応じて使う表現を選ぶ。ネイティブプラグインはそのまま C++ から呼び出せるが、Android 組み込み関数には引数を再び Java に渡す経路がある。[WebView の受信と完了通知](https://github.com/kekyo/muon-ui/blob/f9f4a88f1b88e5fe480cbe688c1d965a6b8ae239/core/android/runtime/src/main/java/dev/muon/runtime/MuonRpcBridge.java)・[JNI と呼び先の選択](https://github.com/kekyo/muon-ui/blob/f9f4a88f1b88e5fe480cbe688c1d965a6b8ae239/core/android/runtime/src/main/cpp/muon_android_rpc_jni.cpp)
 
-例えば `muon.environments.getProcessId()` は、引数がなくても次の順に実行される。[PID を返す現行実装](../../../core/android/runtime/src/main/java/dev/muon/runtime/MuonAndroidPlatformService.java)
+例えば `muon.environments.getProcessId()` は、引数がなくても次の順に実行される。[PID を返す現行実装](https://github.com/kekyo/muon-ui/blob/f9f4a88f1b88e5fe480cbe688c1d965a6b8ae239/core/android/runtime/src/main/java/dev/muon/runtime/MuonAndroidPlatformService.java)
 
 ```text
 ページ → WebView の Java リスナー → C++ の RPC ホスト
@@ -27,9 +27,9 @@ Muon はページからの関数呼び出し（RPC）を共通の C++ ホスト�
 
 ### デバイス固有の権限処理
 
-`muon.android.permissions.request(names)` は、要求された名前がアプリの Manifest に宣言されているか検査する。同じ Java クラスが USB の接続 ID、許可ダイアログ、切断通知も扱う。通知権限には別の未完了要求があり、Activity の権限コールバックはどの処理が応答を待っているかを順番に問い合わせる。WebView の位置情報要求と、ローカルネットワークへのアクセス許可後にページを再読み込みする処理にも独自の継続処理がある。[通常権限と USB](../../../core/android/runtime/src/main/java/dev/muon/runtime/MuonAndroidDeviceService.java)・[通知権限](../../../core/android/runtime/src/main/java/dev/muon/runtime/MuonAndroidNotificationPermissionService.java)・[WebView の権限処理](../../../core/android/runtime/src/main/java/dev/muon/runtime/MuonWebPermissions.java)
+`muon.android.permissions.request(names)` は、要求された名前がアプリの Manifest に宣言されているか検査する。同じ Java クラスが USB の接続 ID、許可ダイアログ、切断通知も扱う。通知権限には別の未完了要求があり、Activity の権限コールバックはどの処理が応答を待っているかを順番に問い合わせる。WebView の位置情報要求と、ローカルネットワークへのアクセス許可後にページを再読み込みする処理にも独自の継続処理がある。[通常権限と USB](https://github.com/kekyo/muon-ui/blob/f9f4a88f1b88e5fe480cbe688c1d965a6b8ae239/core/android/runtime/src/main/java/dev/muon/runtime/MuonAndroidDeviceService.java)・[通知権限](https://github.com/kekyo/muon-ui/blob/f9f4a88f1b88e5fe480cbe688c1d965a6b8ae239/core/android/runtime/src/main/java/dev/muon/runtime/MuonAndroidNotificationPermissionService.java)・[WebView の権限処理](https://github.com/kekyo/muon-ui/blob/f9f4a88f1b88e5fe480cbe688c1d965a6b8ae239/core/android/runtime/src/main/java/dev/muon/runtime/MuonWebPermissions.java)
 
-USB と加速度の関数名は TypeScript の組み込み一覧、レンダラーの公開 API、C++ の呼び出し許可、Java の振り分けに個別に登録されている。USB はパッケージ作成時にも参照される。利用できる関数名を調べて Manifest に `MuonUsbDeviceProvider` を追加し、このクラスを通じて画面とサービスが接続 ID を共有する。公開 Java メソッドには機器の列挙・監視・オープンも含まれる。[組み込み関数一覧](../../../core/android/function-paths.ts)・[USB の公開クラス](../../../core/android/runtime/src/main/java/dev/muon/runtime/MuonUsbDeviceProvider.java)・[製品 Manifest](../../../ui/android/templates/AndroidManifest.xml.fc)
+USB と加速度の関数名は TypeScript の組み込み一覧、レンダラーの公開 API、C++ の呼び出し許可、Java の振り分けに個別に登録されている。USB はパッケージ作成時にも参照される。利用できる関数名を調べて Manifest に `MuonUsbDeviceProvider` を追加し、このクラスを通じて画面とサービスが接続 ID を共有する。公開 Java メソッドには機器の列挙・監視・オープンも含まれる。[組み込み関数一覧](https://github.com/kekyo/muon-ui/blob/f9f4a88f1b88e5fe480cbe688c1d965a6b8ae239/core/android/function-paths.ts)・[USB の公開クラス](https://github.com/kekyo/muon-ui/blob/f9f4a88f1b88e5fe480cbe688c1d965a6b8ae239/core/android/runtime/src/main/java/dev/muon/runtime/MuonUsbDeviceProvider.java)・[製品 Manifest](https://github.com/kekyo/muon-ui/blob/f9f4a88f1b88e5fe480cbe688c1d965a6b8ae239/ui/android/templates/AndroidManifest.xml.fc)
 
 ## Android 側に残る境界と他の方式の比較
 
@@ -50,7 +50,7 @@ System WebView のドキュメント開始時のスクリプト登録、テキ�
 | --- | --- |
 | カメラやマイク | プラグインは必要な Android の実行時権限名を宣言する。同じ許可手順を使う機能は宣言だけで追加できる。Android ホストが Manifest を照合し、前景の Activity から OS に要求する。[Android の実行時権限](https://developer.android.com/training/permissions/requesting) |
 | USB 機器を一台選んで利用 | プラグインが機器を列挙して接続 ID を発行し、その ID の機器について OS に許可を求める。OS は結果を PendingIntent で返す。切断時に許可と接続 ID が失効するため、再接続した機器は改めて照合する。コアは接続 ID の形式や USB の手順を解釈しない。[UsbManager](https://developer.android.com/reference/android/hardware/usb/UsbManager) |
-| 加速度の取得 | 現行の通常の加速度計は約 10 Hz を要求し、測定用の許可ダイアログを必要としない。プラグインが機器の有無と購読の開始・停止を扱い、Muon はページからの利用を制限する。NDK のセンサー取得 API を使う際は対応 OS を確認する。推奨の `ASensorManager_getInstanceForPackage` は API 26 以降である。[現行の測定条件](../../../core/android/runtime/src/main/java/dev/muon/runtime/MuonAndroidAccelerometer.java)・[Android のセンサー](https://developer.android.com/develop/sensors-and-location/sensors/sensors_overview)・[NDK Sensor API](https://developer.android.com/ndk/reference/group/sensor) |
+| 加速度の取得 | 現行の通常の加速度計は約 10 Hz を要求し、測定用の許可ダイアログを必要としない。プラグインが機器の有無と購読の開始・停止を扱い、Muon はページからの利用を制限する。NDK のセンサー取得 API を使う際は対応 OS を確認する。推奨の `ASensorManager_getInstanceForPackage` は API 26 以降である。[現行の測定条件](https://github.com/kekyo/muon-ui/blob/f9f4a88f1b88e5fe480cbe688c1d965a6b8ae239/core/android/runtime/src/main/java/dev/muon/runtime/MuonAndroidAccelerometer.java)・[Android のセンサー](https://developer.android.com/develop/sensors-and-location/sensors/sensors_overview)・[NDK Sensor API](https://developer.android.com/ndk/reference/group/sensor) |
 | 通知・画面を持たないサービス | 通知は実行時権限と、アプリやチャネルの通知設定を個別に扱う。サービスは操作時に実際の許可を確認する。利用者の操作が必要なら前景で要求する必要を呼び出し元に伝える。前景サービス自体の起動条件や通知の掲示は引き続きサービス側で扱う。[Android の通知権限](https://developer.android.com/develop/ui/compose/notifications/notification-permission)・[前景サービスの起動条件](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start) |
 
 権限を要求できるページと、OS がアプリに与えた許可は寿命も適用範囲も異なる。プラグインの宣言をビルド時に既存の関数カタログと結び付け、共通 API を呼んだページが対象の操作を利用できるかをホストで検査する。アプリがカメラとマイクの両方を Manifest に宣言しても、マイクだけを許可したページからカメラのダイアログを開けては困る。JavaScript が引数に渡した名前だけで呼び出し元を認定せず、通常のプラグイン呼び出しと同じ許可判定を通す。機器を実際に開くときにはプラグインが OS の許可と対象の有効性を再確認する。[ビルド時の関数カタログ](../../../ui/android/plugin-catalog.ts)・[実行時の許可検査](../../../core/common/src/rpc/muon_rpc_host.cpp)
@@ -121,10 +121,34 @@ Java の WebView リスナーは送信元とメインフレームを照合し、
 | WebView、システムバー、通知、設定画面 | OS の表示、画面の余白やアニメーション、通知操作、Intent の受け取りは Android 側にまとめる。表示状態のうち Muon が決める値、通知イベントの保存・購読などは、C++ に移すと処理や状態の重複をどれだけ取り除けるかで判断する。[システムバー](../../../core/android/runtime/src/main/java/dev/muon/runtime/MuonAndroidSystemBarsService.java)・[通知の保存](../../../core/android/runtime/src/main/java/dev/muon/runtime/MuonNotificationStore.java) |
 | サービス、プロセス情報、HTTP | 前景サービスの通知・期限、OS の終了履歴、インストール済みアプリや WebView の情報は SDK を使う。サービスの接続確立とネイティブの実行を分けて検証する。HTTP をネイティブ実装に替える場合には Android の TLS 信頼設定とホスト別の平文 HTTP 許可を満たすことを条件とする。[サービスの入口](../../../core/android/runtime/src/main/java/dev/muon/runtime/MuonNativeService.java)・[現行の通信処理](../../../core/android/runtime/src/main/java/dev/muon/runtime/MuonServiceHttp.java)・[Android のネットワーク設定](https://developer.android.com/privacy-and-security/security-config) |
 
-- [ ] 段階1〜5の実装後に残る Java の担当と JNI をまたぐ理由を記録する。追加で C/C++ に移す場合は操作単位でその前後の呼び出し経路と公開 API の結果を比較する。製品用アプリをビルドする利用者は従来どおり NDK・CMake を追加せずに済む。
+- [x] 段階1〜5の実装後に残る Java の担当と JNI をまたぐ理由を記録する。追加で C/C++ に移す場合は操作単位でその前後の呼び出し経路と公開 API の結果を比較する。製品用アプリをビルドする利用者は従来どおり NDK・CMake を追加せずに済む。
+
+### 実装後の Java と JNI
+
+製品ランタイムの Java は25ファイル、5,770行。調査時の28ファイル、6,918行から1,148行減った。Kotlin の製品ソースはない。どちらの集計もテスト、Gradle スクリプト、各アプリのビルド時に生成する Service 派生クラスを除く。WebView の受信を担当する `MuonRpcBridge` は1,076行から519行になった。[変更前のソース](https://github.com/kekyo/muon-ui/tree/f9f4a88f1b88e5fe480cbe688c1d965a6b8ae239/core/android/runtime/src/main/java/dev/muon/runtime)・[実装後のソース](../../../core/android/runtime/src/main/java/dev/muon/runtime)
+
+| 残るクラス | Java が担当する処理と移行の判断 |
+| --- | --- |
+| `MuonAppActivity`、`MuonWebViewHost`、`MuonWebDeployment`、`MuonAssetRequestHandler`、`MuonWebPermissions` | Activity の生成・終了、WebView の生成、信頼するオリジンの照合、アセットと Service Worker への応答、位置情報要求の継続処理を受け持つ。ページ描画とアクセス判定には WebView が渡す URL・フレーム・リクエストが必要で、応答も Android のオブジェクトで返す。[WebView ホスト](../../../core/android/runtime/src/main/java/dev/muon/runtime/MuonWebViewHost.java) |
+| `MuonAppConfig`、`MuonPackagedPlugin`、`MuonRpcBridge`、`MuonAndroidPlatformService` | 起動時にアプリとプラグインの設定を読み、WebView とネイティブホストを接続する。アプリの設定値はホスト生成時に一度渡す。従来は `getConfigValues()` を呼ぶたびに Java で JSON を生成していたが、移行後は C++ が同じ内容を返す。OS・アプリ・WebView の情報取得と画面操作は SDK に残した。環境変数の列挙には既存の `System.getenv()` を使う。[ネイティブの環境情報](../../../core/android/runtime/src/main/cpp/muon_android_environment.h)・[SDK の操作](../../../core/android/runtime/src/main/java/dev/muon/runtime/MuonAndroidPlatformService.java) |
+| `MuonAndroidPermissions`、`MuonAndroidSettingsService`、`MuonAndroidSystemBarsService` | 前景 Activity での権限要求、設定画面への Intent、システムバーや IME の余白・アニメーションを扱う。表示設定は画面の再生成時に復元し、SDK に反映する。これを C++ に分けると、画面を更新するたびに Java と状態を同期する必要がある。[システムバーの実装](../../../core/android/runtime/src/main/java/dev/muon/runtime/MuonAndroidSystemBarsService.java) |
+| `MuonAndroidFilesystemService`、`MuonServiceSource` | 実ファイルの入出力と監視は、要求の取り消しやページ破棄と一緒に扱う。サービス用のスクリプトは圧縮アセットからも読み取り、8 MiB の上限と UTF-8 を検査して起動元に返す。NDK でもアセットを読めるが、圧縮アセットから直接 FD を得ることはできない。Android 用 cardio には通常ファイルの非同期読み書きを引き受けるアダプターがないため、今回の範囲では既存の非同期処理を維持した。[ファイル操作](../../../core/android/runtime/src/main/java/dev/muon/runtime/MuonAndroidFilesystemService.java)・[サービスのソース](../../../core/android/runtime/src/main/java/dev/muon/runtime/MuonServiceSource.java)・[NDK Asset API](https://developer.android.com/ndk/reference/group/asset) |
+| `MuonAndroidNotificationService`、`MuonNotificationRuntime`、`MuonNotificationStore` | OS への投稿・チャネル・タップの受領と、SQLite へのイベント記録を扱う。イベントは Activity 終了後も残り、再起動後に購読・確認できる。保存を移すなら、投稿の世代管理、イベントへの変換、重複配送の防止を一緒に移す必要がある。今回は保存処理を一つの実行キューとトランザクションに保った。[通知ストア](../../../core/android/runtime/src/main/java/dev/muon/runtime/MuonNotificationStore.java) |
+| `MuonNativeService`、`MuonServiceControlService`、`MuonServiceBootReceiver`、`MuonServiceClient`、`MuonServiceProcess` | OS からの起動・停止、前景通知、Binder の接続・切断とソケットの FD 引き渡しを担当する。サービスの実行と接続後の RPC はネイティブ側が扱う。Manifest に登録する薄い Service 派生クラスは、サービスを使うアプリに限って生成する。[接続の実装](../../../core/android/runtime/src/main/java/dev/muon/runtime/MuonServiceProcess.java) |
+| `MuonServiceExitHistory`、`MuonServicePreferences`、`MuonServiceHttp` | 終了履歴は ActivityManager、自動起動設定は Android サービスのプロセスが扱う。HTTP は接続先ごとの平文通信の許可、TLS の信頼設定、タイムアウトや取り消しを Android 上で適用する。ネイティブの HTTP クライアントへ移すには、アプリやドメインごとの証明書設定を含め、同じ結果になることを確認する必要がある。[HTTP 実装](../../../core/android/runtime/src/main/java/dev/muon/runtime/MuonServiceHttp.java)・[Android のネットワーク設定](https://developer.android.com/privacy-and-security/security-config) |
+
+Java から native メソッドを宣言するクラスは `MuonRpcBridge`、`MuonServiceClient`、`MuonServiceProcess` の三つ。逆方向には C++ が WebView への返信・SDK 操作・サービスの HTTP 処理を Java に依頼する経路がある。外部プラグインの対象付き権限には、この三つのクラスに専用の分岐を加える必要がない。[WebView と JNI](../../../core/android/runtime/src/main/cpp/muon_android_rpc_jni.cpp)・[サービス HTTP と JNI](../../../core/android/runtime/src/main/cpp/muon_android_service_http.cpp)
 
 ## 最終確認
 
-- [ ] 端末用のテストアプリで権限の照会・要求、ページの再生成、許可外フレームの拒否、ネイティブプラグインの呼び出しを確認する。サービスを使う構成では Activity が起動していない状態からもサービスが動作する。
-- [ ] ルートの `npm test` で共通 C++ と全ワークスペースのテストを実行する。Android では `npm run test:android --workspace muon-android-tester` で端末試験と release APK・AAB 由来の配布物を確認する。サービスの変更は `npm run test:services --workspace muon-android-tester` でも検証する。[全体テスト](../../../package.json)・[Android のテストコマンド](../../../core/android-test/package.json)
-- [ ] 各段階の結果をこの計画に記録する。完了の基準は、新しいデバイスの権限処理をコアの編集なしで追加できることと、コアに残す機能の Java・C++ 間の不要な往復および二重の引数変換が解消されたことである。
+- [x] 端末用のテストアプリで権限の照会・要求、ページの再生成、許可外フレームの拒否、ネイティブプラグインの呼び出しを確認する。サービスを使う構成では Activity が起動していない状態からもサービスが動作する。
+- [x] ルートの `npm test` で共通 C++ と全ワークスペースのテストを実行する。Android では `npm run test:android --workspace muon-android-tester` で端末試験と release APK・AAB 由来の配布物を確認する。サービスの変更は `npm run test:services --workspace muon-android-tester` でも検証する。[全体テスト](../../../package.json)・[Android のテストコマンド](../../../core/android-test/package.json)
+- [x] 各段階の結果をこの計画に記録する。完了の基準は、新しいデバイスの権限処理をコアの編集なしで追加できることと、コアに残す機能の Java・C++ 間の不要な往復および二重の引数変換が解消されたことである。
+
+Pixel 6（arm64、4 KiB ページ）とエミュレーター（x86_64、16 KiB ページ）は、どちらも端末試験89件に合格し、release APK と AAB から生成した分割 APK が起動した。サービスの試験では、画面を持たないプロセスでの起動・停止や再接続を含む端末試験30件と、サービス RPC の試験2件が通った。
+
+Pixel 6 の通知設定を開く試験では、許可の再取得を確認する箇所に旧 API のプロパティ名が残っていた。汎用の権限 API と通知状態の値を個別に確認するように試験を修正した。OS の設定で通知をオフにして再起動すると権限は `denied`、通知は `disabled` になった。オンに戻して同じページに復帰すると `granted` と `enabled` を取得できた。[通知設定の E2E 試験](../../../ui/android-test/settings-e2e.test.ts)
+
+NDK・CMake・C/C++ コンパイラーを使えない環境で、配布用 AAR とビルド済みの外部プラグインを使うアプリを通常の CLI でビルドした。Pixel 6 上の製品用 WebView を Playwright MCP から操作し、検証モードのページから、指定した接続だけが許可されること、もう一方の接続とマイクは拒否状態のままであることを確認した。同じページで OS と一致する PID と、日本語・絵文字を含む設定値も取得できた。
+
+ルートの `npm test` では、Windows 試験用の Node.js が必要なため、既設の `win11vm` と `C:\Program Files\nodejs\node.exe` を指定した。共通 C++ と全ワークスペースを実行し、Windows 32 ビット版の通知を画面上で特定する試験1件で終了コード1となった。失敗時の録画には対象の通知が表示されていた。通知の実装と観測器を変更せず再実行したところ、32ビット版・64ビット版ともに9件すべてが通った。全体コマンドが中断した後に残った Windows のサーバー、サービスホスト、画面からサービスを使う試験も個別に実行し、すべて成功した。[Windows の検証環境](../muon-ui-self-build-advanced-topic.md)・[通知の画面試験](../../../core/cef-test/notifications-windows.test.ts)

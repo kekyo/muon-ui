@@ -19,11 +19,6 @@ import {
 export * from './accelerometer-api.js';
 import type { MuonWebViewRpcClient } from './webview-rpc.js';
 import {
-  createMuonAndroidUsbApi,
-  type MuonAndroidUsbApi,
-} from './devices-api.js';
-export * from './devices-api.js';
-import {
   createMuonAndroidSystemBarsApi,
   type MuonAndroidSystemBarsApi,
 } from './system-bars-api.js';
@@ -54,8 +49,6 @@ export {
 export interface MuonAndroidCapabilityIds {
   /** Capability for foreground accelerometer readings. */
   readonly 'muon.android.accelerometer': string;
-  /** Capability for USB device enumeration and user grants. */
-  readonly 'muon.android.usb': string;
   /** Capability for document-owned service references. */
   readonly 'muon.services': string;
   /** Capability for browser operations. */
@@ -409,8 +402,6 @@ export interface MuonAndroidSimpleApi {
   readonly android: {
     /** Page-owned foreground measurements. */
     readonly accelerometer: MuonAndroidAccelerometerApi;
-    /** USB host attachments and grants. */
-    readonly usb: MuonAndroidUsbApi;
     /** System bar visibility and state. */
     readonly systemBars: MuonAndroidSystemBarsApi;
     /** App-scoped operating-system settings. */
@@ -1172,7 +1163,6 @@ export const createMuonAndroidSimpleApi = (
         client,
         capabilityIds['muon.android.accelerometer']
       ),
-      usb: createMuonAndroidUsbApi(client, capabilityIds['muon.android.usb']),
       settings: createMuonAndroidSettingsApi(
         client,
         capabilityIds['muon.android.settings']

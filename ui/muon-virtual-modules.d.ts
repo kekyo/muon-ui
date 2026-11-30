@@ -49,13 +49,6 @@ declare module "muon:android.accelerometer" {
   export const waitForChange: MuonAndroidAccelerometerApi["waitForChange"];
 }
 
-declare module "muon:android.usb" {
-  /** Enumerate attached devices without starting a foreground service. */
-  export const listDevices: MuonAndroidUsbApi["listDevices"];
-  /** Ask the user to grant this application access to one attachment. */
-  export const requestPermission: MuonAndroidUsbApi["requestPermission"];
-}
-
 declare module "muon:android.settings" {
   /** Check whether this app's requested Android settings screen is available. */
   export const isAvailable: MuonAndroidSettingsApi["isAvailable"];

@@ -94,8 +94,6 @@ export const muonAndroidBuiltinFunctionPaths = [
   'muon.android.accelerometer.start',
   'muon.android.accelerometer.stop',
   'muon.android.accelerometer.waitForChange',
-  'muon.android.usb.listDevices',
-  'muon.android.usb.requestPermission',
   ...browserFunctionNames.map((name) => `muon.browser.${name}` as const),
   ...environmentFunctionNames.map(
     (name) => `muon.environments.${name}` as const

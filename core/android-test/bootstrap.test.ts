@@ -113,25 +113,6 @@ describe('packaged Android renderer', () => {
   });
   it.each([
     [
-      'muon.android.usb.listDevices',
-      [],
-      [],
-      [
-        {
-          connectionId: 'attachment',
-          vendorId: 123,
-          productId: 456,
-          permitted: false,
-        },
-      ],
-    ],
-    [
-      'muon.android.usb.requestPermission',
-      ['attachment'],
-      ['attachment'],
-      true,
-    ],
-    [
       'muon.android.settings.open',
       ['notifications', { fallback: 'app-details' }],
       ['{"target":"notifications","fallback":"app-details"}'],

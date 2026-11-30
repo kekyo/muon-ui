@@ -178,7 +178,7 @@ apkanalyzer manifest print dist-muon/android/com.example.notes-1-debug.apk
 
 Manifestへの宣言だけでは実行時の許可ダイアログは開きません。例えば位置情報サービスでは、muonが追加する `FOREGROUND_SERVICE_LOCATION` に加えて、アプリ開発者が `ACCESS_COARSE_LOCATION` または `ACCESS_FINE_LOCATION` を宣言し、利用者の許可を得る必要があります。バックグラウンドからの開始には、条件に応じて `ACCESS_BACKGROUND_LOCATION` の許可も必要です。画面からは次の手順で宣言済みの権限を要求できます。[位置情報サービスの要件](https://developer.android.com/develop/background-work/services/fgs/service-types#location)・[Androidの通知権限](https://developer.android.com/develop/ui/compose/notifications/notification-permission)・[ネットワークセキュリティ設定](https://developer.android.com/privacy-and-security/security-config)
 
-### Androidの実行時権限とUSB機器
+### Androidの実行時権限
 
 権限をページから使うには、対象名と Android の権限名を `android.permissionTargets` に宣言します。たとえば `{ "mic": "android.permission.RECORD_AUDIO" }` を指定し、組み込み関数の許可リストに `muon.permissions.mic.getState` と `muon.permissions.mic.request` を加えます。これでページから `muon.permissions.getState("mic")` で照会し、前景の Activity で `muon.permissions.request("mic")` を呼んで許可を求められます。別の対象を使うには、その対象の操作も許可してください。
 
@@ -187,10 +187,6 @@ Manifestへの宣言だけでは実行時の許可ダイアログは開きませ
 機器ごとに許可を求めるプラグインは、既存のネイティブプラグインのカタログに `muon.permissions.<対象名>.getState` と `muon.permissions.<対象名>.request` を登録します。引数にはプラグインが発行した接続 ID（文字列）を受け取り、権限状態を文字列で返します。機器を指定しない権限の操作は引数なしで登録できます。OS の結果が届くまで要求を保留し、機器を取り外したときは古い ID への要求を `permission_target_gone` で失敗させます。機器を開くときにもプラグインが許可を確認してください。
 
 たとえばプラグインが `attachments` という対象を登録した場合、ページは `muon.permissions.request({ id: "attachments", resourceId: connectionId })` を呼びます。`validate` モードでは `muon:permissions` から `request` を import し、この呼び出し元に `muon.permissions.attachments.request` を許可します。許可リストは提供元プラグインの項目に記述します。Android 固有のクラスや Manifest が必要なら、プラグインの AAR を `android.libraries` に含めます。
-
-USB ホストを使うアプリでは `muon.android.usb.listDevices()` が接続中の機器を列挙します。USB ビデオ機器はカメラ権限を得た後、利用者が選んだ機器の `connectionId` を `muon.android.usb.requestPermission(connectionId)` に渡します。この ID は取り外すと失効します。Android サービスのコードは `MuonUsbDeviceProvider.open(context, connectionId)` で許可済みの機器を開き、使用後に接続を閉じます。列挙と許可要求には前景サービスの起動は不要です。[Android の USB ホスト](https://developer.android.com/develop/connectivity/usb/host)
-
-Java の Android 拡張は、`MuonUsbDeviceProvider.observe(context, changed)` で接続・切断の通知を受け取れます。通知を受けたら `MuonUsbDeviceProvider.list(context)` で現在の機器一覧を読みます。JSON に含まれる接続 ID は画面から取得したものと共通です。通知は拡張を登録したプロセスのメインスレッドに届きます。監視を終えるときは戻り値の `close()` を呼びます。[Android の USB ホスト](https://developer.android.com/develop/connectivity/usb/host)
 
 ### validateモードでimportする
 

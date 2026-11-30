@@ -17,8 +17,6 @@ const expectedFunctionPaths = [
   'muon.android.accelerometer.start',
   'muon.android.accelerometer.stop',
   'muon.android.accelerometer.waitForChange',
-  'muon.android.usb.listDevices',
-  'muon.android.usb.requestPermission',
   'muon.browser.reload',
   'muon.browser.toggleFullscreen',
   'muon.browser.enterFullscreen',
@@ -121,7 +119,6 @@ describe('muon Android API metadata', () => {
       'muon.android.systemBars': 'system-bars-capability',
       'muon.android.settings': 'settings-capability',
       'muon.android.accelerometer': 'accelerometer-capability',
-      'muon.android.usb': 'usb-capability',
       'muon.android.notifications': 'android-notifications-capability',
       'muon.notifications': 'notifications-capability',
     });
@@ -210,7 +207,6 @@ describe('muon Android API metadata', () => {
       'muon.android.systemBars': 'system-bars-capability',
       'muon.android.settings': 'settings-capability',
       'muon.android.accelerometer': 'accelerometer-capability',
-      'muon.android.usb': 'usb-capability',
       'muon.android.notifications': 'android-notifications-capability',
       'muon.notifications': 'notifications-capability',
     });
@@ -271,7 +267,6 @@ describe('muon Android API metadata', () => {
       'muon.android.systemBars': 'system-bars-capability',
       'muon.android.settings': 'settings-capability',
       'muon.android.accelerometer': 'accelerometer-capability',
-      'muon.android.usb': 'usb-capability',
       'muon.android.notifications': 'android-notifications-capability',
       'muon.notifications': 'notifications-capability',
     });
@@ -334,7 +329,6 @@ describe('muon Android API metadata', () => {
         'muon.android.systemBars': 'system-bars-capability',
         'muon.android.settings': 'settings-capability',
         'muon.android.accelerometer': 'accelerometer-capability',
-        'muon.android.usb': 'usb-capability',
         'muon.android.notifications': 'android-notifications-capability',
         'muon.notifications': 'notifications-capability',
       });

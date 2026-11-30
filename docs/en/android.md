@@ -178,7 +178,7 @@ apkanalyzer manifest print dist-muon/android/com.example.notes-1-debug.apk
 
 Declaring a permission in the manifest does not prompt the user. For example, Muon adds `FOREGROUND_SERVICE_LOCATION` for a location service. The app must also declare and obtain `ACCESS_COARSE_LOCATION` or `ACCESS_FINE_LOCATION`. Starting the service from the background may also require an `ACCESS_BACKGROUND_LOCATION` grant. The foreground page can request declared permissions using the methods below. [Location service requirements](https://developer.android.com/develop/background-work/services/fgs/service-types#location) · [Android notification permissions](https://developer.android.com/develop/ui/compose/notifications/notification-permission) · [Network security configuration](https://developer.android.com/privacy-and-security/security-config)
 
-### Android runtime permissions and USB devices
+### Android runtime permissions
 
 Declare a target ID in `android.permissionTargets`, for example `{ "mic": "android.permission.RECORD_AUDIO" }`. Allow the built-in functions `muon.permissions.mic.getState` and `muon.permissions.mic.request` for the page. It can then call `muon.permissions.getState("mic")` to check the grant or `muon.permissions.request("mic")` to request it from the foreground Activity. Each additional target needs its own allowed operations.
 
@@ -187,10 +187,6 @@ Both operations return `"granted"`, `"denied"`, or `"not-required"`. A request r
 Plugins that authorize individual devices register `muon.permissions.<target>.getState` and `muon.permissions.<target>.request` in their native function catalog. Each function accepts a provider-issued connection ID as a string and returns the permission state as a string. A resource-independent operation takes no arguments. Keep a request pending until the OS responds. If the device disconnects, reject requests for its expired ID with `permission_target_gone`. Check the grant again when opening the resource.
 
 For a target named `attachments`, a page calls `muon.permissions.request({ id: "attachments", resourceId: connectionId })`. In validate mode, import `request` from `muon:permissions` and allow `muon.permissions.attachments.request` for that importer in the providing plugin's entry. If the plugin needs Android classes or manifest components, include its AAR in `android.libraries`.
-
-USB host applications can enumerate attachments with `muon.android.usb.listDevices()`. For USB video devices, obtain the Android camera grant first, then pass the selected attachment’s `connectionId` to `muon.android.usb.requestPermission(connectionId)`. The ID expires on detach. Android service code can open the granted device in its own process with `MuonUsbDeviceProvider.open(context, connectionId)` and must close the connection after use. Enumeration and permission requests work before a foreground service starts. [Android USB host](https://developer.android.com/develop/connectivity/usb/host)
-
-An Android extension can call `MuonUsbDeviceProvider.observe(context, changed)` to receive attachment and removal notifications on its process's main looper. Read the current JSON snapshot with `MuonUsbDeviceProvider.list(context)` after a notification. Its attachment IDs match those available to the page. Call `close()` on the returned registration when observation ends. [Android USB host](https://developer.android.com/develop/connectivity/usb/host)
 
 ### Import with validate mode
 

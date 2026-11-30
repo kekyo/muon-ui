@@ -54,7 +54,6 @@ final class MuonAndroidPlatformService implements AutoCloseable {
     private final MuonAndroidSystemBarsService systemBarsService;
     private final MuonAndroidSettingsService settingsService;
     private final MuonAndroidAccelerometer accelerometer;
-    private final MuonAndroidDeviceService deviceService;
     private final MuonAndroidPermissions permissions;
     private final MuonAndroidNotificationService notificationService;
     private MuonServiceClient serviceClient;
@@ -69,7 +68,6 @@ final class MuonAndroidPlatformService implements AutoCloseable {
         this.permissions = permissions;
         this.activity = activity;
         accelerometer = new MuonAndroidAccelerometer(activity);
-        deviceService = new MuonAndroidDeviceService(activity);
         configValues = config.values;
         this.webView = webView;
         filesystemService = new MuonAndroidFilesystemService(
@@ -103,10 +101,6 @@ final class MuonAndroidPlatformService implements AutoCloseable {
         }
         if (functionPath.startsWith("muon.android.accelerometer.")) {
             accelerometer.invoke(callId, functionPath, arguments, attachments, completion);
-            return;
-        }
-        if (functionPath.startsWith("muon.android.usb.")) {
-            deviceService.invoke(callId, functionPath, arguments, attachments, completion);
             return;
         }
         if (functionPath.startsWith("muon.services.")) {
@@ -191,7 +185,6 @@ final class MuonAndroidPlatformService implements AutoCloseable {
 
     void cancel(int callId) {
         accelerometer.cancel(callId);
-        deviceService.cancel(callId);
         filesystemService.cancel(callId);
         systemBarsService.cancel(callId);
         permissions.cancel(callId);
@@ -200,7 +193,6 @@ final class MuonAndroidPlatformService implements AutoCloseable {
 
     void cancelAll() {
         accelerometer.releasePage();
-        deviceService.cancelAll();
         filesystemService.cancelAll();
         systemBarsService.cancelAll();
         permissions.cancelRpcCalls();
@@ -246,7 +238,6 @@ final class MuonAndroidPlatformService implements AutoCloseable {
 
     void setResumed(boolean value) {
         accelerometer.setResumed(value);
-        deviceService.setResumed(value);
         settingsService.setResumed(value);
         resumed = value;
         serviceClient.setResumed(value);
@@ -273,7 +264,6 @@ final class MuonAndroidPlatformService implements AutoCloseable {
     @Override
     public void close() {
         accelerometer.releasePage();
-        deviceService.close();
         filesystemService.close();
         systemBarsService.close();
         settingsService.close();

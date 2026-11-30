@@ -29,28 +29,6 @@ import java.util.concurrent.atomic.AtomicReference;
 /** Verifies settings and permission boundaries without requiring a recent WebView. */
 @RunWith(AndroidJUnit4.class)
 public final class MuonSettingsPermissionServiceTest {
-    @Test public void observesCurrentUsbAttachmentsBeforeServiceStartup() throws Exception {
-        try (ActivityScenario<MuonWindowActivity> scenario = ActivityScenario.launch(MuonWindowActivity.class)) {
-            Result listed = new Result(), detached = new Result();
-            scenario.onActivity(activity -> {
-                try (MuonAndroidDeviceService service = new MuonAndroidDeviceService(activity)) {
-                    service.setResumed(true);
-                    service.invoke(3, "muon.android.usb.listDevices", new JSONArray(), new byte[0][], listed);
-                    service.invoke(4, "muon.android.usb.requestPermission",
-                            new JSONArray().put("expired-attachment"), new byte[0][], detached);
-                }
-            });
-            JSONArray devices = new JSONArray(listed.await());
-            for (int i = 0; i < devices.length(); i++) {
-                JSONObject device = devices.getJSONObject(i);
-                assertFalse(device.getString("connectionId").isEmpty());
-                assertFalse(device.has("fileDescriptor"));
-                assertNotNull(device.getJSONArray("interfaceClasses"));
-            }
-            assertTrue(detached.await().contains("usb_disconnected"));
-        }
-    }
-
     @Test public void honorsOnlyRegisteredAndDeclaredPermissions() throws Exception {
         try (ActivityScenario<MuonWindowActivity> scenario = ActivityScenario.launch(MuonWindowActivity.class)) {
             Result granted = new Result(), undeclared = new Result(), unknown = new Result();

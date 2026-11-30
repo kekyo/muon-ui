@@ -41,7 +41,6 @@ const createCapabilityClient = (
       'muon.android.systemBars': id,
       'muon.android.settings': id,
       'muon.android.accelerometer': id,
-      'muon.android.usb': id,
       'muon.android.notifications': id,
       'muon.notifications': id,
     });
@@ -100,7 +99,6 @@ export const bootstrapMuonAndroid = (
     'muon.android.systemBars': 'system-bars-capability',
     'muon.android.settings': 'settings-capability',
     'muon.android.accelerometer': 'accelerometer-capability',
-    'muon.android.usb': 'usb-capability',
     'muon.android.notifications': 'android-notifications-capability',
     'muon.notifications': 'notifications-capability',
   });

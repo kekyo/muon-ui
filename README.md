@@ -218,6 +218,9 @@ Under MIT.
 
 ## History
 
+- 0.39.0
+  - Native plugins can use `MUON_RENDERER_SCOPED_ARGS(n)` to receive an owner token for the calling page or QuickJS service. The token lets a plugin release that caller's subscriptions when its context closes. [Native plugin guide](./docs/en/muon-plugin-develop.md#releasing-a-pages-subscriptions)
+  - Android WebView now assigns a new owner token when a page reloads or navigates to another document. Plugins can clean up the previous page's subscriptions independently of the new page's subscriptions.
 - 0.38.0
   - Android apps can launch a hosted HTTPS page and trust a private certificate authority for that host. Only the main frame on the startup origin can call native APIs. Bundled pages now retain `localStorage` when Android recreates the activity. [Android WebView configuration](./docs/en/android.md#configuration-and-muon-apis)
   - Foreground Android pages can request runtime permissions, use geolocation, and read the accelerometer. Services can open USB devices after the user grants access from a page, and extensions can detect when devices are attached or removed. [Android permissions and USB devices](./docs/en/android.md#android-runtime-permissions-and-usb-devices)

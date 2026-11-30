@@ -104,6 +104,8 @@ add_library(muon_android_rpc SHARED
   muon_android_dispatcher.cpp
   muon_android_utf.cpp
   muon_android_process_runtime.cpp
+  "${MUON_COMMON_ROOT}/src/muon_json_helpers.cpp"
+  muon_android_wire.cpp
   muon_android_rpc_jni.cpp
   )
 target_compile_features(muon_android_rpc PRIVATE cxx_std_20)

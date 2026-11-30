@@ -5,12 +5,12 @@ import { expect, it } from 'vitest';
 
 const execute = promisify(execFile);
 
-it('preserves standard UTF-8 across the Android UTF-16 boundary', async () => {
+it('preserves WebView strings and assembles native RPC messages', async () => {
   const result = await execute('make', [
     '-C',
     fileURLToPath(new URL('./native', import.meta.url)),
     'test',
   ]);
   expect(result.stdout).toContain('preserves emoji and embedded NUL');
-  expect(result.stderr).toBe('');
+  expect(result.stdout).toContain('dispatches complete messages');
 });

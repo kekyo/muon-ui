@@ -7,6 +7,8 @@
 #include <array>
 #include <cerrno>
 #include <cstring>
+#include <fcntl.h>
+#include <string>
 #include <sys/inotify.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
@@ -54,4 +56,16 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_muon_runtime_MuonFilesystemWatchT
       if (event->len && strcmp(event->name, "lost-event") == 0) return false;
     }
   }
+}
+
+extern "C" JNIEXPORT void JNICALL Java_dev_muon_runtime_MuonFilesystemWatchTest_touchInvalidName(
+    JNIEnv* env, jclass, jstring directory) {
+  const auto* path = env->GetStringUTFChars(directory, nullptr);
+  if (!path) return;
+  const auto filename = std::string(path) + "/invalid-\xff";
+  env->ReleaseStringUTFChars(directory, path);
+  const int fd = open(filename.c_str(), O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
+  if (fd < 0) { Fail(env, errno); return; }
+  close(fd);
+  if (unlink(filename.c_str()) < 0) Fail(env, errno);
 }

@@ -30,6 +30,7 @@ import org.junit.runner.RunWith;
 /** Watches actual app-private files through a WebView and the page RPC transport. */
 @RunWith(AndroidJUnit4.class)
 public final class MuonFilesystemWatchTest {
+    private static native void touchInvalidName(String directory) throws IOException;
     private static native int openReference(String directory) throws IOException;
     private static native int queuedBytes(int fd) throws IOException;
     private static native boolean droppedMarker(int fd) throws IOException;
@@ -169,6 +170,31 @@ public final class MuonFilesystemWatchTest {
                 scenario.recreate();
                 MuonActivity replacement = ready(scenario);
                 assertEquals(0, replacement.getActiveFilesystemWatchCountForTest());
+                assertEquals(0, watchFds(root).size());
+            } finally { root.delete(); }
+        }
+    }
+
+    @Test public void reportsUnrepresentableFilenamesAndClosesTheWatch() throws Exception {
+        try (var scenario = ActivityScenario.launch(MuonActivity.class)) {
+            MuonActivity activity = ready(scenario);
+            File root = new File(activity.getFilesDir(), "watch-invalid-" + System.nanoTime());
+            assertTrue(root.mkdir());
+            try {
+                run(scenario, activity, "const root = " + JSONObject.quote(root.getPath()) + ";\n" + """
+                        let report;
+                        globalThis.failure = new Promise(resolve => { report = resolve; });
+                        await muon.fs.watch(root, event => report(event));
+                        await muon.fs.stat(root);
+                        """);
+                touchInvalidName(root.getPath());
+                run(scenario, activity, "const root = " + JSONObject.quote(root.getPath()) + ";\n" + """
+                        const event = await failure;
+                        if (event.eventType !== 'error' || event.filename !== null || !event.message.includes('UTF-8'))
+                          throw Error('Unexpected watch event: ' + JSON.stringify(event));
+                        await muon.fs.stat(root);
+                        """);
+                assertEquals(0, activity.getActiveFilesystemWatchCountForTest());
                 assertEquals(0, watchFds(root).size());
             } finally { root.delete(); }
         }

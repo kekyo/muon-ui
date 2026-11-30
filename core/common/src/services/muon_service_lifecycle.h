@@ -74,6 +74,7 @@ struct MuonServiceSnapshot {
   muon_service_start_reason start_reason = MUON_SERVICE_START_ACQUIRE; /**< Demand that created the generation. */
   MuonServiceStopCause stop{}; /**< First accepted stop request. */
   std::shared_ptr<MuonServiceCancellation> signal{}; /**< Generation-owned startup cancellation. */
+  bool stop_requested = false; /**< Set immediately when a stop is accepted, before notifications run. */
 };
 
 /** @param spec Configured runtime inputs. @param state Generation being started.

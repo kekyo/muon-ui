@@ -148,6 +148,7 @@ add_library(muon_android_services SHARED
   muon_android_service_peer.cpp
   muon_android_service_transport.cpp
   muon_android_utf.cpp
+  muon_android_service_source.cpp
   muon_android_services_jni.cpp
   muon_android_service_http.cpp
   "${MUON_COMMON_ROOT}/src/muon_filesystem.cpp"

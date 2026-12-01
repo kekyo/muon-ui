@@ -218,10 +218,15 @@ public final class MuonActivity extends Activity {
         return rpcBridge == null ? 1.0f : rpcBridge.getManagedZoomFactorForTest();
     }
 
-    int getActiveFilesystemWatchCountForTest() {
-        return rpcBridge == null
-                ? 0
-                : rpcBridge.getActiveFilesystemWatchCountForTest();
+    int getActiveFilesystemWatchCountForTest() { return getFilesystemWatchCount(false); }
+    int getFilesystemWatchRequestCountForTest() { return getFilesystemWatchCount(true); }
+
+    private int getFilesystemWatchCount(boolean requests) {
+        java.util.concurrent.FutureTask<Integer> count = new java.util.concurrent.FutureTask<>(
+                () -> rpcBridge == null ? 0 : rpcBridge.getFilesystemWatchCountForTest(requests));
+        runOnUiThread(count);
+        try { return count.get(); }
+        catch (Exception error) { throw new AssertionError(error); }
     }
 
     void startNativeRuntimeProbeForTest() {

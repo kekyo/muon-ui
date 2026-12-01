@@ -7,10 +7,11 @@ YYJSON := ../../../builder/.deps/src/yyjson-0.12.0/src
 WIRE := $(RUNTIME)/muon_android_wire.cpp $(COMMON)/muon_json_helpers.cpp $(COMMON)/rpc/muon_rpc.cpp $(COMMON)/plugins/muon_type_metadata.cpp
 
 .PHONY: test clean
-test: $(OUT)/utf-test $(OUT)/environment-test $(OUT)/wire-test
+test: $(OUT)/utf-test $(OUT)/environment-test $(OUT)/wire-test $(OUT)/files-test
 	$(OUT)/utf-test
 	$(OUT)/environment-test
 	$(OUT)/wire-test
+	$(OUT)/files-test
 
 $(OUT)/utf-test: muon_android_utf_test.cpp $(RUNTIME)/muon_android_utf.cpp $(RUNTIME)/muon_android_utf.h
 	mkdir -p $(OUT)
@@ -36,3 +37,15 @@ $(OUT)/wire-test: muon_android_wire_test.cpp $(WIRE) $(RUNTIME)/muon_android_wir
 
 clean:
 	rm -rf $(OUT)
+
+$(OUT)/files-test: muon_android_files_test.cpp $(RUNTIME)/muon_android_utf.cpp $(RUNTIME)/muon_android_files.cpp $(RUNTIME)/muon_android_files.h $(WIRE) $(OUT)/yyjson.o
+	$(CXX) $(CXXFLAGS) -I$(RUNTIME) -I$(COMMON) -I../../../sdk/include -I$(YYJSON) $(filter %.cpp %.o,$^) -o $@
+
+.PHONY: watch-test
+test: watch-test
+watch-test: $(OUT)/watch-test
+	$(OUT)/watch-test
+
+$(OUT)/watch-test: muon_android_file_watch_test.cpp $(RUNTIME)/muon_android_file_watch.cpp $(RUNTIME)/muon_android_file_watch.h
+	mkdir -p $(OUT)
+	$(CXX) $(CXXFLAGS) -pthread -I$(RUNTIME) -I../../../deps/cardio/include $(filter %.cpp,$^) -o $@

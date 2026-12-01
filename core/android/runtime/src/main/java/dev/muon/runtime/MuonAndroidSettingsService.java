@@ -36,10 +36,10 @@ final class MuonAndroidSettingsService implements AutoCloseable {
     void setResumed(boolean value) { resumed = value; }
 
     void invoke(@NonNull String path, @NonNull JSONArray arguments,
-            @NonNull byte[][] attachments, @NonNull MuonAndroidPlatformService.Completion completion) {
+            @NonNull MuonAndroidPlatformService.Completion completion) {
         try {
             Activity current = requireActivity();
-            if (arguments.length() != 1 || !(arguments.get(0) instanceof String) || attachments.length != 0) {
+            if (arguments.length() != 1 || !(arguments.get(0) instanceof String)) {
                 throw new IllegalArgumentException(path + " requires one JSON string");
             }
             JSONTokener parser = new JSONTokener(arguments.getString(0));

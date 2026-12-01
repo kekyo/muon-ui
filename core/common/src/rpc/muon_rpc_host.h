@@ -57,6 +57,9 @@ struct MuonRpcFunctionRoute {
 using MuonRpcHostCompletion =
     std::function<void(const MuonRpcCallResult& result)>;
 
+/** Handles a platform call after common route and capability validation. */
+using MuonRpcPlatformInvoker = std::function<void(const MuonRpcCallRequest&, MuonRpcHostCompletion)>;
+
 /**
  * CEF-independent transport and implementation services used by an RPC host.
  */
@@ -67,9 +70,7 @@ struct MuonRpcHostServices {
       invoke_plugin;
 
   /** Routes one decoded platform-host invocation. */
-  std::function<void(const MuonRpcCallRequest& request,
-                     MuonRpcHostCompletion completion)>
-      invoke_platform;
+  MuonRpcPlatformInvoker invoke_platform;
 
   /** Cancels one invocation that is no longer retained by the RPC host. */
   std::function<void(const MuonRpcCallCancel& cancel)> cancel_call;
@@ -104,9 +105,10 @@ class MuonRpcHost final {
    * Validation failures for a valid owner are returned through send_result.
    *
    * @param request Decoded direct or plugin-proxy call.
+   * @param platform Optional handler retaining transport-owned arguments for this call.
    * @return true when the request was consumed.
    */
-  bool DispatchCall(const MuonRpcCallRequest& request);
+  bool DispatchCall(const MuonRpcCallRequest& request, const MuonRpcPlatformInvoker& platform = {});
 
   /**
    * Handles one decoded host-bound RPC control message.

@@ -7,6 +7,8 @@
 #include <jni.h>
 #include "muon_android_jni_utf.h"
 #include <android/log.h>
+#include <android/asset_manager_jni.h>
+#include <time.h>
 #include <cardio.h>
 
 #include "services/muon_native_service_host.h"
@@ -17,6 +19,7 @@
 #include "services/muon_quickjs_service_plugins.h"
 #include "services/muon_service_execution_router.h"
 #include "muon_android_service_peer.h"
+#include "muon_android_service_source.h"
 #include "muon_android_service_http.h"
 #include "services/muon_service_server.h"
 #include "muon_android_service_plugins.h"
@@ -67,11 +70,30 @@ static std::string ReferenceJson(const MuonServiceReference& reference) {
       Quote(std::to_string(reference.generation)) + "}";
 }
 
+struct AndroidServiceStart {
+  std::function<void(const std::string&)> complete;
+  std::chrono::milliseconds deadline{};
+  std::function<void()> cancel_timeout{};
+  bool foreground_ready = false;
+};
+
+// Match Android elapsedRealtime: deep sleep consumes the startup budget too.
+static std::chrono::milliseconds ElapsedRealtime() {
+  timespec time{};
+  clock_gettime(CLOCK_BOOTTIME, &time);
+  return std::chrono::seconds(time.tv_sec) +
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::nanoseconds(time.tv_nsec));
+}
+
+static constexpr char SourceTimeout[] = "Service source startup deadline exceeded";
+
 // This object belongs to the private Service process, independently of WebViews.
 // Java constructs it once on the main Looper and retains it for that process.
 struct MuonAndroidServices {
   JNIEnv* env = nullptr;
   jobject owner = nullptr;
+  jobject asset_manager_ref = nullptr;
+  AAssetManager* assets = nullptr;
   jmethodID post_method;
   jmethodID file_method;
   jmethodID delay_method;
@@ -95,13 +117,14 @@ struct MuonAndroidServices {
   std::map<std::string, std::shared_ptr<MuonAndroidServicePeer>> peers;
   std::map<std::string, MuonNativeServiceSpec> specs;
   std::map<std::string, size_t> runtimes;
-  std::map<std::pair<std::string, uint64_t>, std::function<void(const std::string&)>> starts;
+  std::map<std::pair<std::string, uint64_t>, AndroidServiceStart> starts;
   std::map<uint64_t, std::function<void()>> tasks;
   std::map<uint64_t, std::function<void(const std::string&)>> saves;
   uint64_t next_task = 1;
   uint64_t next_save = 1;
 
   ~MuonAndroidServices() {
+    if (asset_manager_ref) env->DeleteGlobalRef(asset_manager_ref);
     if (owner) env->DeleteGlobalRef(owner);
   }
 
@@ -157,7 +180,8 @@ struct MuonAndroidServices {
   bool CompleteStart(const std::string& id, uint64_t generation, const std::string& error) {
     const auto found = starts.find({id, generation});
     if (found == starts.end()) return false;
-    auto complete = std::move(found->second);
+    if (found->second.cancel_timeout) found->second.cancel_timeout();
+    auto complete = std::move(found->second.complete);
     starts.erase(found);
     if (!error.empty()) ServiceCallback(stopped_method, id, generation);
     complete(error);
@@ -200,13 +224,17 @@ static cardio::promise<void> SubmitFile(MuonAndroidServices* state, std::functio
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_dev_muon_runtime_MuonServiceProcess_nativeCreate(
-    JNIEnv* env, jclass, jobject owner, jobjectArray ids, jobjectArray runtimes, jobjectArray libraries,
+    JNIEnv* env, jclass, jobject owner, jobject assets, jobjectArray ids, jobjectArray runtimes, jobjectArray libraries,
     jobjectArray directories, jobjectArray io_policies, jbooleanArray autostarts, jintArray overrides,
     jobjectArray configurations, jobjectArray plugin_grants, jstring plugin_registry) {
   try {
   auto runtime = std::make_unique<MuonAndroidServices>();
   runtime->env = env;
   runtime->owner = env->NewGlobalRef(owner);
+  runtime->asset_manager_ref = env->NewGlobalRef(assets);
+  if (!runtime->asset_manager_ref) return 0;  // NewGlobalRef raised OutOfMemoryError.
+  runtime->assets = AAssetManager_fromJava(env, runtime->asset_manager_ref);
+  if (!runtime->assets) throw std::runtime_error("Cannot access the service asset manager");
   const auto type = env->GetObjectClass(owner);
   runtime->file_method = env->GetMethodID(type, "submitFileWork", "(J)V");
   runtime->post_method = env->GetMethodID(type, "postTask", "(J)V");
@@ -309,7 +337,15 @@ Java_dev_muon_runtime_MuonServiceProcess_nativeCreate(
         });
   runtime->controller = std::make_unique<MuonServiceController>(definitions, MuonServiceBackend{
       [state](const MuonServiceSnapshot& snapshot, std::function<void(const std::string&)> complete) {
-        state->starts.emplace(std::make_pair(snapshot.id, snapshot.generation), std::move(complete));
+        auto& start = state->starts[{snapshot.id, snapshot.generation}];
+        start.complete = std::move(complete);
+        if (state->runtimes.at(snapshot.id) == 1) {
+          const auto timeout = std::chrono::seconds(10);
+          start.deadline = ElapsedRealtime() + timeout;
+          start.cancel_timeout = state->Delay(timeout, [state, id = snapshot.id, version = snapshot.generation] {
+            state->CompleteStart(id, version, SourceTimeout);
+          });
+        }
         state->ServiceCallback(state->start_method, snapshot.id, snapshot.generation);
       },
       [state](const MuonServiceSnapshot& snapshot, std::function<void()> complete) {
@@ -454,21 +490,60 @@ Java_dev_muon_runtime_MuonServiceProcess_nativeSnapshot(JNIEnv* env, jclass, jlo
   return snapshot ? MuonAndroidNewJavaString(env, SnapshotJson(*snapshot).c_str()) : nullptr;
 }
 
+static void StartQuickJs(MuonAndroidServices* state, MuonNativeServiceSpec spec, uint64_t generation) {
+  auto source = std::make_shared<std::string>();
+  auto read = [manager = state->assets, filename = spec.library_path, source] {
+    *source = ReadMuonAndroidServiceSource(manager, filename);
+  };
+  // Only the owner Looper may inspect lifecycle state or create a QuickJS heap.
+  auto loaded = [state, spec = std::move(spec), source, generation](std::string error) {
+    const auto found = state->starts.find({spec.id, generation});
+    if (found == state->starts.end()) return;
+    const auto snapshot = state->controller->GetSnapshot(spec.id);
+    if (!snapshot || snapshot->generation != generation) return;
+    if (snapshot->stop_requested) {
+      state->CompleteStart(spec.id, generation, snapshot->error);
+      return;
+    }
+    const auto remaining = found->second.deadline - ElapsedRealtime();
+    if (remaining.count() <= 0 || !error.empty()) {
+      state->CompleteStart(spec.id, generation, remaining.count() <= 0 ? SourceTimeout : error);
+      return;
+    }
+    const auto deadline = std::chrono::steady_clock::now() + remaining;
+    // QuickJS and its plugins enforce the remainder of the same startup budget.
+    auto cancel_timeout = std::move(found->second.cancel_timeout);
+    cancel_timeout();
+    MuonQuickJsServiceSpec script{spec.id, spec.library_path, std::move(*source), spec.data_directory,
+        spec.config, deadline, spec.start_reason, spec.signal, spec.io};
+    auto complete = [state, id = spec.id, generation](const std::string& detail) {
+      state->CompleteStart(id, generation, detail);
+    };
+    // The lifecycle waits for startup to settle before dispatching Stop. This
+    // includes native pool drainage and cannot create an orphaned late heap.
+    if (state->plugin_services.contains(spec.id))
+      state->plugin_startup->Start(*state->javascript, script, generation, std::move(complete));
+    else state->javascript->Start(script, generation, std::move(complete));
+  };
+  cardio::fire_and_forget(SubmitFile(state, std::move(read), std::move(loaded)));
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_dev_muon_runtime_MuonServiceProcess_nativeForegroundReady(
-    JNIEnv* env, jclass, jlong handle, jstring name, jlong generation, jstring source, jlong remaining) {
+    JNIEnv* env, jclass, jlong handle, jstring name, jlong generation) {
   auto* state = Runtime(handle);
   const auto id = ReadString(env, name);
   const auto version = static_cast<uint64_t>(generation);
-  if (!state->starts.contains({id, version})) return JNI_FALSE;
+  const auto found = state->starts.find({id, version});
+  if (found == state->starts.end()) return JNI_FALSE;
   const auto snapshot = state->controller->GetSnapshot(id);
-  if (!snapshot || snapshot->generation != version || !snapshot->error.empty()) {
+  if (!snapshot || snapshot->generation != version || !snapshot->error.empty() ||
+      (state->runtimes.at(id) == 1 && snapshot->stop_requested)) {
     state->CompleteStart(id, version, snapshot ? snapshot->error : "Service startup was invalidated");
     return JNI_FALSE;
   }
-  auto complete = [state, id, version](const std::string& error) {
-    state->CompleteStart(id, version, error);
-  };
+  if (found->second.foreground_ready) return JNI_TRUE;
+  found->second.foreground_ready = true;
   auto spec = MuonServiceSpecForGeneration(state->specs.at(id), *snapshot);
   spec.io.set_foreground_types = [state, id, version](const std::string& parameters) {
     auto* env = state->env;
@@ -495,19 +570,14 @@ Java_dev_muon_runtime_MuonServiceProcess_nativeForegroundReady(
     return result;
   };
   if (state->runtimes.at(id) == 1) {
-    if (!source || remaining <= 0) {
-      complete("Service source startup deadline exceeded");
+    if (found->second.deadline <= ElapsedRealtime()) {
+      state->CompleteStart(id, version, SourceTimeout);
       return JNI_FALSE;
     }
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(remaining);
-    MuonQuickJsServiceSpec script{id, spec.library_path, ReadString(env, source), spec.data_directory,
-        spec.config, deadline, spec.start_reason, spec.signal, spec.io};
-    // The lifecycle waits for startup to settle before dispatching Stop. This
-    // includes native pool drainage and cannot create an orphaned late heap.
-    if (state->plugin_services.contains(id))
-      state->plugin_startup->Start(*state->javascript, script, version, std::move(complete));
-    else state->javascript->Start(script, version, std::move(complete));
-  } else state->host->Start(spec, version, std::move(complete));
+    StartQuickJs(state, std::move(spec), version);
+  } else state->host->Start(spec, version, [state, id, version](const std::string& error) {
+    state->CompleteStart(id, version, error);
+  });
   return JNI_TRUE;
 }
 

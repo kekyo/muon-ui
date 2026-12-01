@@ -63,5 +63,13 @@ int main() {
     std::cerr << "The native host did not return the packaged configuration without Android SDK operations\n";
     return 1;
   }
+  call.call_id++;
+  call.capability.id = "ungranted";
+  bool invoked = false;
+  host->DispatchCall(call, [&](const auto&, auto) { invoked = true; });
+  if (invoked || results.size() != 4 || results.back().success) {
+    std::cerr << "A call carrying transport-owned arguments bypassed capability validation\n";
+    return 1;
+  }
   return 0;
 }

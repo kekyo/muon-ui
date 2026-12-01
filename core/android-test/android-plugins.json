@@ -58,6 +58,17 @@
       },
       "allow": ["muon.test.types.*"],
       "config": {}
+    },
+    {
+      "name": "muon_test_plugin_attachments",
+      "soname": "libmuon_test_plugin_attachments.so",
+      "source": "plugins/muon_test_plugin_attachments.cpp",
+      "artifacts": {
+        "x86_64": "lib/x86_64/libmuon_test_plugin_attachments.so",
+        "arm64-v8a": "lib/arm64-v8a/libmuon_test_plugin_attachments.so"
+      },
+      "allow": ["muon.permissions.attachments.*", "muon.test.attachments.*"],
+      "config": {}
     }
   ]
 }

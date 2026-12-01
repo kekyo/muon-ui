@@ -218,12 +218,17 @@ Under MIT.
 
 ## History
 
+- 0.40.0
+  - Replaced `muon.android.permissions` and the Android notification permission methods with `muon.permissions.getState(target)` and `muon.permissions.request(target)`. Apps can map target names to Android permissions in `android.permissionTargets` and grant each page access per target. For notifications, use `muon.permissions.request("notifications")`. [Android runtime permissions](./docs/en/android.md#android-runtime-permissions)
+  - Removed the built-in `muon.android.usb` and `muon.android.accelerometer` APIs and the Java `MuonUsbDeviceProvider`. Native plugins can expose device-specific permissions through `muon.permissions` using a plugin-issued resource ID.
+  - Android now runs page file operations in C++ and loads QuickJS service scripts directly from APK assets, including compressed assets.
+  - On Android, `muon.fs.watch()` now uses OS notifications, eliminating idle polling. A watch continues to follow its path when the file or directory is replaced or recreated. [Filesystem API](./docs/en/muon-built-in-plugin-reference.md#muonfs-namespace)
 - 0.39.0
   - Native plugins can use `MUON_RENDERER_SCOPED_ARGS(n)` to receive an owner token for the calling page or QuickJS service. The token lets a plugin release that caller's subscriptions when its context closes. [Native plugin guide](./docs/en/muon-plugin-develop.md#releasing-a-pages-subscriptions)
   - Android WebView now assigns a new owner token when a page reloads or navigates to another document. Plugins can clean up the previous page's subscriptions independently of the new page's subscriptions.
 - 0.38.0
   - Android apps can launch a hosted HTTPS page and trust a private certificate authority for that host. Only the main frame on the startup origin can call native APIs. Bundled pages now retain `localStorage` when Android recreates the activity. [Android WebView configuration](./docs/en/android.md#configuration-and-muon-apis)
-  - Foreground Android pages can request runtime permissions, use geolocation, and read the accelerometer. Services can open USB devices after the user grants access from a page, and extensions can detect when devices are attached or removed. [Android permissions and USB devices](./docs/en/android.md#android-runtime-permissions-and-usb-devices)
+  - Android pages can use geolocation. Apps can grant pages access to specific runtime permissions and plugin-managed devices. [Android runtime permissions](./docs/en/android.md#android-runtime-permissions)
   - QuickJS services can call `context.retainWork()` to finish jobs after the page closes. On Android, the new `on-demand` mode lets a service choose which of its declared foreground service types are active. [Background services](./docs/en/services.md)
   - Android apps can set their minimum API level, declare required or optional device features, and bundle JAR and AAR libraries. Native plugins and services can target a newer Android API level with `androidApi`. [Plugin SDK targets](./docs/en/muon-plugin-sdk.md#select-targets)
   - CI now runs desktop tests in parallel with package and Android checks and reuses compiled objects for Debian and Windows builds.

@@ -176,6 +176,7 @@ public final class MuonActivityTest {
             scenario.onActivity(current -> current.getWebViewForTest().evaluateJavascript(
                     "JSON.stringify({" +
                             "namespaces: Object.keys(globalThis.muon)," +
+                            "permissions: Object.keys(globalThis.muon.permissions)," +
                             "browser: Object.keys(globalThis.muon.browser)," +
                             "fs: Object.keys(globalThis.muon.fs)," +
                             "notifications: Object.keys(globalThis.muon.notifications)," +
@@ -191,8 +192,9 @@ public final class MuonActivityTest {
             assertNotNull(result.get());
             String decoded = new JSONArray("[" + result.get() + "]").getString(0);
             JSONObject api = new JSONObject(decoded);
-            assertEquals("[\"browser\",\"environments\",\"fs\",\"notifications\",\"android\",\"test\"]",
+            assertEquals("[\"permissions\",\"browser\",\"environments\",\"fs\",\"notifications\",\"android\",\"test\"]",
                     api.getJSONArray("namespaces").toString());
+            assertEquals("[\"getState\",\"request\"]", api.getJSONArray("permissions").toString());
             assertEquals(8, api.getJSONArray("browser").length());
             assertEquals(22, api.getJSONArray("fs").length());
             assertEquals("[\"post\",\"cancel\",\"getStatus\",\"getCapabilities\",\"getPendingEvents\",\"acknowledgeEvent\",\"watchEvents\"]", api.getJSONArray("notifications").toString());
@@ -290,7 +292,7 @@ public final class MuonActivityTest {
             assertEquals(message, "resolved", result.getString("status"));
             assertTrue(result.getJSONObject("variables").length() >= 0);
             assertEquals("android", result.getJSONObject("config").getString("channel"));
-            assertTrue(result.getInt("processId") > 0);
+            assertEquals(android.os.Process.myPid(), result.getInt("processId"));
             JSONObject runtime = result.getJSONObject("runtime");
             assertEquals("android-webview", runtime.getString("backend"));
             assertEquals("android", runtime.getString("os"));
@@ -742,7 +744,7 @@ public final class MuonActivityTest {
             JSONObject result = new JSONObject(message);
             assertEquals(message, "resolved", result.getString("status"));
             JSONObject values = result.getJSONObject("values");
-            assertEquals("[\"alpha\",\"cardio\",\"functionLifetime\","
+            assertEquals("[\"alpha\",\"attachments\",\"cardio\",\"functionLifetime\","
                             + "\"recursiveFunctions\",\"types\"]",
                     values.getJSONArray("pluginKeys").toString());
             assertTrue(values.getJSONArray("typeKeys").length() >= 31);

@@ -70,10 +70,8 @@ export const systemBarsFunctionNames = [
 /** Android settings functions implemented by the runtime. */
 export const androidSettingsFunctionNames = ['isAvailable', 'open'] as const;
 
-/** Android notification permission functions implemented by the runtime. */
+/** Android notification channel functions implemented by the runtime. */
 export const androidNotificationFunctionNames = [
-  'getPermissionState',
-  'requestPermission',
   'getCapabilities',
   'ensureChannel',
   'getChannel',
@@ -92,14 +90,6 @@ export const notificationFunctionNames = [
 
 /** Fully-qualified built-in function paths implemented by the Android backend. */
 export const muonAndroidBuiltinFunctionPaths = [
-  'muon.android.accelerometer.getState',
-  'muon.android.accelerometer.start',
-  'muon.android.accelerometer.stop',
-  'muon.android.accelerometer.waitForChange',
-  'muon.android.permissions.getState',
-  'muon.android.permissions.request',
-  'muon.android.usb.listDevices',
-  'muon.android.usb.requestPermission',
   ...browserFunctionNames.map((name) => `muon.browser.${name}` as const),
   ...environmentFunctionNames.map(
     (name) => `muon.environments.${name}` as const
@@ -123,17 +113,24 @@ export const muonAndroidBuiltinFunctionPaths = [
 /**
  * Selects the implemented functions enabled by application configuration.
  * @param notificationsEnabled - Whether the application enables notifications.
+ * @param permissionTargets - Application-declared target identifiers.
  * @returns The effective built-in catalog, before per-page permission filters.
  */
 export const getMuonAndroidBuiltinFunctionPaths = (
-  notificationsEnabled: boolean
-): readonly MuonAndroidBuiltinFunctionPath[] =>
-  muonAndroidBuiltinFunctionPaths.filter(
+  notificationsEnabled: boolean,
+  permissionTargets: readonly string[] = []
+): readonly string[] => [
+  ...muonAndroidBuiltinFunctionPaths.filter(
     (path) =>
       notificationsEnabled ||
       (!path.startsWith('muon.android.notifications.') &&
         !path.startsWith('muon.notifications.'))
-  );
+  ),
+  ...permissionTargets.flatMap((target) => [
+    `muon.permissions.${target}.getState`,
+    `muon.permissions.${target}.request`,
+  ]),
+];
 
 /** A built-in function path available on Android. */
 export type MuonAndroidBuiltinFunctionPath =

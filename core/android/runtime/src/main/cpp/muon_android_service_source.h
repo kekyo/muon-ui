@@ -1,0 +1,15 @@
+/* muon - Multi-platform GUI application framework that uses CEF as its backend
+ * Copyright (c) Kouji Matsui. (@kekyo@mi.kekyo.net)
+ * Under MIT.
+ * https://github.com/kekyo/muon-ui
+ */
+#pragma once
+#include <android/asset_manager.h>
+#include <string>
+
+/** Reads a QuickJS bundle from the APK on the service I/O worker.
+ * @param manager Asset manager retained by the service process.
+ * @param filename APK asset path from the service configuration.
+ * @return Strict UTF-8 bytes, including any embedded NUL.
+ * @throws std::exception For missing, unreadable, malformed or oversized assets. */
+std::string ReadMuonAndroidServiceSource(AAssetManager* manager, const std::string& filename);

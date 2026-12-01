@@ -70,3 +70,26 @@ val buildListenerService by tasks.registering(Exec::class) {
         "service-driver/build/framework/muon/services/listenQuick.js", "--entry", "../../sdk/examples/services/server.ts")
 }
 tasks.named("preBuild") { dependsOn(":app:buildNativeDependencies", buildServiceWeb, copyRuntimeRenderer, buildQuickJsService, buildStateService, buildHttpService, buildListenerService) }
+
+val sourceTestAssets = layout.buildDirectory.dir("service-source-test-assets")
+val generateServiceSourceAssets by tasks.registering {
+    val runtime = file("src/main/assets/muon/services/quickjs-fault.js")
+    inputs.file(runtime)
+    outputs.dir(sourceTestAssets)
+    doLast {
+        val directory = sourceTestAssets.get().asFile.apply { mkdirs() }
+        val limit = 8 * 1024 * 1024
+        val tail = "日本語😀\u0000tail".toByteArray(Charsets.UTF_8)
+        val bytes = ByteArray(limit) { 32 }
+        tail.copyInto(bytes, limit - tail.size)
+        directory.resolve("source-runtime.js").outputStream().use { output ->
+            output.write("/*日本語\u0000😀*/\n".toByteArray(Charsets.UTF_8))
+            runtime.inputStream().use { it.copyTo(output) }
+        }
+        directory.resolve("source-limit.js").writeBytes(bytes)
+        directory.resolve("source-large.js").writeBytes(bytes.copyOf(limit + 1))
+        directory.resolve("source-bad.js").writeBytes(byteArrayOf(0xc0.toByte(), 0x80.toByte()))
+    }
+}
+android.sourceSets.getByName("androidTest").assets.directories.add(sourceTestAssets.get().asFile.path)
+tasks.named("preBuild") { dependsOn(generateServiceSourceAssets) }

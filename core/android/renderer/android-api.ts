@@ -12,19 +12,7 @@ import {
   type MuonServicesApi,
 } from '../../common/renderer/services.ts';
 
-import {
-  createMuonAndroidAccelerometerApi,
-  type MuonAndroidAccelerometerApi,
-} from './accelerometer-api.js';
-export * from './accelerometer-api.js';
 import type { MuonWebViewRpcClient } from './webview-rpc.js';
-import {
-  createMuonAndroidPermissionsApi,
-  createMuonAndroidUsbApi,
-  type MuonAndroidPermissionsApi,
-  type MuonAndroidUsbApi,
-} from './devices-api.js';
-export * from './devices-api.js';
 import {
   createMuonAndroidSystemBarsApi,
   type MuonAndroidSystemBarsApi,
@@ -37,9 +25,9 @@ import {
 import {
   createMuonAndroidNotificationsApi,
   type MuonAndroidNotificationsApi,
-} from './notification-permission-api.js';
+} from './notification-channels-api.js';
 export * from './settings-api.js';
-export * from './notification-permission-api.js';
+export * from './notification-channels-api.js';
 
 import {
   browserFunctionNames,
@@ -54,12 +42,6 @@ export {
 
 /** Capability ids assigned to Android built-in namespaces. */
 export interface MuonAndroidCapabilityIds {
-  /** Capability for foreground accelerometer readings. */
-  readonly 'muon.android.accelerometer': string;
-  /** Capability for runtime permission queries and requests. */
-  readonly 'muon.android.permissions': string;
-  /** Capability for USB device enumeration and user grants. */
-  readonly 'muon.android.usb': string;
   /** Capability for document-owned service references. */
   readonly 'muon.services': string;
   /** Capability for browser operations. */
@@ -75,7 +57,7 @@ export interface MuonAndroidCapabilityIds {
   readonly 'muon.android.systemBars': string;
   /** Capability for app-scoped Android settings screens. */
   readonly 'muon.android.settings': string;
-  /** Capability for Android notification permission operations. */
+  /** Capability for Android notification channel operations. */
   readonly 'muon.android.notifications': string;
   /** Capability for shared notification operations. */
   readonly 'muon.notifications': string;
@@ -251,7 +233,7 @@ export type MuonAndroidFsWatchListener = (
 
 /** Handle for an active Android filesystem watcher. */
 export interface MuonAndroidFsWatcher {
-  /** Releases the native watcher lease and stops polling. */
+  /** Releases the native watcher and its pending event wait. */
   readonly close: () => Promise<void>;
 }
 
@@ -411,17 +393,11 @@ export interface MuonAndroidSimpleApi {
   readonly notifications: MuonNotificationsApi;
   /** Android-specific operations available in this runtime. */
   readonly android: {
-    /** Page-owned foreground measurements. */
-    readonly accelerometer: MuonAndroidAccelerometerApi;
-    /** Runtime permissions declared by the application. */
-    readonly permissions: MuonAndroidPermissionsApi;
-    /** USB host attachments and grants. */
-    readonly usb: MuonAndroidUsbApi;
     /** System bar visibility and state. */
     readonly systemBars: MuonAndroidSystemBarsApi;
     /** App-scoped operating-system settings. */
     readonly settings: MuonAndroidSettingsApi;
-    /** Android notification permission operations. */
+    /** Android notification channel operations. */
     readonly notifications: MuonAndroidNotificationsApi;
   };
   /** Operations for the owning Activity and WebView. */
@@ -646,37 +622,6 @@ const parseDirectoryEntries = async (
   });
 };
 
-interface MuonAndroidFsWatchSnapshot {
-  readonly root: MuonAndroidFsStats;
-  readonly entries: readonly MuonAndroidFsDirent[];
-}
-
-const parseWatchSnapshot = async (
-  source: Promise<unknown>
-): Promise<MuonAndroidFsWatchSnapshot> => {
-  const value = await parseNativeJson<Record<string, unknown>>(source);
-  if (
-    !isRecord(value) ||
-    !isRecord(value.root) ||
-    !Array.isArray(value.entries)
-  ) {
-    throw new TypeError('Android filesystem watch snapshot is invalid');
-  }
-  const root = addStatsMethods(value.root);
-  const entries = value.entries
-    .map((entry) => {
-      if (!isRecord(entry) || typeof entry.name !== 'string') {
-        throw new TypeError('Android filesystem watch entry is invalid');
-      }
-      return addStatsMethods(entry) as unknown as MuonAndroidFsDirent;
-    })
-    .sort((left, right) => left.name.localeCompare(right.name));
-  return { root, entries };
-};
-
-const filesystemStatusKey = (entry: MuonAndroidFsStats): string =>
-  [entry.type, entry.size, entry.mtimeMs, entry.readonly].join(':');
-
 const notifyFilesystemWatchListener = (
   listener: MuonAndroidFsWatchListener,
   event: MuonAndroidFsWatchEvent
@@ -697,47 +642,6 @@ const notifyFilesystemWatchListener = (
       }
     };
     globalThis.queueMicrotask(observeResult);
-  }
-};
-
-const emitFilesystemWatchDiff = (
-  previous: MuonAndroidFsWatchSnapshot,
-  next: MuonAndroidFsWatchSnapshot,
-  listener: MuonAndroidFsWatchListener
-): void => {
-  if (filesystemStatusKey(previous.root) !== filesystemStatusKey(next.root)) {
-    notifyFilesystemWatchListener(listener, {
-      eventType: 'change',
-      filename: null,
-    });
-  }
-  const previousEntries = new Map(
-    previous.entries.map((entry) => [entry.name, entry] as const)
-  );
-  const nextEntries = new Map(
-    next.entries.map((entry) => [entry.name, entry] as const)
-  );
-  for (const [name, entry] of previousEntries) {
-    const nextEntry = nextEntries.get(name);
-    if (nextEntry === undefined) {
-      notifyFilesystemWatchListener(listener, {
-        eventType: 'rename',
-        filename: name,
-      });
-    } else if (filesystemStatusKey(entry) !== filesystemStatusKey(nextEntry)) {
-      notifyFilesystemWatchListener(listener, {
-        eventType: 'change',
-        filename: name,
-      });
-    }
-  }
-  for (const name of nextEntries.keys()) {
-    if (!previousEntries.has(name)) {
-      notifyFilesystemWatchListener(listener, {
-        eventType: 'rename',
-        filename: name,
-      });
-    }
   }
 };
 
@@ -953,142 +857,76 @@ const createMuonAndroidFsApi = (
       if (signal !== undefined && Boolean(signal.aborted)) {
         throw createAbortReason(signal);
       }
-      const runWatchRpc = async (
-        request: Readonly<Record<string, unknown>>,
-        operationOptions: MuonAndroidFsOperationOptions | undefined
-      ): Promise<Record<string, unknown>> =>
-        await parseNativeJson<Record<string, unknown>>(
-          call('watch', [request], operationOptions)
-        );
-      const lease = await runWatchRpc({ operation: 'acquire' }, undefined);
+      // Reserve the slot on the owner Looper so we can release it even when
+      // cancellation races the reply carrying its token.
+      const lease = await parseNativeJson<{ token: string }>(
+        call('watch', [{ operation: 'acquire' }], undefined)
+      );
       if (typeof lease.token !== 'string' || lease.token.length === 0) {
         throw new TypeError('Android filesystem watcher lease is invalid');
       }
       const token = lease.token;
-      let released = false;
-      const releaseLease = async (): Promise<void> => {
-        if (released) {
-          return;
+      const pending = new AbortController();
+      let closed = false;
+      let closing: Promise<void> | undefined;
+      const close = async (): Promise<void> => {
+        if (closing === undefined) {
+          closed = true;
+          signal?.removeEventListener('abort', close);
+          pending.abort();
+          closing = (async () => {
+            try {
+              await call('watch', [{ operation: 'release', token }], undefined);
+            } catch {
+              // Context destruction also releases the native watcher.
+            }
+          })();
         }
-        released = true;
-        try {
-          await runWatchRpc({ operation: 'release', token }, undefined);
-        } catch {
-          // Context release is the final fallback for an unavailable transport.
-        }
+        await closing;
       };
-      if (signal !== undefined && Boolean(signal.aborted)) {
-        await releaseLease();
-        throw createAbortReason(signal);
-      }
-
-      let snapshot: MuonAndroidFsWatchSnapshot;
       try {
-        snapshot = await parseWatchSnapshot(
-          call(
-            'watch',
-            [{ operation: 'snapshot', path: validatedPath, token }],
-            options
-          )
+        await call(
+          'watch',
+          [{ operation: 'start', path: validatedPath, token }],
+          options
         );
       } catch (error) {
-        await releaseLease();
+        await close();
+        if (signal?.aborted) throw createAbortReason(signal);
         throw error;
       }
-
-      let closed = false;
-      let polling = false;
-      let pollPromise: Promise<void> | undefined = undefined;
-      let timer: ReturnType<typeof globalThis.setInterval> | undefined =
-        undefined;
-      let closePromise: Promise<void> | undefined = undefined;
-      const beginClose = async (waitForPoll: boolean): Promise<void> => {
-        if (closePromise !== undefined) {
-          await closePromise;
-          return;
-        }
-        const pendingPoll = waitForPoll ? pollPromise : undefined;
-        closePromise = (async () => {
-          if (closed) {
-            return;
-          }
-          closed = true;
-          if (timer !== undefined) {
-            globalThis.clearInterval(timer);
-            timer = undefined;
-          }
-          if (signal !== undefined) {
-            signal.removeEventListener('abort', onAbort);
-          }
-          if (pendingPoll !== undefined) {
-            try {
-              await pendingPoll;
-            } catch {
-              // Poll errors are reported to the listener before lease release.
+      signal?.addEventListener('abort', close, { once: true });
+      if (signal?.aborted) {
+        await close();
+        throw createAbortReason(signal);
+      }
+      const deliver = async (): Promise<void> => {
+        try {
+          while (!closed) {
+            const batch = await parseNativeJson<{
+              events: MuonAndroidFsWatchEvent[];
+            }>(
+              call('watch', [{ operation: 'next', token }], {
+                signal: pending.signal,
+              })
+            );
+            for (const event of batch.events) {
+              if (closed) break;
+              notifyFilesystemWatchListener(listener, event);
             }
           }
-          await releaseLease();
-        })();
-        await closePromise;
-      };
-      const close = async (): Promise<void> => {
-        await beginClose(true);
-      };
-      const onAbort = async (): Promise<void> => {
-        await close();
-      };
-      const runPoll = async (): Promise<void> => {
-        try {
-          const next = await parseWatchSnapshot(
-            call(
-              'watch',
-              [{ operation: 'snapshot', path: validatedPath, token }],
-              undefined
-            )
-          );
-          if (closed) {
-            return;
-          }
-          emitFilesystemWatchDiff(snapshot, next, listener);
-          snapshot = next;
         } catch (error) {
-          if (closed) {
-            return;
-          }
-          notifyFilesystemWatchListener(listener, {
-            eventType: 'error',
-            filename: null,
-            message: error instanceof Error ? error.message : String(error),
-          });
-          await beginClose(false);
-        }
-      };
-      const poll = async (): Promise<void> => {
-        if (closed || polling) {
-          return;
-        }
-        polling = true;
-        const currentPoll = runPoll();
-        pollPromise = currentPoll;
-        try {
-          await currentPoll;
+          if (!closed)
+            notifyFilesystemWatchListener(listener, {
+              eventType: 'error',
+              filename: null,
+              message: error instanceof Error ? error.message : String(error),
+            });
         } finally {
-          if (pollPromise === currentPoll) {
-            pollPromise = undefined;
-          }
-          polling = false;
+          await close();
         }
       };
-      timer = globalThis.setInterval(async () => {
-        await poll();
-      }, 100);
-      if (signal !== undefined) {
-        signal.addEventListener('abort', onAbort, { once: true });
-        if (signal.aborted) {
-          await close();
-          throw createAbortReason(signal);
-        }
-      }
+      globalThis.queueMicrotask(deliver);
       return Object.freeze({ close });
     },
   };
@@ -1174,15 +1012,6 @@ export const createMuonAndroidSimpleApi = (
         )
     ),
     android: Object.freeze({
-      permissions: createMuonAndroidPermissionsApi(
-        client,
-        capabilityIds['muon.android.permissions']
-      ),
-      accelerometer: createMuonAndroidAccelerometerApi(
-        client,
-        capabilityIds['muon.android.accelerometer']
-      ),
-      usb: createMuonAndroidUsbApi(client, capabilityIds['muon.android.usb']),
       settings: createMuonAndroidSettingsApi(
         client,
         capabilityIds['muon.android.settings']

@@ -6,14 +6,20 @@
 
 #include <jni.h>
 #include "muon_android_jni_utf.h"
+#include "muon_android_environment.h"
 
 #include "muon_android_process_runtime.h"
+#include "muon_android_wire.h"
+#include "muon_android_files.h"
+#include "muon_android_page_watches.h"
+#include "muon_android_dispatcher.h"
+#include "muon_cardio_post.h"
 #include "plugins/muon_plugin_policy.h"
 #include "rpc/muon_rpc_host.h"
 
 #include <algorithm>
 #include <array>
-#include <charconv>
+#include <cstdlib>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -31,7 +37,26 @@ struct MuonAndroidResolvedRoute {
   MuonRpcRouteKind kind = MuonRpcRouteKind::Plugin;
 };
 
+// The worker owns only the envelope and the completion source. The UI keeps
+// the routing table and the generation-checked RPC completion on its Looper.
+struct AndroidPageFileWork {
+  MuonAndroidFileRequest request;
+  cardio::promise_source<MuonRpcCallResult> finished;
+  AndroidPageFileWork(std::string directory, std::string operation, MuonAndroidWireMessage message)
+      : request(std::move(directory), std::move(operation), std::move(message)) {}
+};
+
+using AndroidFileCalls = std::map<uint32_t, std::shared_ptr<AndroidPageFileWork>>;
+using AndroidDispatcherLease = std::shared_ptr<cardio::dispatcher_host_android_auto>;
+
 struct MuonAndroidRpcHost {
+  std::string files_directory;
+  std::shared_ptr<MuonAndroidPageWatches> watches;
+#if defined(MUON_ANDROID_TEST_HOST)
+  uint32_t watch_request_count = 0;
+#endif
+  jmethodID submit_file_work = nullptr;
+  std::shared_ptr<AndroidFileCalls> file_calls = std::make_shared<AndroidFileCalls>();
   JavaVM* virtual_machine = nullptr;
   jobject bridge = nullptr;
   jmethodID send_text_result = nullptr;
@@ -46,26 +71,18 @@ struct MuonAndroidRpcHost {
   jmethodID settle_runtime_probe = nullptr;
   jmethodID native_host_ready = nullptr;
   jmethodID native_host_startup_failed = nullptr;
-  jclass native_argument_class = nullptr;
-  jfieldID native_argument_kind = nullptr;
-  jfieldID native_argument_boolean_value = nullptr;
-  jfieldID native_argument_number_value = nullptr;
-  jfieldID native_argument_string_value = nullptr;
-  jfieldID native_argument_attachment = nullptr;
-  jfieldID native_argument_function_kind = nullptr;
-  jfieldID native_argument_renderer_context_id = nullptr;
-  jfieldID native_argument_function_id = nullptr;
-  jfieldID native_argument_proxy_id = nullptr;
-  jfieldID native_argument_lease_token = nullptr;
+  MuonAndroidWireInbox inbox;
   MuonRpcOwner owner;
   std::shared_ptr<MuonRpcHost> host;
   std::shared_ptr<MuonPluginPolicy> internal_policy;
   bool validate_mode = false;
   bool notifications_enabled = false;
   std::vector<std::string> platform_function_paths;
+  std::vector<std::string> permission_function_paths;
   std::map<std::string, std::shared_ptr<MuonPluginPolicy>> capability_policies;
   std::map<std::string, MuonAndroidResolvedRoute> routes_by_path;
   std::string renderer_metadata_json;
+  std::string config_values_json;
   bool startup_failed = false;
   std::map<uint32_t, MuonRpcHostCompletion> delayed_completions;
   std::map<uint32_t, MuonRpcHostCompletion> platform_completions;
@@ -77,27 +94,15 @@ struct MuonAndroidRpcHost {
 static MuonAndroidProcessRuntimeController* process_runtime = nullptr;
 static JavaVM* process_virtual_machine = nullptr;
 static jclass process_bridge_class = nullptr;
+static jmethodID defer_dispatcher_release = nullptr;
 static jmethodID schedule_runtime_stop_completion = nullptr;
 #if defined(MUON_TEST_BUILD)
 static std::string pending_runtime_startup_fault;
 #endif
 
-static constexpr size_t kBinaryHeaderLength = 16;
 static constexpr jint kPlatformResultVoid = 0;
 static constexpr jint kPlatformResultString = 1;
-static constexpr jint kPlatformResultUnsignedInteger = 2;
 static constexpr jint kPlatformResultBoolean = 3;
-static constexpr jint kPlatformResultBinary = 4;
-static constexpr jint kNativeArgumentNull = 0;
-static constexpr jint kNativeArgumentBoolean = 1;
-static constexpr jint kNativeArgumentNumber = 2;
-static constexpr jint kNativeArgumentString = 3;
-static constexpr jint kNativeArgumentBinary = 4;
-static constexpr jint kNativeArgumentFunction = 5;
-static constexpr jint kNativeFunctionRendererSource = 1;
-static constexpr jint kNativeFunctionPluginProxy = 2;
-static constexpr jint kNativeCallPlugin = 0;
-static constexpr jint kNativeCallPluginProxy = 1;
 static constexpr uint8_t kBinaryFrameResult = 2;
 static constexpr uint8_t kBinaryFrameRendererArgument = 3;
 
@@ -116,14 +121,6 @@ static const std::vector<std::string> kFilesystemFunctionPaths = {
 };
 
 static const std::vector<std::string> kPlatformFunctionPaths = {
-    "muon.android.accelerometer.getState",
-    "muon.android.accelerometer.start",
-    "muon.android.accelerometer.stop",
-    "muon.android.accelerometer.waitForChange",
-    "muon.android.permissions.getState",
-    "muon.android.permissions.request",
-    "muon.android.usb.listDevices",
-    "muon.android.usb.requestPermission",
     "muon.services.acquire",
     "muon.services.release",
     "muon.services.getState",
@@ -156,8 +153,6 @@ static const std::vector<std::string> kPlatformFunctionPaths = {
 };
 
 static const std::vector<std::string> kAndroidNotificationFunctionPaths = {
-    "muon.android.notifications.getPermissionState",
-    "muon.android.notifications.requestPermission",
     "muon.android.notifications.getCapabilities",
     "muon.android.notifications.ensureChannel",
     "muon.android.notifications.getChannel",
@@ -192,6 +187,79 @@ static JNIEnv* GetAndroidEnvironment(MuonAndroidRpcHost* state) {
     return nullptr;
   }
   return environment;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_dev_muon_runtime_MuonRpcBridge_nativeFileWork(JNIEnv*, jclass, jlong ticket) {
+  std::unique_ptr<std::function<void()>> work(reinterpret_cast<std::function<void()>*>(ticket));
+  (*work)();
+}
+
+static void ScheduleFileWork(MuonAndroidRpcHost* state, std::function<void()> work) {
+  auto* env = GetAndroidEnvironment(state);
+  auto* ticket = new std::function<void()>(std::move(work));
+  env->CallVoidMethod(state->bridge, state->submit_file_work, reinterpret_cast<jlong>(ticket));
+  if (env->ExceptionCheck()) {
+    env->ExceptionClear();
+    delete ticket;
+    throw std::runtime_error("Android file executor rejected work");
+  }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_dev_muon_runtime_MuonRpcBridge_nativeReleaseDispatcher(JNIEnv*, jclass, jlong handle) {
+  delete reinterpret_cast<AndroidDispatcherLease*>(handle);
+}
+
+// A stopped document can leave one last coroutine running on this dispatcher.
+static AndroidDispatcherLease RetainFileDispatcher(JNIEnv* owner_env) {
+  auto lease = AcquireMuonAndroidDispatcher();
+  auto* host = lease.get();
+  return AndroidDispatcherLease(host, [owner_env, lease = std::move(lease)](auto*) mutable {
+    if (lease.use_count() == 1) {
+      auto* deferred = new AndroidDispatcherLease(std::move(lease));
+      owner_env->CallStaticVoidMethod(process_bridge_class, defer_dispatcher_release, reinterpret_cast<jlong>(deferred));
+    } else {
+      lease.reset();
+    }
+  });
+}
+
+static cardio::promise<void> FinishFileWork(std::weak_ptr<AndroidFileCalls> pending,
+    std::shared_ptr<AndroidPageFileWork> work, AndroidDispatcherLease dispatcher,
+    MuonRpcOwner owner, uint32_t id, MuonRpcHostCompletion complete) {
+  auto result = co_await work->finished.get_promise();
+  if (auto calls = pending.lock()) {
+    const auto found = calls->find(id);
+    if (found != calls->end() && found->second == work) {
+      calls->erase(found);
+      result.owner = std::move(owner);
+      result.call_id = id;
+      complete(result);
+    }
+  }
+  dispatcher.reset();
+}
+
+static void SubmitFileWork(MuonAndroidRpcHost* state, const MuonRpcCallRequest& request,
+                           MuonAndroidWireMessage& message, MuonRpcHostCompletion completion) {
+  auto* env = GetAndroidEnvironment(state);
+  auto work = std::make_shared<AndroidPageFileWork>(state->files_directory,
+      request.capability.function_path.substr(sizeof("muon.fs.") - 1), std::move(message));
+  auto& calls = *state->file_calls;
+  if (const auto old = calls.find(request.call_id); old != calls.end()) old->second->request.Cancel();
+  calls[request.call_id] = work;
+  auto lease = RetainFileDispatcher(env);
+  muon_internal::MuonCurrentDispatcherScope owner_scope(lease.get());
+  cardio::fire_and_forget(FinishFileWork(state->file_calls, work, std::move(lease), request.owner,
+                                         request.call_id, std::move(completion)));
+  try {
+    ScheduleFileWork(state, [work] { work->finished.resolve(work->request.Run()); });
+  } catch (const std::exception& error) {
+    MuonRpcCallResult failure;
+    failure.error_message = error.what();
+    work->finished.resolve(std::move(failure));
+  }
 }
 
 static bool ScheduleRuntimeStopCompletion() {
@@ -665,13 +733,13 @@ static bool SendJavaBinaryMessage(MuonAndroidRpcHost* state,
       state->send_binary_result == nullptr || !IsValidMuonRpcBinary(binary) ||
       binary.size >
           static_cast<size_t>(std::numeric_limits<jsize>::max()) -
-              kBinaryHeaderLength) {
+              kMuonAndroidWireHeaderSize) {
     if (error_message != nullptr) {
       *error_message = "Android WebView binary transport is unavailable";
     }
     return false;
   }
-  auto frame = std::vector<uint8_t>(kBinaryHeaderLength + binary.size);
+  auto frame = std::vector<uint8_t>(kMuonAndroidWireHeaderSize + binary.size);
   frame[0] = 'M';
   frame[1] = 'R';
   frame[2] = 'P';
@@ -681,7 +749,7 @@ static bool SendJavaBinaryMessage(MuonAndroidRpcHost* state,
   WriteBigEndianUint32(call_id, 8, &frame);
   WriteBigEndianUint32(attachment, 12, &frame);
   if (binary.size != 0) {
-    std::memcpy(frame.data() + kBinaryHeaderLength,
+    std::memcpy(frame.data() + kMuonAndroidWireHeaderSize,
                 GetMuonRpcBinaryData(binary), binary.size);
   }
   const auto java_frame =
@@ -943,57 +1011,10 @@ static void CompleteRetainedPlatformFailure(
   CompleteWithFailure(request, diagnostic, std::move(completion));
 }
 
-static jobjectArray CreateJavaBinaryArguments(
-    MuonAndroidRpcHost* state,
-    const MuonRpcCallRequest& request) {
-  auto* environment = GetAndroidEnvironment(state);
-  if (environment == nullptr || request.arguments.empty() ||
-      request.arguments.size() - 1 >
-          static_cast<size_t>(std::numeric_limits<jsize>::max())) {
-    return nullptr;
-  }
-  const auto byte_array_class = environment->FindClass("[B");
-  if (byte_array_class == nullptr) {
-    return nullptr;
-  }
-  const auto result = environment->NewObjectArray(
-      static_cast<jsize>(request.arguments.size() - 1), byte_array_class,
-      nullptr);
-  environment->DeleteLocalRef(byte_array_class);
-  if (result == nullptr) {
-    return nullptr;
-  }
-
-  for (auto index = size_t{1}; index < request.arguments.size(); ++index) {
-    const auto& argument = request.arguments[index];
-    if (argument.type.type != MUON_TYPE_BUFFER_VIEW ||
-        !IsValidMuonRpcBinary(argument.binary) ||
-        argument.binary.size >
-            static_cast<size_t>(std::numeric_limits<jsize>::max())) {
-      environment->DeleteLocalRef(result);
-      return nullptr;
-    }
-    const auto bytes = environment->NewByteArray(
-        static_cast<jsize>(argument.binary.size));
-    if (bytes == nullptr) {
-      environment->DeleteLocalRef(result);
-      return nullptr;
-    }
-    if (argument.binary.size != 0) {
-      environment->SetByteArrayRegion(
-          bytes, 0, static_cast<jsize>(argument.binary.size),
-          static_cast<const jbyte*>(GetMuonRpcBinaryData(argument.binary)));
-    }
-    environment->SetObjectArrayElement(
-        result, static_cast<jsize>(index - 1), bytes);
-    environment->DeleteLocalRef(bytes);
-  }
-  return result;
-}
-
 static void InvokePlatformFunction(MuonAndroidRpcHost* state,
                                    const MuonRpcCallRequest& request,
                                    MuonRpcHostCompletion completion) {
+  if (TryCompleteMuonAndroidEnvironmentCall(request, state->config_values_json, completion)) return;
   auto* environment = GetAndroidEnvironment(state);
 #if defined(MUON_ANDROID_TEST_HOST)
   if (request.capability.function_path == "prototype.fail") {
@@ -1036,6 +1057,10 @@ static void InvokePlatformFunction(MuonAndroidRpcHost* state,
                         std::move(completion));
     return;
   }
+  if (request.arguments.size() != 1) {
+    CompleteWithFailure(request, "Android platform function does not accept binary arguments", std::move(completion));
+    return;
+  }
   if (state->platform_completions.find(request.call_id) !=
       state->platform_completions.end()) {
     CompleteWithFailure(request, "Duplicate Android platform call",
@@ -1049,17 +1074,12 @@ static void InvokePlatformFunction(MuonAndroidRpcHost* state,
       MuonAndroidNewJavaString(environment, request.capability.function_path.c_str());
   const auto arguments_json = MuonAndroidNewJavaString(environment,
       request.arguments[0].string_value.c_str());
-  const auto binary_arguments = CreateJavaBinaryArguments(state, request);
-  if (function_path == nullptr || arguments_json == nullptr ||
-      binary_arguments == nullptr) {
+  if (function_path == nullptr || arguments_json == nullptr) {
     if (function_path != nullptr) {
       environment->DeleteLocalRef(function_path);
     }
     if (arguments_json != nullptr) {
       environment->DeleteLocalRef(arguments_json);
-    }
-    if (binary_arguments != nullptr) {
-      environment->DeleteLocalRef(binary_arguments);
     }
     if (environment->ExceptionCheck()) {
       environment->ExceptionClear();
@@ -1071,11 +1091,9 @@ static void InvokePlatformFunction(MuonAndroidRpcHost* state,
 
   environment->CallVoidMethod(
       state->bridge, state->invoke_platform_function,
-      static_cast<jint>(request.call_id), function_path, arguments_json,
-      binary_arguments);
+      static_cast<jint>(request.call_id), function_path, arguments_json);
   environment->DeleteLocalRef(function_path);
   environment->DeleteLocalRef(arguments_json);
-  environment->DeleteLocalRef(binary_arguments);
   if (environment->ExceptionCheck()) {
     environment->ExceptionClear();
     CompleteRetainedPlatformFailure(
@@ -1086,6 +1104,9 @@ static void InvokePlatformFunction(MuonAndroidRpcHost* state,
 static void CancelPlatformCall(MuonAndroidRpcHost* state,
                                const MuonRpcCallCancel& cancel) {
   auto* environment = GetAndroidEnvironment(state);
+  CancelMuonAndroidPageWatch(state->watches, cancel.call_id);
+  auto file = state->file_calls->extract(cancel.call_id);
+  if (file) file.mapped()->request.Cancel();
   const auto delayed = state->delayed_completions.erase(cancel.call_id) != 0;
   const auto platform = state->platform_completions.erase(cancel.call_id) != 0;
   if (environment != nullptr && delayed) {
@@ -1101,6 +1122,9 @@ static void CancelPlatformCall(MuonAndroidRpcHost* state,
 
 static void ReleasePlatformContext(MuonAndroidRpcHost* state) {
   auto* environment = GetAndroidEnvironment(state);
+  CloseMuonAndroidPageWatches(std::exchange(state->watches, {}));
+  for (const auto& entry : *state->file_calls) entry.second->request.Cancel();
+  state->file_calls->clear();
   state->delayed_completions.clear();
   state->platform_completions.clear();
   if (environment != nullptr) {
@@ -1121,316 +1145,6 @@ static bool ResolveFunctionRoute(const MuonAndroidRpcHost* state,
     return false;
   }
   *route = iterator->second;
-  return true;
-}
-
-static bool ParseInt64(const std::string& source, int64_t* value) {
-  if (value == nullptr || source.empty()) {
-    return false;
-  }
-  const auto parsed = std::from_chars(
-      source.data(), source.data() + source.size(), *value);
-  return parsed.ec == std::errc() &&
-         parsed.ptr == source.data() + source.size();
-}
-
-static bool ParseUInt64(const std::string& source, uint64_t* value) {
-  if (value == nullptr || source.empty()) {
-    return false;
-  }
-  const auto parsed = std::from_chars(
-      source.data(), source.data() + source.size(), *value);
-  return parsed.ec == std::errc() &&
-         parsed.ptr == source.data() + source.size();
-}
-
-static bool DecodeBinaryArgument(JNIEnv* environment,
-                                 jobjectArray binary_arguments,
-                                 jint attachment,
-                                 MuonRpcValue* value) {
-  if (environment == nullptr || binary_arguments == nullptr ||
-      value == nullptr || attachment < 0 ||
-      attachment >= environment->GetArrayLength(binary_arguments)) {
-    return false;
-  }
-  const auto binary_argument = static_cast<jbyteArray>(
-      environment->GetObjectArrayElement(binary_arguments, attachment));
-  if (binary_argument == nullptr) {
-    return false;
-  }
-  const auto size = environment->GetArrayLength(binary_argument);
-  auto storage = CreateMuonRpcOwnedBuffer(static_cast<size_t>(size));
-  if (!storage || (size != 0 && storage->GetData() == nullptr)) {
-    environment->DeleteLocalRef(binary_argument);
-    return false;
-  }
-  if (size != 0) {
-    environment->GetByteArrayRegion(
-        binary_argument, 0, size, static_cast<jbyte*>(storage->GetData()));
-  }
-  environment->DeleteLocalRef(binary_argument);
-  if (environment->ExceptionCheck()) {
-    environment->ExceptionClear();
-    return false;
-  }
-  value->binary.storage = std::move(storage);
-  value->binary.size = static_cast<size_t>(size);
-  return true;
-}
-
-static bool DecodePluginArguments(
-    MuonAndroidRpcHost* state,
-    JNIEnv* environment,
-    MuonRpcCallRequest* request,
-    jobjectArray native_arguments,
-    jobjectArray binary_arguments,
-    std::string* error_message,
-    const std::vector<MuonTypeMetadata>* supplied_expected_types) {
-  if (state == nullptr || environment == nullptr || request == nullptr ||
-      native_arguments == nullptr || error_message == nullptr ||
-      process_runtime == nullptr) {
-    return false;
-  }
-  request->arguments.clear();
-  error_message->clear();
-  auto expected_types = std::vector<MuonTypeMetadata>{};
-  if (supplied_expected_types == nullptr) {
-    if (!process_runtime->GetCallArgumentTypes(
-            *request, &expected_types, error_message)) {
-      return false;
-    }
-  } else {
-    expected_types = *supplied_expected_types;
-  }
-  if (environment->GetArrayLength(native_arguments) !=
-      static_cast<jsize>(expected_types.size())) {
-    *error_message = "Invalid argument count";
-    return false;
-  }
-
-  request->arguments.resize(expected_types.size());
-  for (auto index = size_t{0}; index < expected_types.size(); ++index) {
-    const auto encoded = environment->GetObjectArrayElement(
-        native_arguments, static_cast<jsize>(index));
-    if (encoded == nullptr ||
-        !environment->IsInstanceOf(encoded, state->native_argument_class)) {
-      if (encoded != nullptr) {
-        environment->DeleteLocalRef(encoded);
-      }
-      *error_message = "Invalid encoded plugin argument";
-      request->arguments.clear();
-      return false;
-    }
-    const auto kind = environment->GetIntField(
-        encoded, state->native_argument_kind);
-    const auto number = environment->GetDoubleField(
-        encoded, state->native_argument_number_value);
-    auto& value = request->arguments[index];
-    value.type = expected_types[index];
-    auto valid = true;
-    switch (expected_types[index].type) {
-      case MUON_TYPE_BOOL:
-        valid = kind == kNativeArgumentBoolean;
-        if (valid) {
-          value.bool_value = environment->GetBooleanField(
-                                 encoded,
-                                 state->native_argument_boolean_value) ==
-                             JNI_TRUE;
-        }
-        break;
-      case MUON_TYPE_I8:
-        valid = kind == kNativeArgumentNumber && std::isfinite(number) &&
-                std::trunc(number) == number &&
-                number >= std::numeric_limits<int8_t>::min() &&
-                number <= std::numeric_limits<int8_t>::max();
-        if (valid) {
-          value.i8_value = static_cast<int8_t>(number);
-        }
-        break;
-      case MUON_TYPE_U8:
-        valid = kind == kNativeArgumentNumber && std::isfinite(number) &&
-                std::trunc(number) == number && number >= 0.0 &&
-                number <= std::numeric_limits<uint8_t>::max();
-        if (valid) {
-          value.u8_value = static_cast<uint8_t>(number);
-        }
-        break;
-      case MUON_TYPE_I16:
-        valid = kind == kNativeArgumentNumber && std::isfinite(number) &&
-                std::trunc(number) == number &&
-                number >= std::numeric_limits<int16_t>::min() &&
-                number <= std::numeric_limits<int16_t>::max();
-        if (valid) {
-          value.i16_value = static_cast<int16_t>(number);
-        }
-        break;
-      case MUON_TYPE_U16:
-        valid = kind == kNativeArgumentNumber && std::isfinite(number) &&
-                std::trunc(number) == number && number >= 0.0 &&
-                number <= std::numeric_limits<uint16_t>::max();
-        if (valid) {
-          value.u16_value = static_cast<uint16_t>(number);
-        }
-        break;
-      case MUON_TYPE_I32:
-        valid = kind == kNativeArgumentNumber && std::isfinite(number) &&
-                std::trunc(number) == number &&
-                number >= std::numeric_limits<int32_t>::min() &&
-                number <= std::numeric_limits<int32_t>::max();
-        if (valid) {
-          value.i32_value = static_cast<int32_t>(number);
-        }
-        break;
-      case MUON_TYPE_U32:
-        valid = kind == kNativeArgumentNumber && std::isfinite(number) &&
-                std::trunc(number) == number && number >= 0.0 &&
-                number <= std::numeric_limits<uint32_t>::max();
-        if (valid) {
-          value.u32_value = static_cast<uint32_t>(number);
-        }
-        break;
-      case MUON_TYPE_I64: {
-        const auto encoded_string = static_cast<jstring>(
-            environment->GetObjectField(encoded,
-                                        state->native_argument_string_value));
-        const auto source = GetJavaString(environment, encoded_string);
-        if (encoded_string != nullptr) {
-          environment->DeleteLocalRef(encoded_string);
-        }
-        valid = kind == kNativeArgumentString &&
-                ParseInt64(source, &value.i64_value);
-        break;
-      }
-      case MUON_TYPE_U64: {
-        const auto encoded_string = static_cast<jstring>(
-            environment->GetObjectField(encoded,
-                                        state->native_argument_string_value));
-        const auto source = GetJavaString(environment, encoded_string);
-        if (encoded_string != nullptr) {
-          environment->DeleteLocalRef(encoded_string);
-        }
-        valid = kind == kNativeArgumentString &&
-                ParseUInt64(source, &value.u64_value);
-        break;
-      }
-      case MUON_TYPE_F32:
-        valid = kind == kNativeArgumentNumber && std::isfinite(number) &&
-                number >= -std::numeric_limits<float>::max() &&
-                number <= std::numeric_limits<float>::max();
-        if (valid) {
-          value.f32_value = static_cast<float>(number);
-        }
-        break;
-      case MUON_TYPE_F64:
-        valid = kind == kNativeArgumentNumber && std::isfinite(number);
-        if (valid) {
-          value.f64_value = number;
-        }
-        break;
-      case MUON_TYPE_POINTER:
-        valid = kind == kNativeArgumentNull ||
-                (kind == kNativeArgumentNumber && std::isfinite(number) &&
-                 std::trunc(number) == number && number >= 0.0 &&
-                 number < std::ldexp(
-                              1.0, std::numeric_limits<uintptr_t>::digits));
-        if (valid && kind == kNativeArgumentNumber) {
-          value.pointer_value = static_cast<uintptr_t>(number);
-        }
-        break;
-      case MUON_TYPE_STRING:
-        if (kind == kNativeArgumentNull) {
-          value.is_null = true;
-          break;
-        }
-        if (kind == kNativeArgumentString) {
-          const auto encoded_string = static_cast<jstring>(
-              environment->GetObjectField(
-                  encoded, state->native_argument_string_value));
-          valid = encoded_string != nullptr;
-          if (valid) {
-            value.string_value = GetJavaString(environment, encoded_string);
-            valid = value.string_value.find('\0') == std::string::npos;
-          }
-          if (encoded_string != nullptr) {
-            environment->DeleteLocalRef(encoded_string);
-          }
-        } else {
-          valid = false;
-        }
-        break;
-      case MUON_TYPE_BUFFER_VIEW:
-        valid = kind == kNativeArgumentBinary &&
-                DecodeBinaryArgument(
-                    environment, binary_arguments,
-                    environment->GetIntField(
-                        encoded, state->native_argument_attachment),
-                    &value);
-        break;
-      case MUON_TYPE_FUNCTION:
-        if (kind == kNativeArgumentNull) {
-          value.is_null = true;
-          break;
-        }
-        if (kind != kNativeArgumentFunction) {
-          valid = false;
-          break;
-        }
-        value.function.type = expected_types[index];
-        switch (environment->GetIntField(
-            encoded, state->native_argument_function_kind)) {
-          case kNativeFunctionRendererSource: {
-            value.function.kind = MuonRpcFunctionKind::RendererSource;
-            // The bootstrap is installed once per WebView. Bind its callback
-            // references to the native owner of the current document.
-            value.function.renderer_context_id = request->owner.context_id;
-            value.function.function_id = environment->GetIntField(
-                encoded, state->native_argument_function_id);
-            const auto webview_id = environment->GetIntField(
-                encoded, state->native_argument_renderer_context_id);
-            valid = webview_id == request->owner.browser_id &&
-                    value.function.function_id > 0;
-            break;
-          }
-          case kNativeFunctionPluginProxy: {
-            value.function.kind = MuonRpcFunctionKind::PluginProxy;
-            const auto proxy_id = environment->GetIntField(
-                encoded, state->native_argument_proxy_id);
-            const auto lease_token = static_cast<jstring>(
-                environment->GetObjectField(
-                    encoded, state->native_argument_lease_token));
-            value.function.proxy_id =
-                proxy_id > 0 ? static_cast<uint32_t>(proxy_id) : 0;
-            value.function.lease_token =
-                GetJavaString(environment, lease_token);
-            if (lease_token != nullptr) {
-              environment->DeleteLocalRef(lease_token);
-            }
-            valid = value.function.proxy_id != 0 &&
-                    !value.function.lease_token.empty();
-            break;
-          }
-          default:
-            valid = false;
-            break;
-        }
-        break;
-      case MUON_TYPE_VOID:
-        valid = kind == kNativeArgumentNull;
-        break;
-      default:
-        valid = false;
-        break;
-    }
-    environment->DeleteLocalRef(encoded);
-    if (!valid) {
-      *error_message = "Invalid " +
-                       std::string(GetMuonValueTypeName(
-                           expected_types[index].type)) +
-                       " argument";
-      request->arguments.clear();
-      return false;
-    }
-  }
   return true;
 }
 
@@ -1500,14 +1214,8 @@ static bool InitializeHost(MuonAndroidRpcHost* state,
   }
   auto settings_policy = std::shared_ptr<MuonPluginPolicy>{};
   auto permissions_policy = std::shared_ptr<MuonPluginPolicy>{};
-  auto accelerometer_policy = std::shared_ptr<MuonPluginPolicy>{};
-  auto usb_policy = std::shared_ptr<MuonPluginPolicy>{};
-  if (!CreateBuiltinPolicy(state, {"muon.android.permissions.getState", "muon.android.permissions.request"},
-                           &permissions_policy, error_message) ||
-      !CreateBuiltinPolicy(state, {"muon.android.accelerometer.getState", "muon.android.accelerometer.start", "muon.android.accelerometer.stop", "muon.android.accelerometer.waitForChange"},
-                           &accelerometer_policy, error_message) ||
-      !CreateBuiltinPolicy(state, {"muon.android.usb.listDevices", "muon.android.usb.requestPermission"},
-                           &usb_policy, error_message)) {
+  if (!CreateBuiltinPolicy(state, state->permission_function_paths,
+                           &permissions_policy, error_message)) {
     return false;
   }
   if (!CreateBuiltinPolicy(state,
@@ -1608,8 +1316,6 @@ static bool InitializeHost(MuonAndroidRpcHost* state,
       !add_policy("system-bars-capability", system_bars_policy) ||
       !add_policy("settings-capability", settings_policy) ||
       !add_policy("permissions-capability", permissions_policy) ||
-      !add_policy("accelerometer-capability", accelerometer_policy) ||
-      !add_policy("usb-capability", usb_policy) ||
       (state->notifications_enabled &&
        (!add_policy("android-notifications-capability", notification_policy) ||
         !add_policy("notifications-capability", common_notification_policy))) ||
@@ -1797,8 +1503,10 @@ Java_dev_muon_runtime_MuonRpcBridge_nativeCreateHost(
     jboolean validate_mode,
     jobjectArray capability_ids,
     jobjectArray capability_allows,
-    jboolean notifications_enabled) {
-  if (bridge == nullptr || internal_allow == nullptr ||
+    jboolean notifications_enabled,
+    jobjectArray permission_targets,
+    jstring config_values_json, jstring files_directory) {
+  if (bridge == nullptr || internal_allow == nullptr || permission_targets == nullptr || config_values_json == nullptr ||
       capability_ids == nullptr || capability_allows == nullptr ||
       environment->GetArrayLength(capability_ids) != environment->GetArrayLength(capability_allows)) {
     ThrowIllegalState(environment, "The Android RPC bridge is required");
@@ -1806,7 +1514,19 @@ Java_dev_muon_runtime_MuonRpcBridge_nativeCreateHost(
   }
   auto state = std::make_unique<MuonAndroidRpcHost>();
   state->notifications_enabled = notifications_enabled == JNI_TRUE;
+  state->files_directory = GetJavaString(environment, files_directory);
+  state->config_values_json = GetJavaString(environment, config_values_json);
+  for (jsize i = 0; i < environment->GetArrayLength(permission_targets); ++i) {
+    const auto value = static_cast<jstring>(
+        environment->GetObjectArrayElement(permission_targets, i));
+    const auto prefix = "muon.permissions." + GetJavaString(environment, value) + ".";
+    environment->DeleteLocalRef(value);
+    state->permission_function_paths.push_back(prefix + "getState");
+    state->permission_function_paths.push_back(prefix + "request");
+  }
   state->platform_function_paths = kPlatformFunctionPaths;
+  state->platform_function_paths.insert(state->platform_function_paths.end(),
+      state->permission_function_paths.begin(), state->permission_function_paths.end());
   if (state->notifications_enabled) {
     state->platform_function_paths.insert(state->platform_function_paths.end(),
                                         kAndroidNotificationFunctionPaths.begin(),
@@ -1876,9 +1596,10 @@ Java_dev_muon_runtime_MuonRpcBridge_nativeCreateHost(
       bridge_class, "cancelNativeDelay", "(I)V");
   state->cancel_all_delays = environment->GetMethodID(
       bridge_class, "cancelAllNativeDelays", "()V");
+  state->submit_file_work = environment->GetMethodID(bridge_class, "submitFileWork", "(J)V");
   state->invoke_platform_function = environment->GetMethodID(
       bridge_class, "invokePlatformFunction",
-      "(ILjava/lang/String;Ljava/lang/String;[[B)V");
+      "(ILjava/lang/String;Ljava/lang/String;)V");
   state->cancel_platform_call = environment->GetMethodID(
       bridge_class, "cancelPlatformCall", "(I)V");
   state->cancel_all_platform_calls = environment->GetMethodID(
@@ -1891,60 +1612,19 @@ Java_dev_muon_runtime_MuonRpcBridge_nativeCreateHost(
       bridge_class, "onNativeHostReady", "(Ljava/lang/String;)V");
   state->native_host_startup_failed = environment->GetMethodID(
       bridge_class, "onNativeHostStartupFailed", "(Ljava/lang/String;)V");
-  const auto local_native_argument_class = environment->FindClass(
-      "dev/muon/runtime/MuonRpcBridge$NativeArgument");
-  if (local_native_argument_class != nullptr) {
-    state->native_argument_class = static_cast<jclass>(
-        environment->NewGlobalRef(local_native_argument_class));
-    state->native_argument_kind = environment->GetFieldID(
-        local_native_argument_class, "kind", "I");
-    state->native_argument_boolean_value = environment->GetFieldID(
-        local_native_argument_class, "booleanValue", "Z");
-    state->native_argument_number_value = environment->GetFieldID(
-        local_native_argument_class, "numberValue", "D");
-    state->native_argument_string_value = environment->GetFieldID(
-        local_native_argument_class, "stringValue", "Ljava/lang/String;");
-    state->native_argument_attachment = environment->GetFieldID(
-        local_native_argument_class, "attachment", "I");
-    state->native_argument_function_kind = environment->GetFieldID(
-        local_native_argument_class, "functionKind", "I");
-    state->native_argument_renderer_context_id = environment->GetFieldID(
-        local_native_argument_class, "rendererContextId", "I");
-    state->native_argument_function_id = environment->GetFieldID(
-        local_native_argument_class, "functionId", "I");
-    state->native_argument_proxy_id = environment->GetFieldID(
-        local_native_argument_class, "proxyId", "I");
-    state->native_argument_lease_token = environment->GetFieldID(
-        local_native_argument_class, "leaseToken", "Ljava/lang/String;");
-    environment->DeleteLocalRef(local_native_argument_class);
-  }
   environment->DeleteLocalRef(bridge_class);
   if (state->send_text_result == nullptr ||
       state->send_binary_result == nullptr || state->schedule_delay == nullptr ||
       state->cancel_delay == nullptr || state->cancel_all_delays == nullptr ||
-      state->invoke_platform_function == nullptr ||
+      state->submit_file_work == nullptr || state->invoke_platform_function == nullptr ||
       state->cancel_platform_call == nullptr ||
       state->cancel_all_platform_calls == nullptr ||
       state->deliver_runtime_probe == nullptr ||
       state->settle_runtime_probe == nullptr ||
       state->native_host_ready == nullptr ||
-      state->native_host_startup_failed == nullptr ||
-      state->native_argument_class == nullptr ||
-      state->native_argument_kind == nullptr ||
-      state->native_argument_boolean_value == nullptr ||
-      state->native_argument_number_value == nullptr ||
-      state->native_argument_string_value == nullptr ||
-      state->native_argument_attachment == nullptr ||
-      state->native_argument_function_kind == nullptr ||
-      state->native_argument_renderer_context_id == nullptr ||
-      state->native_argument_function_id == nullptr ||
-      state->native_argument_proxy_id == nullptr ||
-      state->native_argument_lease_token == nullptr) {
+      state->native_host_startup_failed == nullptr) {
     if (environment->ExceptionCheck()) {
       environment->ExceptionClear();
-    }
-    if (state->native_argument_class != nullptr) {
-      environment->DeleteGlobalRef(state->native_argument_class);
     }
     environment->DeleteGlobalRef(state->bridge);
     return 0;
@@ -1956,10 +1636,11 @@ Java_dev_muon_runtime_MuonRpcBridge_nativeCreateHost(
     process_bridge_class = static_cast<jclass>(
         environment->NewGlobalRef(bridge_type));
     if (process_bridge_class != nullptr) {
+      defer_dispatcher_release = environment->GetStaticMethodID(process_bridge_class, "deferDispatcherRelease", "(J)V");
       schedule_runtime_stop_completion = environment->GetStaticMethodID(
           process_bridge_class, "scheduleNativeRuntimeStopCompletion", "()V");
     }
-    if (process_bridge_class == nullptr ||
+    if (process_bridge_class == nullptr || defer_dispatcher_release == nullptr ||
         schedule_runtime_stop_completion == nullptr) {
       if (process_bridge_class != nullptr) {
         environment->DeleteGlobalRef(process_bridge_class);
@@ -1967,7 +1648,6 @@ Java_dev_muon_runtime_MuonRpcBridge_nativeCreateHost(
       process_virtual_machine = nullptr;
       process_bridge_class = nullptr;
       schedule_runtime_stop_completion = nullptr;
-      environment->DeleteGlobalRef(state->native_argument_class);
       environment->DeleteGlobalRef(state->bridge);
       ThrowIllegalState(environment,
                         "Could not initialize the Android process runtime");
@@ -1975,7 +1655,6 @@ Java_dev_muon_runtime_MuonRpcBridge_nativeCreateHost(
     }
     auto plugins = std::vector<MuonPluginRuntimeLoadEntry>{};
     if (!ReadPackagedPlugins(environment, plugin_inputs, &plugins, &error_message)) {
-      environment->DeleteGlobalRef(state->native_argument_class);
       environment->DeleteGlobalRef(state->bridge);
       ThrowIllegalState(environment, error_message);
       return 0;
@@ -1987,7 +1666,6 @@ Java_dev_muon_runtime_MuonRpcBridge_nativeCreateHost(
   if (!pending_runtime_startup_fault.empty()) {
     const auto fault = std::exchange(pending_runtime_startup_fault, {});
     if (!process_runtime->SetStartupFaultForTest(fault, &error_message)) {
-      environment->DeleteGlobalRef(state->native_argument_class);
       environment->DeleteGlobalRef(state->bridge);
       ThrowIllegalState(
           environment,
@@ -2020,7 +1698,6 @@ Java_dev_muon_runtime_MuonRpcBridge_nativeCreateHost(
   if (!process_runtime->RegisterSession(
           std::move(callbacks), &state->owner, &runtime_ready,
           &error_message)) {
-    environment->DeleteGlobalRef(state->native_argument_class);
     environment->DeleteGlobalRef(state->bridge);
     ThrowIllegalState(
         environment,
@@ -2030,7 +1707,6 @@ Java_dev_muon_runtime_MuonRpcBridge_nativeCreateHost(
   }
   if (runtime_ready && !InitializeHost(state.get(), &error_message)) {
     process_runtime->UnregisterSession(state->owner, false);
-    environment->DeleteGlobalRef(state->native_argument_class);
     environment->DeleteGlobalRef(state->bridge);
     ThrowIllegalState(environment, error_message);
     return 0;
@@ -2063,200 +1739,191 @@ Java_dev_muon_runtime_MuonRpcBridge_nativeGetRendererMetadata(
   return MuonAndroidNewJavaString(environment, state->renderer_metadata_json.c_str());
 }
 
-/** Dispatches one decoded JavaScript call to the native RPC host. */
-extern "C" JNIEXPORT void JNICALL
-Java_dev_muon_runtime_MuonRpcBridge_nativeDispatchCall(
-    JNIEnv* environment,
-    jclass,
-    jlong handle,
-    jint call_id,
-    jint call_kind,
-    jstring capability_id,
-    jstring function_path,
-    jint proxy_id,
-    jstring proxy_lease_token,
-    jstring arguments_json,
-    jobjectArray native_arguments,
-    jobjectArray binary_arguments) {
-  auto* state = GetAndroidRpcHost(handle);
-  if (state == nullptr || !state->host || call_id <= 0 ||
-      (call_kind != kNativeCallPlugin &&
-       call_kind != kNativeCallPluginProxy)) {
+static void SendWireFailure(MuonAndroidRpcHost* state, uint32_t call_id, std::string diagnostic) {
+  MuonRpcCallResult result;
+  result.owner = state->owner;
+  result.call_id = call_id;
+  result.error_message = std::move(diagnostic);
+  SendResult(state, result);
+}
+
+static bool IsNativeFileOperation(const std::string& path) {
+  return path.starts_with("muon.fs.");
+}
+
+static void DispatchWireCall(MuonAndroidRpcHost* state, MuonAndroidWireMessage& message) {
+  if (!message.error.empty()) {
+    SendWireFailure(state, message.call_id, std::move(message.error));
     return;
   }
-  if (process_runtime == nullptr ||
-      !process_runtime->ActivateSession(state->owner)) {
-    MuonRpcCallResult result;
-    result.owner = state->owner;
-    result.call_id = static_cast<uint32_t>(call_id);
-    result.success = false;
-    result.error_message = "Could not activate the Android WebView document";
-    SendTextResult(state, result);
+  if (!process_runtime || !process_runtime->ActivateSession(state->owner)) {
+    SendWireFailure(state, message.call_id, "Could not activate the Android WebView document");
     return;
   }
-  const auto path = GetJavaString(environment, function_path);
+  auto root = yyjson_doc_get_root(message.document.get());
+  auto arguments = yyjson_obj_get(root, "arguments");
   MuonRpcCallRequest request;
   request.owner = state->owner;
-  request.call_id = static_cast<uint32_t>(call_id);
-  request.kind = call_kind == kNativeCallPluginProxy
-                     ? MuonRpcCallKind::PluginProxy
-                     : MuonRpcCallKind::Plugin;
-  request.capability.id = GetJavaString(environment, capability_id);
-  request.capability.function_path = path;
-  auto route = MuonAndroidResolvedRoute{};
-  const auto has_route = request.kind == MuonRpcCallKind::Plugin &&
-                         ResolveFunctionRoute(state, path, &route);
-  if (request.kind == MuonRpcCallKind::PluginProxy) {
-    request.function_id = proxy_id > 0
-                              ? static_cast<uint32_t>(proxy_id)
-                              : 0;
-    request.proxy_lease_token =
-        GetJavaString(environment, proxy_lease_token);
-  } else if (has_route) {
-    request.function_id = route.function_id;
+  request.call_id = message.call_id;
+  request.capability.id = MuonAndroidWireString(root, "capabilityId");
+  request.capability.function_path = MuonAndroidWireString(root, "functionPath");
+  MuonAndroidResolvedRoute route;
+  const auto proxy = yyjson_equals_str(yyjson_obj_get(root, "callKind"), "plugin-proxy");
+  request.kind = proxy ? MuonRpcCallKind::PluginProxy : MuonRpcCallKind::Plugin;
+  const auto has_route = !proxy && ResolveFunctionRoute(state, request.capability.function_path, &route);
+  if (proxy) {
+    request.function_id = MuonAndroidWireId(root, "proxyId");
+    request.proxy_lease_token = MuonAndroidWireString(root, "leaseToken");
   } else {
-    request.function_id = std::numeric_limits<uint32_t>::max();
+    request.function_id = has_route ? route.function_id : std::numeric_limits<uint32_t>::max();
   }
-
-  if (request.kind == MuonRpcCallKind::PluginProxy ||
-      (has_route && route.kind == MuonRpcRouteKind::Plugin)) {
-    auto error_message = std::string{};
-    if (!DecodePluginArguments(
-            state, environment, &request, native_arguments,
-            binary_arguments, &error_message, nullptr)) {
-      MuonRpcCallResult result;
-      result.owner = request.owner;
-      result.call_id = request.call_id;
-      result.success = false;
-      result.error_message = error_message.empty()
-                                 ? "Invalid Android plugin arguments"
-                                 : error_message;
-      SendResult(state, result);
+  if (proxy || (has_route && route.kind == MuonRpcRouteKind::Plugin)) {
+    std::vector<MuonTypeMetadata> types;
+    std::string diagnostic;
+    if (!process_runtime->GetCallArgumentTypes(request, &types, &diagnostic)) {
+      SendWireFailure(state, message.call_id, std::move(diagnostic));
       return;
     }
-    state->host->HandleMessage(MuonRpcMessage{std::move(request)});
-    return;
-  }
-
-  MuonRpcValue json_value;
-  json_value.type = CreateMuonPrimitiveType(MUON_TYPE_STRING);
-  json_value.string_value = GetJavaString(environment, arguments_json);
-  request.arguments.push_back(std::move(json_value));
-
-  const auto binary_count = binary_arguments == nullptr
-                                ? jsize{0}
-                                : environment->GetArrayLength(binary_arguments);
-  for (auto index = jsize{0}; index < binary_count; ++index) {
-    const auto binary_argument = static_cast<jbyteArray>(
-        environment->GetObjectArrayElement(binary_arguments, index));
-    if (binary_argument == nullptr) {
-      continue;
+    if (types.size() != yyjson_arr_size(arguments)) {
+      SendWireFailure(state, message.call_id, "Invalid argument count");
+      return;
     }
-    const auto size = environment->GetArrayLength(binary_argument);
-    auto storage = CreateMuonRpcOwnedBuffer(static_cast<size_t>(size));
-    if (size != 0) {
-      environment->GetByteArrayRegion(
-          binary_argument, 0, size,
-          static_cast<jbyte*>(storage->GetData()));
+    request.arguments.resize(types.size());
+    size_t index, count;
+    yyjson_val* argument;
+    yyjson_arr_foreach(arguments, index, count, argument) {
+      if (!MuonAndroidDecodeWireValue(argument, types[index], request.owner,
+                                      message.attachments, request.arguments[index])) {
+        SendWireFailure(state, message.call_id, "Invalid " + std::string(GetMuonValueTypeName(types[index].type)) +
+                                              " argument");
+        return;
+      }
+    }
+  } else if (has_route && IsNativeFileOperation(request.capability.function_path)) {
+    state->host->DispatchCall(request, [state, &message](const auto& authorized, MuonRpcHostCompletion complete) {
+      if (authorized.capability.function_path == "muon.fs.watch") {
+#if defined(MUON_ANDROID_TEST_HOST)
+        ++state->watch_request_count;
+#endif
+        if (!state->watches) {
+          state->watches = CreateMuonAndroidPageWatches(RetainFileDispatcher(GetAndroidEnvironment(state)),
+              [state](std::function<void()> work) { ScheduleFileWork(state, std::move(work)); });
+        }
+        InvokeMuonAndroidPageWatch(state->watches, state->files_directory, authorized, message, std::move(complete));
+      } else {
+        SubmitFileWork(state, authorized, message, std::move(complete));
+      }
+    });
+    return;
+  } else if (has_route && IsMuonAndroidNativeEnvironmentCall(request.capability.function_path)) {
+    if (yyjson_arr_size(arguments) != 0) {
+      SendWireFailure(state, message.call_id, request.capability.function_path + " does not accept arguments");
+      return;
+    }
+  } else {
+    // Only Android SDK operations need the JSON argument array and its indexed payloads.
+    size_t length = 0;
+    std::unique_ptr<char, decltype(&std::free)> json(
+        yyjson_val_write(arguments, YYJSON_WRITE_NOFLAG, &length), &std::free);
+    if (!json) {
+      SendWireFailure(state, message.call_id, "Could not encode Android platform arguments");
+      return;
     }
     MuonRpcValue value;
-    value.type = CreateMuonPrimitiveType(MUON_TYPE_BUFFER_VIEW);
-    value.binary.storage = std::move(storage);
-    value.binary.size = static_cast<size_t>(size);
+    value.type = CreateMuonPrimitiveType(MUON_TYPE_STRING);
+    value.string_value.assign(json.get(), length);
     request.arguments.push_back(std::move(value));
-    environment->DeleteLocalRef(binary_argument);
+    for (auto& attachment : message.attachments) {
+      MuonRpcValue binary;
+      binary.type = CreateMuonPrimitiveType(MUON_TYPE_BUFFER_VIEW);
+      binary.binary = std::move(attachment);
+      request.arguments.push_back(std::move(binary));
+    }
   }
-
   state->host->HandleMessage(MuonRpcMessage{std::move(request)});
 }
 
-/** Completes a plugin-initiated call to a renderer-owned function. */
-extern "C" JNIEXPORT void JNICALL
-Java_dev_muon_runtime_MuonRpcBridge_nativeCompleteRendererFunctionCall(
-    JNIEnv* environment,
-    jclass,
-    jlong handle,
-    jint call_id,
-    jboolean success,
-    jstring error,
-    jobjectArray native_result,
-    jobjectArray binary_arguments) {
-  auto* state = GetAndroidRpcHost(handle);
-  if (state == nullptr || process_runtime == nullptr || call_id <= 0) {
-    return;
-  }
+static void CompleteWireRendererCall(MuonAndroidRpcHost* state, MuonAndroidWireMessage& message) {
+  if (!process_runtime) return;
   MuonRpcRendererFunctionResult result;
   result.owner = state->owner;
-  result.call_id = static_cast<uint32_t>(call_id);
-  if (success != JNI_TRUE) {
-    result.success = false;
-    result.error_message = GetJavaString(environment, error);
-    if (result.error_message.empty()) {
-      result.error_message = "Renderer function failed";
-    }
-    process_runtime->CompleteRendererFunctionCall(result);
-    return;
-  }
-
-  auto return_type = CreateMuonPrimitiveType(MUON_TYPE_VOID);
-  if (!process_runtime->GetRendererFunctionReturnType(
-          state->owner, result.call_id, &return_type)) {
-    return;
-  }
-  MuonRpcCallRequest decoded_result;
-  decoded_result.owner = state->owner;
-  decoded_result.call_id = result.call_id;
-  auto expected_types = std::vector<MuonTypeMetadata>{return_type};
-  auto error_message = std::string{};
-  if (!DecodePluginArguments(
-          state, environment, &decoded_result, native_result,
-          binary_arguments, &error_message, &expected_types) ||
-      decoded_result.arguments.size() != 1) {
-    result.success = false;
-    result.error_message = error_message.empty()
-                               ? "Invalid renderer function result"
-                               : error_message;
-  } else {
-    result.success = true;
-    result.value = std::move(decoded_result.arguments[0]);
+  result.call_id = message.call_id;
+  result.error_message = std::move(message.error);
+  if (result.error_message.empty()) {
+    auto type = CreateMuonPrimitiveType(MUON_TYPE_VOID);
+    if (!process_runtime->GetRendererFunctionReturnType(result.owner, result.call_id, &type)) return;
+    auto root = yyjson_doc_get_root(message.document.get());
+    result.success = MuonAndroidDecodeWireValue(yyjson_obj_get(root, "value"), type, result.owner,
+                                                 message.attachments, result.value);
+    if (!result.success) result.error_message = "Invalid renderer function result";
   }
   process_runtime->CompleteRendererFunctionCall(result);
 }
 
-/** Releases one JavaScript wrapper lease for a plugin function proxy. */
-extern "C" JNIEXPORT void JNICALL
-Java_dev_muon_runtime_MuonRpcBridge_nativeReleasePluginProxy(
-    JNIEnv* environment,
-    jclass,
-    jlong handle,
-    jint proxy_id,
-    jstring lease_token) {
-  auto* state = GetAndroidRpcHost(handle);
-  if (state == nullptr || !state->host || proxy_id <= 0) {
-    return;
-  }
-  MuonRpcPluginProxyRelease release;
+static void ReleaseDocument(MuonAndroidRpcHost* state) {
+  MuonRpcContextReleased release;
   release.owner = state->owner;
-  release.proxy_id = static_cast<uint32_t>(proxy_id);
-  release.lease_token = GetJavaString(environment, lease_token);
   state->host->HandleMessage(MuonRpcMessage{release});
 }
 
-/** Cancels one native invocation retained by the WebView context. */
-extern "C" JNIEXPORT void JNICALL
-Java_dev_muon_runtime_MuonRpcBridge_nativeCancelCall(
-    JNIEnv*,
-    jclass,
-    jlong handle,
-    jint call_id) {
-  auto* state = GetAndroidRpcHost(handle);
-  if (state == nullptr || !state->host || call_id <= 0) {
-    return;
+// A release envelope also invalidates the Java reply proxy, which belongs to its document.
+static bool DispatchWireMessage(MuonAndroidRpcHost* state, std::optional<MuonAndroidWireMessage> message) {
+  if (!message) return false;
+  switch (message->kind) {
+    case MuonAndroidWireKind::Call:
+      DispatchWireCall(state, *message);
+      break;
+    case MuonAndroidWireKind::RendererResult:
+      CompleteWireRendererCall(state, *message);
+      break;
+    case MuonAndroidWireKind::Cancel: {
+      MuonRpcCallCancel cancel;
+      cancel.owner = state->owner;
+      cancel.call_id = message->call_id;
+      state->host->HandleMessage(MuonRpcMessage{cancel});
+      break;
+    }
+    case MuonAndroidWireKind::ReleaseProxy: {
+      auto root = yyjson_doc_get_root(message->document.get());
+      MuonRpcPluginProxyRelease release;
+      release.owner = state->owner;
+      release.proxy_id = MuonAndroidWireId(root, "proxyId");
+      release.lease_token = MuonAndroidWireString(root, "leaseToken");
+      state->host->HandleMessage(MuonRpcMessage{std::move(release)});
+      break;
+    }
+    case MuonAndroidWireKind::Release:
+      ReleaseDocument(state);
+      return true;
   }
-  MuonRpcCallCancel cancel;
-  cancel.owner = state->owner;
-  cancel.call_id = static_cast<uint32_t>(call_id);
-  state->host->HandleMessage(MuonRpcMessage{cancel});
+  return false;
+}
+
+/** Receives one text envelope from the trusted WebView listener. */
+extern "C" JNIEXPORT jboolean JNICALL
+Java_dev_muon_runtime_MuonRpcBridge_nativeReceiveText(JNIEnv* environment, jclass, jlong handle, jstring data) {
+  auto* state = GetAndroidRpcHost(handle);
+  if (!state || !state->host || !data) return JNI_FALSE;
+  return DispatchWireMessage(state, state->inbox.Text(GetJavaString(environment, data))) ? JNI_TRUE : JNI_FALSE;
+}
+
+/** Reads the validated ArrayBuffer payload directly into the final native allocation. */
+extern "C" JNIEXPORT void JNICALL
+Java_dev_muon_runtime_MuonRpcBridge_nativeReceiveBinary(JNIEnv* environment, jclass, jlong handle, jbyteArray frame) {
+  auto* state = GetAndroidRpcHost(handle);
+  if (!state || !state->host || !frame) return;
+  const auto size = environment->GetArrayLength(frame);
+  std::array<uint8_t, kMuonAndroidWireHeaderSize> header;
+  constexpr auto header_size = static_cast<jsize>(kMuonAndroidWireHeaderSize);
+  if (size < header_size) return;
+  environment->GetByteArrayRegion(frame, 0, header_size, reinterpret_cast<jbyte*>(header.data()));
+  if (environment->ExceptionCheck()) return;
+  const auto payload_size = size - header_size;
+  auto message = state->inbox.Binary(header, static_cast<size_t>(payload_size), [&](void* destination) {
+    environment->GetByteArrayRegion(frame, header_size, payload_size, static_cast<jbyte*>(destination));
+    return !environment->ExceptionCheck();
+  });
+  DispatchWireMessage(state, std::move(message));
 }
 
 /** Completes a delayed call scheduled on the Android main looper. */
@@ -2295,9 +1962,7 @@ Java_dev_muon_runtime_MuonRpcBridge_nativeCompletePlatformCall(
     jint call_id,
     jint result_kind,
     jstring string_value,
-    jlong unsigned_integer_value,
     jboolean boolean_value,
-    jbyteArray binary_value,
     jstring error) {
   auto* state = GetAndroidRpcHost(handle);
   if (state == nullptr || call_id <= 0) {
@@ -2332,38 +1997,9 @@ Java_dev_muon_runtime_MuonRpcBridge_nativeCompletePlatformCall(
           result.value.string_value = GetJavaString(environment, string_value);
         }
         break;
-      case kPlatformResultUnsignedInteger:
-        if (unsigned_integer_value < 0 ||
-            static_cast<uint64_t>(unsigned_integer_value) >
-                std::numeric_limits<uint32_t>::max()) {
-          result.success = false;
-          result.error_message = "Android unsigned integer result is invalid";
-        } else {
-          result.value.type = CreateMuonPrimitiveType(MUON_TYPE_U32);
-          result.value.u32_value =
-              static_cast<uint32_t>(unsigned_integer_value);
-        }
-        break;
       case kPlatformResultBoolean:
         result.value.type = CreateMuonPrimitiveType(MUON_TYPE_BOOL);
         result.value.bool_value = boolean_value == JNI_TRUE;
-        break;
-      case kPlatformResultBinary:
-        if (binary_value == nullptr) {
-          result.success = false;
-          result.error_message = "Android binary result is missing";
-        } else {
-          const auto size = environment->GetArrayLength(binary_value);
-          auto storage = CreateMuonRpcOwnedBuffer(static_cast<size_t>(size));
-          if (size != 0) {
-            environment->GetByteArrayRegion(
-                binary_value, 0, size,
-                static_cast<jbyte*>(storage->GetData()));
-          }
-          result.value.type = CreateMuonPrimitiveType(MUON_TYPE_BUFFER_VIEW);
-          result.value.binary.storage = std::move(storage);
-          result.value.binary.size = static_cast<size_t>(size);
-        }
         break;
       default:
         result.success = false;
@@ -2375,6 +2011,15 @@ Java_dev_muon_runtime_MuonRpcBridge_nativeCompletePlatformCall(
   completion(result);
 }
 
+#if defined(MUON_ANDROID_TEST_HOST)
+extern "C" JNIEXPORT jint JNICALL
+Java_dev_muon_runtime_MuonRpcBridge_nativeGetWatchCount(JNIEnv*, jclass, jlong handle, jboolean requests) {
+  const auto* state = GetAndroidRpcHost(handle);
+  if (!state) return 0;
+  return requests ? static_cast<jint>(state->watch_request_count) : static_cast<jint>(CountMuonAndroidPageWatches(state->watches));
+}
+#endif
+
 /** Releases all calls owned by the current WebView JavaScript context. */
 extern "C" JNIEXPORT void JNICALL
 Java_dev_muon_runtime_MuonRpcBridge_nativeReleaseContext(
@@ -2385,9 +2030,8 @@ Java_dev_muon_runtime_MuonRpcBridge_nativeReleaseContext(
   if (state == nullptr || !state->host) {
     return;
   }
-  MuonRpcContextReleased release;
-  release.owner = state->owner;
-  state->host->HandleMessage(MuonRpcMessage{release});
+  state->inbox.Clear();
+  ReleaseDocument(state);
 }
 
 /** Starts the packaged cardio integration probe for one WebView session. */
@@ -2517,10 +2161,6 @@ Java_dev_muon_runtime_MuonRpcBridge_nativeDestroyHost(
   if (state->bridge != nullptr) {
     environment->DeleteGlobalRef(state->bridge);
     state->bridge = nullptr;
-  }
-  if (state->native_argument_class != nullptr) {
-    environment->DeleteGlobalRef(state->native_argument_class);
-    state->native_argument_class = nullptr;
   }
   delete state;
 }

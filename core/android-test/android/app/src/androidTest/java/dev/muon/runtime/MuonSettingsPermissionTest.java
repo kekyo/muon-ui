@@ -12,7 +12,6 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import android.Manifest;
-import android.app.NotificationManager;
 import android.content.pm.PackageManager;
 import android.content.Intent;
 import android.os.Build;
@@ -54,19 +53,87 @@ public final class MuonSettingsPermissionTest {
             scenario.onActivity(reference::set);
             MuonActivity activity = reference.get();
             assertTrue(activity.awaitPageReadyForTest(30, TimeUnit.SECONDS));
-            JSONObject result = call(scenario, activity, "android-notifications-capability",
-                    "muon.android.notifications.getPermissionState", new JSONArray());
+            JSONObject result = call(scenario, activity, "permissions-capability",
+                    "muon.permissions.notifications.getState", new JSONArray());
             assertTrue(result.toString(), result.getBoolean("ok"));
-            JSONObject state = new JSONObject(result.getString("value"));
             String permission = Build.VERSION.SDK_INT < 33 ? "not-required"
                     : activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                             == PackageManager.PERMISSION_GRANTED ? "granted" : "denied";
-            assertEquals(permission, state.getString("runtimePermission"));
-            assertEquals(activity.getSystemService(NotificationManager.class).areNotificationsEnabled(),
-                    state.getBoolean("notificationsEnabled"));
-            assertTrue(state.has("requestedBefore"));
-            assertTrue(state.has("shouldShowRationale"));
-            assertTrue(state.has("settingsSuggested"));
+            assertEquals(permission, result.getString("value"));
+        }
+    }
+
+    @Test
+    public void checksTheCapabilityForEachDeclaredPermissionTarget() throws Exception {
+        Intent intent = new Intent(InstrumentationRegistry.getInstrumentation().getTargetContext(), MuonActivity.class)
+                .putExtra("validate-permissions", true);
+        try (ActivityScenario<MuonActivity> scenario = ActivityScenario.launch(intent)) {
+            AtomicReference<MuonActivity> reference = new AtomicReference<>();
+            scenario.onActivity(reference::set);
+            MuonActivity activity = reference.get();
+            assertTrue(activity.awaitPageReadyForTest(30, TimeUnit.SECONDS));
+            JSONObject allowed = call(scenario, activity, "permission-reader", "muon.permissions.notifications.getState",
+                    new JSONArray());
+            assertTrue(allowed.toString(), allowed.getBoolean("ok"));
+            JSONObject substituted = call(scenario, activity, "permission-reader", "muon.permissions.attachments.request",
+                    new JSONArray().put("expired"));
+            assertFalse(substituted.toString(), substituted.getBoolean("ok"));
+            assertTrue(substituted.toString(), substituted.getString("error").contains("capability is not allowed"));
+            for (String operation : new String[] { "getState", "request" }) {
+                JSONObject denied = call(scenario, activity, "permission-reader", "muon.permissions.camera." + operation,
+                        new JSONArray());
+                assertFalse(denied.toString(), denied.getBoolean("ok"));
+            }
+        }
+    }
+
+    @Test
+    public void grantsOnePluginAttachmentAndInvalidatesDisconnectedRequests() throws Exception {
+        try (ActivityScenario<MuonActivity> scenario = ActivityScenario.launch(MuonActivity.class)) {
+            AtomicReference<MuonActivity> reference = new AtomicReference<>();
+            scenario.onActivity(reference::set);
+            MuonActivity activity = reference.get();
+            assertTrue(activity.awaitPageReadyForTest(30, TimeUnit.SECONDS));
+            scenario.onActivity(current -> current.getWebViewForTest().evaluateJavascript("""
+                    void (async () => {
+                      try {
+                        const devices = muon.test.attachments;
+                        await devices.reset();
+                        const ids = JSON.parse(await devices.list());
+                        const [a, b] = ids.map(resourceId => ({id: 'attachments', resourceId}));
+                        const permission = muon.permissions;
+                        const first = permission.request(a);
+                        await devices.waitForRequest(a.resourceId);
+                        await devices.grant(a.resourceId);
+                        const grant = await first;
+                        const firstState = await permission.getState(a);
+                        const secondState = await permission.getState(b);
+                        const interrupted = (async () => {
+                          try { return await permission.request(b); } catch (error) { return String(error); }
+                        })();
+                        await devices.waitForRequest(b.resourceId);
+                        await devices.detach(b.resourceId);
+                        const disconnected = await interrupted;
+                        const remaining = JSON.parse(await devices.list());
+                        let expired;
+                        try { expired = await permission.getState(b); } catch (error) { expired = String(error); }
+                        muonAndroidTest.postMessage(JSON.stringify({ids, grant, firstState, secondState,
+                                                                   disconnected, remaining, expired}));
+                      } catch (error) { muonAndroidTest.postMessage(JSON.stringify({error:String(error)})); }
+                    })();
+                    """, null));
+            String message = activity.awaitTestMessage(30, TimeUnit.SECONDS);
+            assertNotNull("A pending permission request must settle when its attachment disconnects", message);
+            JSONObject result = new JSONObject(message);
+            assertFalse(message, result.has("error"));
+            JSONArray ids = result.getJSONArray("ids");
+            assertEquals(2, ids.length());
+            assertEquals("granted", result.getString("grant"));
+            assertEquals("granted", result.getString("firstState"));
+            assertEquals("denied", result.getString("secondState"));
+            assertTrue(message, result.getString("disconnected").contains("permission_target_gone"));
+            assertTrue(message, result.getString("expired").contains("permission_target_gone"));
+            assertEquals(new JSONArray().put(ids.getString(0)).toString(), result.getJSONArray("remaining").toString());
         }
     }
 
@@ -93,10 +160,6 @@ public final class MuonSettingsPermissionTest {
             assertFalse(call(scenario, activity, "notifications-capability", "muon.notifications.getCapabilities",
                     new JSONArray()).getBoolean("ok"));
             assertFalse(exposed.getBoolean("registered"));
-            for (String function : new String[] { "getPermissionState", "requestPermission" }) {
-                assertFalse(call(scenario, activity, "android-notifications-capability",
-                        "muon.android.notifications." + function, new JSONArray()).getBoolean("ok"));
-            }
             JSONObject available = call(scenario, activity, "settings-capability", "muon.android.settings.isAvailable",
                     new JSONArray().put("{\"target\":\"app-details\"}"));
             assertTrue(available.toString(), available.getBoolean("ok"));
@@ -122,10 +185,10 @@ public final class MuonSettingsPermissionTest {
             }
             assertFalse(call(scenario, activity, "browser-capability", "muon.android.settings.isAvailable",
                     new JSONArray().put("{\"target\":\"app-details\"}")).getBoolean("ok"));
-            assertFalse(call(scenario, activity, "settings-capability", "muon.android.notifications.getPermissionState",
+            assertFalse(call(scenario, activity, "settings-capability", "muon.permissions.camera.request",
                     new JSONArray()).getBoolean("ok"));
-            assertFalse(call(scenario, activity, "android-notifications-capability",
-                    "muon.android.notifications.requestPermission", new JSONArray().put(true)).getBoolean("ok"));
+            assertFalse(call(scenario, activity, "permissions-capability",
+                    "muon.permissions.notifications.request", new JSONArray().put(true)).getBoolean("ok"));
         }
     }
 

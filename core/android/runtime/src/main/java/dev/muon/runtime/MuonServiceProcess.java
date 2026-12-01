@@ -10,6 +10,7 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
+import android.content.res.AssetManager;
 import android.content.ServiceConnection;
 import android.content.IntentFilter;
 import androidx.core.content.ContextCompat;
@@ -24,7 +25,6 @@ import android.os.Messenger;
 import android.os.ParcelFileDescriptor;
 import android.os.Process;
 import android.os.RemoteException;
-import android.os.SystemClock;
 import android.util.Log;
 import dalvik.system.BaseDexClassLoader;
 import java.io.File;
@@ -88,7 +88,6 @@ final class MuonServiceProcess {
     private final Map<String, SaveRequest> saves = new HashMap<>();
     private final Map<String, Watch> watches = new HashMap<>();
     private final Map<Long, Runnable> delayedTasks = new HashMap<>();
-    private final Map<String, SourceStart> sourceStarts = new HashMap<>();
     private final Map<String, Long> deferredBootStarts = new HashMap<>();
     private boolean activated;
     private boolean dispatchingBootStarts;
@@ -99,16 +98,6 @@ final class MuonServiceProcess {
     private boolean initialized;
     private String initializationError;
     private JSONObject lastHostExit;
-
-    private static final class SourceStart {
-        final long generation;
-        final long deadline;
-        Runnable timeout;
-        SourceStart(long generation) {
-            this.generation = generation;
-            deadline = SystemClock.elapsedRealtime() + 10000;
-        }
-    }
 
     /** Holds an on-demand component across promotion, demotion and page replacement. */
     private final class GenerationBinding implements ServiceConnection {
@@ -235,7 +224,7 @@ final class MuonServiceProcess {
                     initializationError = sessionEnding ? "Android device shutdown" : error;
                     if (initializationError == null) {
                         try {
-                            nativeHandle = nativeCreate(this, ids, runtimes, libraries, directories, ioPolicies,
+                            nativeHandle = nativeCreate(this, context.getAssets(), ids, runtimes, libraries, directories, ioPolicies,
                                     autostarts, overrides, configurations, pluginGrants, pluginRegistry);
                         } catch (RuntimeException failure) {
                             initializationError = failure.getMessage();
@@ -537,15 +526,6 @@ final class MuonServiceProcess {
                     return;
                 }
             }
-            if ("quickjs".equals(definition(id).getString("runtime"))) {
-                SourceStart start = new SourceStart(generation);
-                start.timeout = () -> {
-                    if (sourceStarts.get(id) == start)
-                        nativeStartFailed(nativeHandle, id, generation, "Service source startup deadline exceeded");
-                };
-                sourceStarts.put(id, start);
-                handler.postDelayed(start.timeout, 10000);
-            }
             String component = options.getString("component");
             Intent intent = new Intent().setClassName(context, component)
                     .putExtra("generation", generation).putExtra("bootAttemptEpoch", attemptEpoch);
@@ -562,11 +542,6 @@ final class MuonServiceProcess {
     }
 
     private void stopComponent(String id, long generation) {
-        SourceStart start = sourceStarts.get(id);
-        if (start != null && start.generation == generation) {
-            sourceStarts.remove(id);
-            handler.removeCallbacks(start.timeout);
-        }
         MuonNativeService component = components.get(id);
         if (component != null) component.stopGeneration(generation);
         GenerationBinding binding = bindings.get(id);
@@ -595,24 +570,7 @@ final class MuonServiceProcess {
 
     void foregroundReady(MuonNativeService component, String id, long generation) {
         components.put(id, component);
-        SourceStart start = sourceStarts.get(id);
-        if (start == null) {
-            if (!nativeForegroundReady(nativeHandle, id, generation, null, 0)) component.stopGeneration(generation);
-            return;
-        }
-        if (start.generation != generation) { component.stopGeneration(generation); return; }
-        MuonServiceSource.read(context, definition(id).optString("asset"), handler, (source, error) -> {
-            if (sourceStarts.get(id) != start) return;
-            sourceStarts.remove(id);
-            handler.removeCallbacks(start.timeout);
-            long remaining = start.deadline - SystemClock.elapsedRealtime();
-            if (error != null || remaining <= 0) {
-                nativeStartFailed(nativeHandle, id, generation,
-                        error == null ? "Service source startup deadline exceeded" : error);
-            } else if (!nativeForegroundReady(nativeHandle, id, generation, source, remaining)) {
-                component.stopGeneration(generation);
-            }
-        });
+        if (!nativeForegroundReady(nativeHandle, id, generation)) component.stopGeneration(generation);
     }
 
     void startFailed(String id, long generation, long attemptEpoch, Exception error) {
@@ -664,7 +622,7 @@ final class MuonServiceProcess {
         } catch (JSONException error) { Log.e("MuonNativeService", "Invalid native service event", error); }
     }
 
-    private static native long nativeCreate(MuonServiceProcess owner, String[] ids, String[] runtimes,
+    private static native long nativeCreate(MuonServiceProcess owner, AssetManager assets, String[] ids, String[] runtimes,
             String[] libraries, String[] directories, String[] ioPolicies, boolean[] autostarts, int[] overrides,
             String[][] configurations, String[][] pluginGrants, String pluginRegistry);
     private static native void nativeFileWork(long work);
@@ -678,7 +636,7 @@ final class MuonServiceProcess {
     private static native void nativeReleaseOwner(long handle, String owner);
     private static native void nativeOpenRpc(long handle, String owner, int descriptor);
     private static native String nativeSnapshot(long handle, String id);
-    private static native boolean nativeForegroundReady(long handle, String id, long generation, String source, long remaining);
+    private static native boolean nativeForegroundReady(long handle, String id, long generation);
     private static native boolean nativeStartFailed(long handle, String id, long generation, String error);
     private static native void nativeSessionEnding(long handle);
     private static native void nativeRuntimeStop(long handle, String id, long generation, String error, boolean timeout);

@@ -113,6 +113,7 @@ npx muon build --target android --assets ./dist
 | `icon` | PNG画像のパス |
 | `libraries` | APKに組み込むJAR・AARのパス。AARのManifestとリソースはアプリに統合される。ネイティブライブラリはプラグインまたはその依存物として指定する。[Androidライブラリ](https://developer.android.com/studio/projects/android-library) |
 | `permissions` | アプリが明示する権限の完全名の配列。既定は空。[ビルド時に追加される権限と実行時の許可](#ビルド時に追加される権限と実行時の許可) |
+| `permissionTargets` | ページから照会・要求する権限の対象名と Android の権限名の対応表。対応する権限は Manifest にも追加されます。 |
 | `sdkPath` | SDKの場所。省略時は`ANDROID_HOME`、`ANDROID_SDK_ROOT`、PATH上のadbから検出 |
 | `plugins` | 後述の事前ビルド済みプラグイン。既定は空 |
 | `systemBars` | 起動時のシステムバーとコンテンツ配置 |
@@ -129,8 +130,6 @@ npx muon build --target android --assets ./dist
 私設認証局を使うときは、`android.web.certificateAuthority` に PEM または DER 形式の公開 CA 証明書を指定します。この証明書を信頼する範囲は起動 URL のホストです。Android 17 以降で LAN 上の起動ページに接続する場合は、`android.permissions` に `android.permission.ACCESS_LOCAL_NETWORK` を加えてください。初回の読み込みで権限が足りなければ、エラー画面の「Allow local network access」から許可して再試行できます。[Android の証明書設定](https://developer.android.com/privacy-and-security/security-config)・[LAN へのアクセス権限](https://developer.android.com/privacy-and-security/local-network-permission)
 
 位置情報には `navigator.geolocation` を使います。`android.permissions` に `android.permission.ACCESS_COARSE_LOCATION` を指定し、精密な位置が必要なアプリでは `android.permission.ACCESS_FINE_LOCATION` も指定します。利用者が画面で位置情報を要求した時点で Android の許可画面が開きます。
-
-加速度を使うページには `muon.android.accelerometer` の操作を許可します。`start()` は重力を含む加速度を約 100 ミリ秒間隔で要求します。実際の間隔は端末によって異なります。`waitForChange(revision)` は次の状態変化か測定値を返し、`getState()` では最新の状態を読めます。測定時刻と受信時刻の単位は、端末起動からのマイクロ秒です。ホーム画面に移ると測定は一時停止し、アプリに戻ると再開します。`stop()` を呼ぶかページを閉じると購読が終了します。[Android の加速度センサー](https://developer.android.com/develop/sensors-and-location/sensors/sensors_motion)
 
 Muon APIはアプリのJavaScriptより先に初期化されます。独自adapterのimportは不要です。simpleモードでTypeScriptから使う例を示します。
 
@@ -155,7 +154,7 @@ muonはアプリが `android.permissions` に指定した権限と、利用す�
 | サービスの `io.http.origins` に接続先がある、または `io.server.listen` を指定 | `INTERNET` | 同じ権限の追記は不要です。平文HTTPを使う場合は、許可する接続先を `http://` のoriginで指定します。muonはそのホストに限ってネットワークセキュリティ設定で平文通信を許可します。 |
 | Androidサービスを含む | `FOREGROUND_SERVICE`、サービスの種類に対応する `FOREGROUND_SERVICE_*`、`POST_NOTIFICATIONS`。`shortService` には種類固有の権限はありません。 | `services.<id>.android` に用途に合う `foregroundServiceType` と実行中の `notification` を指定します。`specialUse` には用途を示す `specialUseSubtype` も必要です。 |
 | nativeまたはQuickJSサービスを一つ以上含む | `RECEIVE_BOOT_COMPLETED` と、端末の起動完了を受け取るレシーバー1件。全サービスの初期値がOFFでも追加します。 | 権限とレシーバーの手動登録は不要です。受信権限はインストール時に付与されます。サービスがないAPKには、muonはどちらも自動追加しません。 |
-| ローカル通知を有効化（`notifications.enabled: true`） | `POST_NOTIFICATIONS` | Android 13以降で通常の通知を表示するには、画面から `muon.android.notifications.requestPermission()` で利用者の許可を求めます。フォアグラウンドサービスは、この許可がなくても開始できます。開始時の通知は必要です。 |
+| ローカル通知を有効化（`notifications.enabled: true`） | `POST_NOTIFICATIONS` | Android 13以降で通常の通知を表示するには、画面から `muon.permissions.request("notifications")` で利用者の許可を求めます。フォアグラウンドサービスは、この許可がなくても開始できます。開始時の通知は必要です。 |
 
 端末の再起動後にサービスを自動起動するには、インストール後に一度アプリを開いてください。初回ロック解除時の設定は通常のアプリ起動時と共通です。`services.<id>.autostart` の初期値はOFFで、利用者が変更した場合は保存値を優先します。ONのサービスはAndroidの起動条件を満たせば、画面を開かずに起動します。[再起動後の自動起動](services.md#再起動後の自動起動)・[Androidの受信用権限](https://developer.android.com/reference/android/Manifest.permission#RECEIVE_BOOT_COMPLETED)
 
@@ -177,13 +176,15 @@ apkanalyzer manifest print dist-muon/android/com.example.notes-1-debug.apk
 
 Manifestへの宣言だけでは実行時の許可ダイアログは開きません。例えば位置情報サービスでは、muonが追加する `FOREGROUND_SERVICE_LOCATION` に加えて、アプリ開発者が `ACCESS_COARSE_LOCATION` または `ACCESS_FINE_LOCATION` を宣言し、利用者の許可を得る必要があります。バックグラウンドからの開始には、条件に応じて `ACCESS_BACKGROUND_LOCATION` の許可も必要です。画面からは次の手順で宣言済みの権限を要求できます。[位置情報サービスの要件](https://developer.android.com/develop/background-work/services/fgs/service-types#location)・[Androidの通知権限](https://developer.android.com/develop/ui/compose/notifications/notification-permission)・[ネットワークセキュリティ設定](https://developer.android.com/privacy-and-security/security-config)
 
-### Androidの実行時権限とUSB機器
+### Androidの実行時権限
 
-操作を許可するページの組み込み関数リストに、使うメソッド名を追加します。`muon.android.permissions.getState(names)` は Manifest に宣言した各権限の現在の許可状態を返します。`request(names)` は画面が前面にある間に利用者へ許可を求め、権限名をキー、許可の有無を値とするオブジェクトを返します。OS が要求を中断した場合は Promise が失敗します。[Android の実行時権限](https://developer.android.com/training/permissions/requesting)
+権限をページから使うには、対象名と Android の権限名を `android.permissionTargets` に宣言します。たとえば `{ "mic": "android.permission.RECORD_AUDIO" }` を指定し、組み込み関数の許可リストに `muon.permissions.mic.getState` と `muon.permissions.mic.request` を加えます。これでページから `muon.permissions.getState("mic")` で照会し、前景の Activity で `muon.permissions.request("mic")` を呼んで許可を求められます。別の対象を使うには、その対象の操作も許可してください。
 
-USB ホストを使うアプリでは `muon.android.usb.listDevices()` が接続中の機器を列挙します。USB ビデオ機器はカメラ権限を得た後、利用者が選んだ機器の `connectionId` を `muon.android.usb.requestPermission(connectionId)` に渡します。この ID は取り外すと失効します。Android サービスのコードは `MuonUsbDeviceProvider.open(context, connectionId)` で許可済みの機器を開き、使用後に接続を閉じます。列挙と許可要求には前景サービスの起動は不要です。[Android の USB ホスト](https://developer.android.com/develop/connectivity/usb/host)
+戻り値は `"granted"`（許可済み）、`"denied"`（未許可）、`"not-required"`（この OS では要求不要）のいずれかです。OS が要求を中断した場合や画面が前景にない場合は Promise が失敗します。[Android の実行時権限](https://developer.android.com/training/permissions/requesting)
 
-Java の Android 拡張は、`MuonUsbDeviceProvider.observe(context, changed)` で接続・切断の通知を受け取れます。通知を受けたら `MuonUsbDeviceProvider.list(context)` で現在の機器一覧を読みます。JSON に含まれる接続 ID は画面から取得したものと共通です。通知は拡張を登録したプロセスのメインスレッドに届きます。監視を終えるときは戻り値の `close()` を呼びます。[Android の USB ホスト](https://developer.android.com/develop/connectivity/usb/host)
+機器ごとに許可を求めるプラグインは、既存のネイティブプラグインのカタログに `muon.permissions.<対象名>.getState` と `muon.permissions.<対象名>.request` を登録します。引数にはプラグインが発行した接続 ID（文字列）を受け取り、権限状態を文字列で返します。機器を指定しない権限の操作は引数なしで登録できます。OS の結果が届くまで要求を保留し、機器を取り外したときは古い ID への要求を `permission_target_gone` で失敗させます。機器を開くときにもプラグインが許可を確認してください。
+
+たとえばプラグインが `attachments` という対象を登録した場合、ページは `muon.permissions.request({ id: "attachments", resourceId: connectionId })` を呼びます。`validate` モードでは `muon:permissions` から `request` を import し、この呼び出し元に `muon.permissions.attachments.request` を許可します。許可リストは提供元プラグインの項目に記述します。Android 固有のクラスや Manifest が必要なら、プラグインの AAR を `android.libraries` に含めます。
 
 ### validateモードでimportする
 
@@ -273,14 +274,14 @@ Androidのバージョンやマルチウインドウなどによって、OSが�
 
 アプリの起動や通知の投稿で権限ダイアログが自動的に開くことはありません。通知を有効にしたビルドで、ユーザーに用途を説明してから許可を求めてください。通知を無効にしたビルドでは通知APIを公開しません。[ビルド時に追加される権限と実行時の許可](#ビルド時に追加される権限と実行時の許可)
 
-validateモードでは`muon:notifications`と`muon:android.notifications`からimportします。共通の投稿には`muon.notifications.post`、権限要求には`muon.android.notifications.requestPermission`など、実際に使う関数を許可してください。
+通知を有効にすると権限の対象名 `notifications` が登録されます。次の例を validate モードで使うには、ページに `muon.permissions.notifications.request`、`muon.notifications.getStatus`、`muon.notifications.post` を許可してください。
 
 ```ts
-import { post } from "muon:notifications";
-import { requestPermission } from "muon:android.notifications";
+import { getStatus, post } from "muon:notifications";
+import { request } from "muon:permissions";
 
-const permission = await requestPermission();
-if (permission.state.notificationsEnabled) {
+const permission = await request("notifications");
+if (permission !== "denied" && (await getStatus()).app.state === "enabled") {
   await post({
     id: "order-42",
     title: "Order ready",
@@ -292,7 +293,7 @@ if (permission.state.notificationsEnabled) {
 
 静的チャンネルはアプリ起動時に登録します。動的に増やす場合は、投稿前に`ensureChannel()`を呼びます。既存チャンネルの重要度やユーザー設定は上書きしません。API 24・25にはチャンネル機能がないため、ビルド時に宣言した分類を使用し、`ensureChannel()`と`getChannel()`は非対応になります。`defaultCategory`は静的に宣言したIDを参照する必要があります。[Androidのチャンネル](https://developer.android.com/develop/ui/views/notifications/channels)
 
-OS設定画面を開く場合は`muon.android.settings.open()`を使います。アプリ情報、通知全体、登録済みチャンネルの画面に対応します。復帰後には`getPermissionState()`や`getStatus()`を再取得してください。画面を開いた結果から、ユーザーが設定を変えたかどうかは分かりません。
+OS設定画面を開く場合は`muon.android.settings.open()`を使います。アプリ情報、通知全体、登録済みチャンネルの画面に対応します。復帰後には`muon.permissions.getState("notifications")`や`getStatus()`を再取得してください。画面を開いた結果から、ユーザーが設定を変えたかどうかは分かりません。
 
 通知操作はアプリが終了していても受信でき、ページ初期化前に受け取ったイベントも保存します。購読と未受領一覧を併用し、`eventId`で重複を除いた後に受領確認してください。APK更新でOS上の通知が削除される場合も、同じアプリIDとデータを維持する更新なら保存済みの未受領イベントを取得できます。自動再投稿は行いません。[イベントと保存上限](./muon-built-in-plugin-reference.md#通知イベントと受領確認)、[Androidの更新時の通知処理](https://android.googlesource.com/platform/frameworks/base/+/1cdfff555f4a21f71ccc978290e2e212e2f8b168/services/core/java/com/android/server/notification/NotificationManagerService.java#2010)
 

@@ -5,7 +5,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { createMuonNotificationsApi } from '../common/renderer/notifications.js';
-import { createMuonAndroidNotificationsApi } from '../android/renderer/notification-permission-api.js';
+import { createMuonAndroidNotificationsApi } from '../android/renderer/notification-channels-api.js';
 import { createMuonAndroidSettingsApi } from '../android/renderer/settings-api.js';
 import type { MuonWebViewRpcClient } from '../android/renderer/webview-rpc.js';
 

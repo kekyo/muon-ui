@@ -19,22 +19,26 @@ export const muonServiceRendererBuildOptions: BuildOptions = {
   },
 };
 
-/**
- * Builds the service facade used by native setup and capability imports.
- * @returns One IIFE defining MuonServiceRenderer in the caller's scope.
+/** Bundle a self-contained renderer facade for inclusion in a virtual module.
+ * @param options - Single-entry library build settings.
+ * @returns The resulting JavaScript chunk.
  */
-export const buildMuonServiceRenderer = async (): Promise<string> => {
+export const buildMuonRendererSource = async (options: BuildOptions): Promise<string> => {
   const result = await build({
     configFile: false,
     logLevel: 'warn',
     publicDir: false,
-    build: { ...muonServiceRendererBuildOptions, write: false },
+    build: { ...options, write: false },
   });
   const outputs = Array.isArray(result) ? result : [result];
   if (outputs.length !== 1 || !('output' in outputs[0]!))
-    throw new Error('Unexpected service renderer build output');
+    throw new Error('Unexpected renderer build output');
   const chunks = outputs[0].output;
   if (chunks.length !== 1 || chunks[0]?.type !== 'chunk')
-    throw new Error('Service renderer must be one self-contained script');
+    throw new Error('Renderer must be one self-contained script');
   return chunks[0].code;
 };
+
+/** Build the services facade used by native setup and capability imports. */
+export const buildMuonServiceRenderer = async (): Promise<string> =>
+  await buildMuonRendererSource(muonServiceRendererBuildOptions);

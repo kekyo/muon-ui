@@ -151,13 +151,9 @@ final class MuonAndroidSystemBarsService implements AutoCloseable {
     }
 
     void invoke(int callId, @NonNull String functionPath, @NonNull JSONArray arguments,
-            @NonNull byte[][] attachments,
             @NonNull MuonAndroidPlatformService.Completion completion) {
         try {
             requireWindow();
-            if (attachments.length != 0) {
-                throw new IllegalArgumentException(functionPath + " does not accept binary arguments");
-            }
             switch (functionPath) {
                 case "muon.android.systemBars.configure":
                     configure(stringArgument(functionPath, arguments));

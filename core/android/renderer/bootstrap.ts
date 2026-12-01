@@ -7,7 +7,10 @@ import {
   createMuonAndroidSimpleApi,
   muonAndroidBuiltinFunctionPaths,
 } from './android-api.js';
-import { installMuonAndroidNativePluginApi } from './native-plugin-api.js';
+import {
+  createMuonAndroidPagePermissions,
+  installMuonAndroidNativePluginApi,
+} from './native-plugin-api.js';
 import type { MuonAndroidRendererMetadata } from './native-plugin-metadata.js';
 import {
   createMuonWebViewRpcClient,
@@ -37,9 +40,6 @@ const createCapabilityClient = (
       'muon.services': id,
       'muon.android.systemBars': id,
       'muon.android.settings': id,
-      'muon.android.permissions': id,
-      'muon.android.accelerometer': id,
-      'muon.android.usb': id,
       'muon.android.notifications': id,
       'muon.notifications': id,
     });
@@ -97,14 +97,13 @@ export const bootstrapMuonAndroid = (
     'muon.services': 'services-capability',
     'muon.android.systemBars': 'system-bars-capability',
     'muon.android.settings': 'settings-capability',
-    'muon.android.permissions': 'permissions-capability',
-    'muon.android.accelerometer': 'accelerometer-capability',
-    'muon.android.usb': 'usb-capability',
     'muon.android.notifications': 'android-notifications-capability',
     'muon.notifications': 'notifications-capability',
   });
   const allowed = new Set(metadata.builtinFunctions);
   const builtin = selectAllowedFunctions(api, 'muon', allowed);
+  const permissions = createMuonAndroidPagePermissions(client, metadata);
+  if (Object.keys(permissions).length > 0) builtin.permissions = permissions;
   const uninstallApi = installMuonAndroidNativePluginApi(
     client,
     metadata,

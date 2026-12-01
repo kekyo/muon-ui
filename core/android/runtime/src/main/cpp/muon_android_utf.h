@@ -23,3 +23,8 @@ std::string MuonAndroidEncodeUtf8(std::u16string_view value);
  * @throws std::invalid_argument For malformed or noncanonical UTF-8.
  */
 std::u16string MuonAndroidDecodeUtf8(std::string_view value);
+
+/** Validates standard UTF-8 without allocating a UTF-16 representation.
+ * @param value Length-delimited bytes, including embedded NUL.
+ * @throws std::invalid_argument For malformed or noncanonical UTF-8. */
+void MuonAndroidValidateUtf8(std::string_view value);

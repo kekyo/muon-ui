@@ -3,6 +3,7 @@
 // Under MIT.
 // https://github.com/kekyo/muon-ui
 
+import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 
 import prettierMax from "prettier-max";
@@ -11,7 +12,10 @@ import { defineConfig } from "vitest/config";
 import type { UserConfig } from "vite";
 import { buildMuonNotificationRenderer } from "../core/common/build-notification-renderer.mjs";
 import { buildMuonServerRenderer } from "../core/cef/build-server-renderer.ts";
-import { buildMuonServiceRenderer } from "../core/common/build-service-renderer.mts";
+import {
+  buildMuonRendererSource,
+  buildMuonServiceRenderer,
+} from "../core/common/build-service-renderer.mts";
 
 import muonNodePackageJson from "../node/package.json" with { type: "json" };
 
@@ -24,6 +28,22 @@ export default defineConfig(async ({ mode }): Promise<UserConfig> => {
 
   return {
     define: {
+      __MUON_PERMISSION_RENDERER_SOURCE__: JSON.stringify(
+        await buildMuonRendererSource({
+          target: "es2022",
+          minify: false,
+          lib: {
+            entry: fileURLToPath(
+              new URL(
+                "../core/android/renderer/permissions.ts",
+                import.meta.url,
+              ),
+            ),
+            name: "MuonPermissionRenderer",
+            formats: ["iife"],
+          },
+        }),
+      ),
       __MUON_SERVICE_RENDERER_SOURCE__: JSON.stringify(
         await buildMuonServiceRenderer(),
       ),

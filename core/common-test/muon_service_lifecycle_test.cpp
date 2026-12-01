@@ -208,12 +208,15 @@ static bool ReacquireDuringCancelledStart() {
   const auto old = *manager.Acquire("sync", "first");
   manager.Release(old);
   const auto next = *manager.Acquire("sync", "second");
+  if (!Expect(manager.GetSnapshot("sync")->stop_requested,
+              "late bundle reads observe stop before the cancellation event is dispatched")) return false;
   manager.TakeEvents();
   manager.CompleteStart("sync", old.generation, "author cancelled initialization");
   const auto events = manager.TakeEvents();
   manager.CompleteStart("sync", next.generation, "");
   return Expect(next.generation == old.generation + 1 &&
-      Count(events, MuonServiceEventKind::Start) == 1 && manager.IsReady(next),
+      Count(events, MuonServiceEventKind::Start) == 1 && manager.IsReady(next) &&
+      !manager.GetSnapshot("sync")->stop_requested,
       "cancelling an abandoned startup must not strand a later page acquisition");
 }
 

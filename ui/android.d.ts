@@ -91,7 +91,9 @@ export interface MuonAndroidOptions {
   libraries?: readonly string[];
   /** PNG launcher icon; relative to the configuration that supplies it. */
   icon?: string;
-  /** Android manifest permissions. Runtime permission prompts remain app-specific. */
+  /** Permission target IDs and their Android runtime permissions, also added to the manifest. */
+  permissionTargets?: Readonly<Record<string, string>>;
+  /** Additional Android manifest permissions. */
   permissions?: readonly string[];
   /** SDK directory, otherwise detected through the environment. */
   sdkPath?: string;

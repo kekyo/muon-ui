@@ -22,3 +22,5 @@ include("${MUON_ANDROID_PLUGIN_REGISTRY_ROOT}/muon_android_plugins.cmake")
 if(MUON_ANDROID_PLUGIN_TARGETS)
   add_dependencies(muon_android_rpc ${MUON_ANDROID_PLUGIN_TARGETS})
 endif()
+
+target_sources(muon_android_rpc PRIVATE muon_file_watch_probe.cpp)

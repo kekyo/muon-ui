@@ -13,14 +13,6 @@ import {
 import type { MuonWebViewRpcClient } from '../android/renderer/webview-rpc.js';
 
 const expectedFunctionPaths = [
-  'muon.android.accelerometer.getState',
-  'muon.android.accelerometer.start',
-  'muon.android.accelerometer.stop',
-  'muon.android.accelerometer.waitForChange',
-  'muon.android.permissions.getState',
-  'muon.android.permissions.request',
-  'muon.android.usb.listDevices',
-  'muon.android.usb.requestPermission',
   'muon.browser.reload',
   'muon.browser.toggleFullscreen',
   'muon.browser.enterFullscreen',
@@ -61,8 +53,6 @@ const expectedFunctionPaths = [
   'muon.android.systemBars.watchInsets',
   'muon.android.settings.isAvailable',
   'muon.android.settings.open',
-  'muon.android.notifications.getPermissionState',
-  'muon.android.notifications.requestPermission',
   'muon.android.notifications.getCapabilities',
   'muon.android.notifications.ensureChannel',
   'muon.android.notifications.getChannel',
@@ -124,9 +114,6 @@ describe('muon Android API metadata', () => {
       'muon.services': 'services-capability',
       'muon.android.systemBars': 'system-bars-capability',
       'muon.android.settings': 'settings-capability',
-      'muon.android.permissions': 'permissions-capability',
-      'muon.android.accelerometer': 'accelerometer-capability',
-      'muon.android.usb': 'usb-capability',
       'muon.android.notifications': 'android-notifications-capability',
       'muon.notifications': 'notifications-capability',
     });
@@ -159,22 +146,6 @@ describe('muon Android API metadata', () => {
     );
     expect(Reflect.has(api.fs, 'dialogs')).toBe(false);
 
-    const reading = {
-      revision: 5,
-      status: { state: 'active', intervalUs: 100_000, error: null },
-      sample: null,
-    };
-    const controller = new AbortController();
-    call.mockResolvedValueOnce(JSON.stringify(reading));
-    await expect(
-      api.android.accelerometer.waitForChange(4, { signal: controller.signal })
-    ).resolves.toEqual(reading);
-    expect(call).toHaveBeenLastCalledWith(
-      'accelerometer-capability',
-      'muon.android.accelerometer.waitForChange',
-      [4],
-      { signal: controller.signal }
-    );
     await expect(api.browser.reload()).resolves.toBeUndefined();
     expect(call).toHaveBeenCalledWith(
       'browser-capability',
@@ -214,9 +185,6 @@ describe('muon Android API metadata', () => {
       'muon.services': 'services-capability',
       'muon.android.systemBars': 'system-bars-capability',
       'muon.android.settings': 'settings-capability',
-      'muon.android.permissions': 'permissions-capability',
-      'muon.android.accelerometer': 'accelerometer-capability',
-      'muon.android.usb': 'usb-capability',
       'muon.android.notifications': 'android-notifications-capability',
       'muon.notifications': 'notifications-capability',
     });
@@ -276,9 +244,6 @@ describe('muon Android API metadata', () => {
       'muon.services': 'services-capability',
       'muon.android.systemBars': 'system-bars-capability',
       'muon.android.settings': 'settings-capability',
-      'muon.android.permissions': 'permissions-capability',
-      'muon.android.accelerometer': 'accelerometer-capability',
-      'muon.android.usb': 'usb-capability',
       'muon.android.notifications': 'android-notifications-capability',
       'muon.notifications': 'notifications-capability',
     });
@@ -289,43 +254,91 @@ describe('muon Android API metadata', () => {
     expect(call).not.toHaveBeenCalled();
   });
 
-  it('can close a watcher from an asynchronous change listener', async () => {
+  it('releases an aborted filesystem watch while its initial scan is still queued', async () => {
+    const controller = new AbortController();
+    let markQueued!: () => void;
+    const queued = new Promise<void>((resolve) => {
+      markQueued = resolve;
+    });
+    let resume!: () => void;
+    let released = false;
+    const client: MuonWebViewRpcClient = {
+      call: async (_capability, _path, args, options) => {
+        const request = args[0] as Record<string, unknown>;
+        if (request.path) {
+          markQueued();
+          await new Promise<void>((resolve, reject) => {
+            resume = resolve;
+            options?.signal?.addEventListener('abort', () =>
+              reject(
+                new DOMException('The operation was aborted', 'AbortError')
+              )
+            );
+          });
+        }
+        if (request.operation === 'acquire') return '{"token":"watch-slot"}';
+        if (request.operation === 'release') released = true;
+        return '{}';
+      },
+      dispose: () => {},
+      getPendingCallCount: () => 0,
+    };
+    const api = createMuonAndroidSimpleApi(client, {
+      'muon.browser': '',
+      'muon.environments': '',
+      'muon.fs': 'fs-capability',
+      'muon.services': '',
+      'muon.android.systemBars': '',
+      'muon.android.settings': '',
+      'muon.android.notifications': '',
+      'muon.notifications': '',
+    });
+    let failure: unknown;
+    const watch = async () => {
+      try {
+        await api.fs.watch('/data', () => {}, { signal: controller.signal });
+      } catch (error) {
+        failure = error;
+      }
+    };
+    const settled = watch();
+    try {
+      await queued;
+      controller.abort();
+      // Let all RPC continuations run while the file executor is still occupied.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(failure).toBe(controller.signal.reason);
+      expect(released).toBe(true);
+    } finally {
+      resume();
+      await settled;
+    }
+  });
+
+  it('waits for filesystem events without idle traffic and closes inside a listener', async () => {
     vi.useFakeTimers();
     try {
-      let snapshotCount = 0;
-      let released = false;
+      let deliver!: (batch: string) => void;
+      const waiting = new Promise<string>((resolve) => {
+        deliver = resolve;
+      });
+      const operations: unknown[] = [];
       const call = vi.fn<MuonWebViewRpcClient['call']>(
         async (_capabilityId, functionPath, arguments_) => {
           expect(functionPath).toBe('muon.fs.watch');
           const request = arguments_[0] as Readonly<Record<string, unknown>>;
+          operations.push(request.operation);
           if (request.operation === 'acquire') {
             return '{"token":"watch-token"}';
           }
-          if (request.operation === 'release') {
-            released = true;
-            return '{"released":true}';
+          expect(request.token).toBe('watch-token');
+          if (request.operation === 'start') {
+            expect(request.path).toBe('/data');
+            return '{}';
           }
-          snapshotCount += 1;
-          return JSON.stringify({
-            root: {
-              type: 'directory',
-              size: 0,
-              mtimeMs: 1,
-              readonly: false,
-            },
-            entries:
-              snapshotCount === 1
-                ? []
-                : [
-                    {
-                      name: 'value.txt',
-                      type: 'file',
-                      size: 1,
-                      mtimeMs: 2,
-                      readonly: false,
-                    },
-                  ],
-          });
+          if (request.operation === 'next') return await waiting;
+          if (request.operation === 'release') return '{"released":true}';
+          throw new Error('Unexpected filesystem watch operation');
         }
       );
       const client: MuonWebViewRpcClient = {
@@ -340,30 +353,35 @@ describe('muon Android API metadata', () => {
         'muon.services': 'services-capability',
         'muon.android.systemBars': 'system-bars-capability',
         'muon.android.settings': 'settings-capability',
-        'muon.android.permissions': 'permissions-capability',
-        'muon.android.accelerometer': 'accelerometer-capability',
-        'muon.android.usb': 'usb-capability',
         'muon.android.notifications': 'android-notifications-capability',
         'muon.notifications': 'notifications-capability',
       });
-      let closeWatcher: (() => Promise<void>) | undefined;
-      let listenerCompleted = false;
-      const watcher = await api.fs.watch('/data', async (event) => {
-        if (event.filename !== 'value.txt' || closeWatcher === undefined) {
-          return;
-        }
-        await closeWatcher();
-        listenerCompleted = true;
+      let finished!: () => void;
+      const delivered = new Promise<void>((resolve) => {
+        finished = resolve;
       });
-      closeWatcher = watcher.close;
-
-      vi.advanceTimersByTime(100);
-      for (let index = 0; index < 20; index += 1) {
-        await Promise.resolve();
-      }
-
-      expect(listenerCompleted).toBe(true);
-      expect(released).toBe(true);
+      const observed: Array<string | null> = [];
+      const watcher = await api.fs.watch('/data', async (event) => {
+        observed.push(event.filename);
+        if (event.filename === 'throws') throw new Error('listener failed');
+        await watcher.close();
+        finished();
+      });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(operations).toEqual(['acquire', 'start', 'next']);
+      deliver(
+        JSON.stringify({
+          events: [
+            { eventType: 'change', filename: 'throws' },
+            { eventType: 'rename', filename: 'value.txt' },
+            { eventType: 'change', filename: 'after-close' },
+          ],
+        })
+      );
+      await delivered;
+      await watcher.close();
+      expect(observed).toEqual(['throws', 'value.txt']);
+      expect(operations).toEqual(['acquire', 'start', 'next', 'release']);
     } finally {
       vi.useRealTimers();
     }

@@ -61,7 +61,7 @@ static MuonServiceSnapshot Snapshot(const MuonServiceEntry& entry) {
           entry.definition.user_autostart.value_or(
               entry.definition.default_autostart),
           entry.resident, entry.references.size(), entry.error, entry.start_reason,
-          entry.stop.value_or(MuonServiceStopCause{}), entry.signal};
+          entry.stop.value_or(MuonServiceStopCause{}), entry.signal, entry.stop.has_value()};
 }
 
 static MuonServiceEvent Event(MuonServiceEventKind kind,

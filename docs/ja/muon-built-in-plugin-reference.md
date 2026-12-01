@@ -125,15 +125,11 @@ Insetsは画面の端からの距離で、`top`、`right`、`bottom`、`left`を
 
 | 関数 | 動作 |
 | --- | --- |
-| `getPermissionState()` | 実行時権限とアプリ全体の通知設定を取得する |
-| `requestPermission()` | 前面のActivityから明示的に権限を要求する |
 | `getCapabilities()` | Android固有の`channels`の対応状況を取得する |
 | `ensureChannel(options)` | チャンネルを登録し、OSに保存された設定を返す |
 | `getChannel(id)` | 現在のチャンネル設定を返す。未登録なら`null` |
 
-`getPermissionState()`は`runtimePermission: "not-required" | "granted" | "denied"`、`notificationsEnabled`、`requestedBefore`、`shouldShowRationale`、`settingsSuggested`を返します。API 33未満の実行時権限は`not-required`ですが、OS設定で通知を無効にできます。`denied`には未要求も含みます。`requestedBefore`はMuonが要求APIを呼んだ履歴で、ダイアログが表示された証拠ではありません。`settingsSuggested`も永久拒否の判定ではありません。
-
-`requestPermission()`は最新の`state`と、`result: "granted" | "not-granted" | "interrupted" | "not-required"`を返します。`not-granted`から拒否、閉じる操作、ダイアログ抑止のすべてを区別することはできません。要求の重複、前面Activityの不在、要求元ページの破棄はエラーになります。起動時や投稿時に権限ダイアログを自動表示しません。[Androidの通知権限の結果](https://developer.android.com/develop/ui/views/notifications/notification-permission)
+通知の権限は `muon.permissions.getState("notifications")` で照会し、`muon.permissions.request("notifications")` で要求します。API 33 未満ではどちらも `"not-required"` を返します。OS 設定で通知を無効にした場合もあるため、投稿できるかを調べるときは `muon.notifications.getStatus()` の `app.state` を確認してください。[Android の通知権限](https://developer.android.com/develop/ui/views/notifications/notification-permission)
 
 チャンネルはAPI 26以降で利用できます。登録には`id`、`name`、`importance: "min" | "low" | "default" | "high"`を指定し、`description`は省略できます。既存チャンネルのユーザー設定は上書きしません。戻り値は`{ id, name, description, importance, enabled }`で、無効化された重要度は`none`です。API 24・25ではチャンネル操作を拒否し、ビルド時に宣言した用途分類だけに投稿できます。[Androidのチャンネル仕様](https://developer.android.com/develop/ui/views/notifications/channels)
 
@@ -548,7 +544,7 @@ Windowsでは、通常表記の長いパスを読み書き、列挙、コピー�
 | `readlink(path, options?)`                       | `path: string`, `options?: { signal?: AbortSignal }`                                                                 | `Promise<string>`         | シンボリックリンクのリンク先を返します。                                                                                                                   |
 | `symlink(target, path, type?, options?)`         | `target: string`, `path: string`, `type?: "file" \| "dir" \| "junction"`, `options?: { signal?: AbortSignal }`       | `Promise<void>`           | シンボリックリンクを作成します。`type` 省略時は `"file"` です。`"dir"` と `"junction"` はディレクトリリンクを作成します。                                  |
 | `symlink(target, path, options)`                 | `target: string`, `path: string`, `options: { signal?: AbortSignal }`                                                | `Promise<void>`           | `options` を第3引数に渡し、ファイルリンクを作成します。                                                                                                    |
-| `watch(path, listener, options?)`                | `path: string`, `listener: (event: MuonFsWatchEvent) => void \| Promise<void>`, `options?: { signal?: AbortSignal }` | `Promise<MuonFsWatcher>`  | パスの変更を監視し、watcherを返します。現在はスナップショットのポーリングで差分を通知します。                                                              |
+| `watch(path, listener, options?)`                | `path: string`, `listener: (event: MuonFsWatchEvent) => void \| Promise<void>`, `options?: { signal?: AbortSignal }` | `Promise<MuonFsWatcher>`  | 指定したパスと、ディレクトリならその直下の項目を監視し、watcherを返します。                                                              |
 
 - `readFile()` は、ネイティブ層で1回の操作ごとに読み取り上限を強制します。既定値は64 MiB (`67108864` byte) です。
   明示した `length` が上限を超える場合は、ファイルへのアクセス前に `Promise` をrejectします。
@@ -602,6 +598,8 @@ Windowsでは、通常表記の長いパスを読み書き、列挙、コピー�
 | `filename`  | `string \| null`                  | 変更されたエントリ名です。監視対象そのものの変更では `null` です。 |
 | `message`   | `string`                          | `eventType === "error"` の場合のエラーメッセージです。             |
 
+- Android版はOSから変更通知が届くまで待機します。監視対象を同じパスで置き換えたり、削除してから作り直したりしても監視を続けます。OSに未処理の通知がたまりすぎた場合は、最後に確認した状態と現在の状態の差分を通知します。監視を続けられない場合は `error` を通知して監視を終了します。[inotifyの通知と制限](https://man7.org/linux/man-pages/man7/inotify.7.html)
+- デスクトップ版は定期的にパスの状態を調べ、前回との差分を通知します。
 - `MuonFsWatcher` は `close(): Promise<void>` を持ちます。
 - `close()` は複数回呼んでも問題ありません。
 - `watch()` の `listener` が例外を投げたりrejectされた `Promise` を返した場合、そのエラーは無視されます。

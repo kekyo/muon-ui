@@ -105,12 +105,10 @@ final class MuonAndroidNotificationService implements AutoCloseable {
         }
     }
 
-    void invoke(int callId, @NonNull String path, @NonNull JSONArray arguments, @NonNull byte[][] attachments,
-            @NonNull MuonAndroidPlatformService.Completion completion) {
+    void invoke(int callId, @NonNull String path, @NonNull JSONArray arguments, @NonNull MuonAndroidPlatformService.Completion completion) {
         try {
             Activity current = requireActivity();
             if (!enabled) { throw new IllegalStateException("Android notifications are disabled"); }
-            if (attachments.length != 0) { throw new IllegalArgumentException("Notifications do not accept attachments"); }
             switch (path) {
                 case "muon.notifications.post":
                     post(callId, current, objectArgument(arguments), completion);

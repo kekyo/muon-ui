@@ -20,16 +20,19 @@ import { resolveMuonNotificationConfig } from "../common/notification-config.js"
  * @param runtime - Vite-generated policy override, or undefined for a CLI build.
  * @param libraries - ABI-specific library definitions from Android settings.
  * @param catalogs - Verified producer catalogs, required for external validate plugins.
+ * @param permissionTargets - Declared permission target identifiers.
  * @returns Package-owned exposure settings and native plugin inputs.
  */
 export const resolveMuonAndroidPluginAccess = (
   config: Record<string, unknown>,
   runtime: MuonRuntimePluginConfig | undefined,
   libraries: unknown,
-  catalogs: ReadonlyMap<string, readonly string[]> = new Map(),
+  catalogs: ReadonlyMap<string, readonly string[]>,
+  permissionTargets: readonly string[],
 ) => {
   const builtinPaths = getMuonAndroidBuiltinFunctionPaths(
     resolveMuonNotificationConfig(config.notifications).enabled,
+    permissionTargets,
   );
   const merged =
     runtime === undefined

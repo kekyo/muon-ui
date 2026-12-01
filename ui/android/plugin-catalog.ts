@@ -3,6 +3,7 @@
 // Under MIT.
 // https://github.com/kekyo/muon-ui
 
+import { resolveAndroidPermissionTargets } from "./permission-targets.ts";
 import { dirname } from "node:path";
 import type { MuonAndroidOptions, MuonAndroidAbi } from "../android.js";
 import { readAndroidPluginMetadata } from "./plugin-metadata.js";
@@ -37,8 +38,15 @@ export const collectMuonAndroidPluginAccess = async (
       ? {}
       : await readJsonObjectFile(path, "muon config file");
   const android = (config.android ?? {}) as MuonAndroidOptions;
+  const enabled = resolveMuonNotificationConfig(config.notifications).enabled;
   const builtinPaths = getMuonAndroidBuiltinFunctionPaths(
-    resolveMuonNotificationConfig(config.notifications).enabled,
+    enabled,
+    Object.keys(
+      resolveAndroidPermissionTargets(
+        options?.permissionTargets ?? android.permissionTargets,
+        enabled,
+      ),
+    ),
   );
   const abis = options?.abis ?? android.abis ?? ["arm64-v8a", "x86_64"];
   if (

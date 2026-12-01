@@ -218,6 +218,11 @@ Under MIT.
 
 ## History
 
+- 0.40.0
+  - Replaced `muon.android.permissions` and the Android notification permission methods with `muon.permissions.getState(target)` and `muon.permissions.request(target)`. Apps can map target names to Android permissions in `android.permissionTargets` and grant each page access per target. For notifications, use `muon.permissions.request("notifications")`. [Android runtime permissions](./docs/en/android.md#android-runtime-permissions)
+  - Removed the built-in `muon.android.usb` and `muon.android.accelerometer` APIs and the Java `MuonUsbDeviceProvider`. Native plugins can expose device-specific permissions through `muon.permissions` using a plugin-issued resource ID.
+  - Android now runs page file operations in C++ and loads QuickJS service scripts directly from APK assets, including compressed assets.
+  - On Android, `muon.fs.watch()` now uses OS notifications, eliminating idle polling. A watch continues to follow its path when the file or directory is replaced or recreated. [Filesystem API](./docs/en/muon-built-in-plugin-reference.md#muonfs-namespace)
 - 0.39.0
   - Native plugins can use `MUON_RENDERER_SCOPED_ARGS(n)` to receive an owner token for the calling page or QuickJS service. The token lets a plugin release that caller's subscriptions when its context closes. [Native plugin guide](./docs/en/muon-plugin-develop.md#releasing-a-pages-subscriptions)
   - Android WebView now assigns a new owner token when a page reloads or navigates to another document. Plugins can clean up the previous page's subscriptions independently of the new page's subscriptions.

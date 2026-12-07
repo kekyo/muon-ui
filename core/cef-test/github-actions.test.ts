@@ -118,6 +118,7 @@ describe("GitHub Actions CI", () => {
       "Dependency installation command",
     );
     for (const packageName of [
+      "cppcheck",
       "g++-mingw-w64",
       "libgtk-3-dev",
       "ninja-build",
@@ -143,6 +144,10 @@ describe("GitHub Actions CI", () => {
     const rootPackage = JSON.parse(
       await readFile(new URL("../../package.json", import.meta.url), "utf8"),
     );
+    const cppcheck = findStep(buildTestSteps, "Run cppcheck");
+    expect(cppcheck.if).toBe("matrix.suite == 'packages'");
+    expect(cppcheck.run).toBe("npm run test:cppcheck");
+    expect(rootPackage.scripts.test.split(" && ")).toContain(cppcheck.run);
     const workspaceTests = [
       requireString(desktop.run, "Desktop tests"),
       packageCommands,

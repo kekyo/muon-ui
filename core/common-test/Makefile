@@ -44,8 +44,11 @@ $(OUT)/service-native-plugin-fixture.so: muon_service_native_plugin_fixture.c ..
 $(OUT)/service-plugin-pool: muon_service_plugin_pool_test.cpp $(COMMON)/src/services/muon_service_plugin_pool.cpp $(COMMON)/src/services/muon_quickjs_plugin_bindings.cpp $(COMMON)/src/services/muon_quickjs_service_plugins.cpp $(COMMON)/src/services/muon_quickjs_service_host.cpp $(COMMON)/src/quickjs/muon_quickjs_engine.cpp $(COMMON)/src/quickjs/muon_quickjs_module.cpp $(PLUGIN_RUNTIME_SOURCES) $(RPC_SOURCES) $(SERVICE_VALUES) $(OUT)/sha2.o $(OUT)/yyjson.o $(QUICKJS_OBJECTS) $(OUT)/service-native-plugin-fixture.so | $(OUT)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(PLUGIN_DRIVER_FLAGS) -DMUON_PLUGIN_FIXTURE_PATH='"$(abspath $(OUT)/service-native-plugin-fixture.so)"' -isystem $(QUICKJS_SOURCE_DIR) $(filter %.cpp %.o,$^) $(shell pkg-config --libs libffi) -ldl -o $@
 
-.PHONY: all test clean service-driver quickjs-source
+.PHONY: all test clean service-driver quickjs-source cppcheck
 all: $(TESTS)
+
+cppcheck: $(YYJSON_SOURCE_DIR)/yyjson.h
+	bash ../../scripts/run-cppcheck.sh "$(abspath $(YYJSON_SOURCE_DIR))"
 
 $(OUT)/service-execution-router: muon_service_execution_router_test.cpp $(COMMON)/src/services/muon_service_execution_router.cpp $(COMMON)/src/services/muon_service_execution_router.h | $(OUT)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(filter %.cpp,$^) -o $@

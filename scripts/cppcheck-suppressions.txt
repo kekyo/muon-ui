@@ -1,0 +1,39 @@
+// Cppcheck 2.13 on Ubuntu 24.04 reports fallthrough in these C++20
+// cardio::promise<void> coroutines. Reaching the closing brace is valid.
+missingReturn:core/android-test/service-driver/src/main/cpp/muon_service_fixture.cpp:73
+missingReturn:core/android/runtime/src/main/cpp/muon_android_file_watch.cpp:130
+missingReturn:core/android/runtime/src/main/cpp/muon_android_page_watches.cpp:137
+missingReturn:core/android/runtime/src/main/cpp/muon_android_rpc_jni.cpp:240
+missingReturn:core/cef-test/native/muon_server_socket_test.cpp:348
+missingReturn:core/cef/src/notifications/muon_notification_portal.cpp:173
+missingReturn:core/cef/src/notifications/muon_notification_portal.cpp:292
+missingReturn:core/cef/src/notifications/muon_notification_service.cpp:331
+missingReturn:core/cef/src/notifications/muon_notification_store.cpp:43
+missingReturn:core/cef/src/notifications/muon_notification_windows_async.cpp:44
+missingReturn:core/cef/src/plugins/builtin/muon_builtin_fs.cpp:2555
+missingReturn:core/cef/src/plugins/muon_traffic_cardio_operation.h:154
+missingReturn:core/common/src/server/muon_server_service.cpp:317
+missingReturn:core/common/src/server/muon_server_service.cpp:332
+missingReturn:core/common/src/server/muon_server_service.cpp:581
+missingReturn:core/common/src/server/muon_server_service.cpp:675
+missingReturn:core/common/src/server/muon_server_socket.cpp:197
+missingReturn:core/common/src/services/muon_service_session.cpp:85
+missingReturn:core/common/src/services/muon_service_session.cpp:125
+missingReturn:core/service-host/muon_service_login.cpp:35
+missingReturn:core/service-host/muon_service_login.cpp:55
+missingReturn:core/service-host/muon_service_policy_linux.cpp:95
+missingReturn:core/service-host/muon_service_policy_windows.cpp:46
+missingReturn:core/service-host/muon_service_policy_windows.cpp:131
+missingReturn:core/service-host/muon_service_process_linux.cpp:32
+missingReturn:core/service-host/windows_process_driver.cpp:48
+missingReturn:core/service-host/windows_process_driver.cpp:92
+missingReturn:node/native/node_process.cpp:582
+
+// The start callback appends both instances. The test checks their count.
+arrayIndexOutOfBounds:core/common-test/muon_native_service_host_test.cpp:132
+// The scheduled callback populated the timer map and its size was asserted.
+containerOutOfBounds:core/common-test/muon_service_plugin_pool_test.cpp:206
+// Both array members now refer to the live large buffer, replacing the old views.
+invalidContainer:core/common-test/muon_service_value_test.cpp:101
+// The two Directory definitions are on opposite sides of #ifdef _WIN32.
+ctuOneDefinitionRuleViolation:core/common/src/services/muon_service_files.cpp:192

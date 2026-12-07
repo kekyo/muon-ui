@@ -5,7 +5,7 @@
 ```bash
 apt-get update
 apt-get install -y \
-  build-essential ca-certificates cmake curl dbus file g++-mingw-w64 \
+  build-essential ca-certificates cmake cppcheck curl dbus file g++-mingw-w64 \
   git libasound2-dev libdrm-dev libgbm-dev libgtk-3-dev \
   libnss3-dev libxss-dev ninja-build wine xvfb
 apt-get install -y \
@@ -33,6 +33,8 @@ npm install
 npm run build
 npm run test
 ```
+
+`npm test` は最初にcppcheckでMuonのC/C++ソースを検査します。この検査だけを実行するには、リポジトリのルートで `npm run test:cppcheck` を実行してください。
 
 muonをデバッグページで起動します。
 

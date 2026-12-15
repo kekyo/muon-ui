@@ -128,18 +128,19 @@ char *muon_parent_directory(const char *path) {
   return muon_substring(path, (size_t)(slash - path));
 }
 
-int muon_prepare_staged_with_progress(
-    const char *muon_path, const char *stage_dir, const char *target,
-    const char *cache_dir, int force, int quiet,
-    MuonPrepareProgressCallback progress_callback, void *progress_user_data) {
+int muon_remove_recursive(const char *path) {
+  (void)path;
+  return 0;
+}
+
+int muon_prepare_system_runtime(const char *muon_path, const char *stage_dir,
+                                const char *target, const char *cache_dir,
+                                const MuonSystemStage *stage) {
   (void)muon_path;
   (void)stage_dir;
   (void)target;
   (void)cache_dir;
-  (void)force;
-  (void)quiet;
-  (void)progress_callback;
-  (void)progress_user_data;
+  (void)stage;
   return 1;
 }
 

@@ -54,6 +54,7 @@ typedef struct {
   char *muon_path;
   char *cef_path;
   char *stage_dir;
+  const MuonSystemStage *system_stage;
   char *output_dir;
   char *target;
   char *cef_version;
@@ -1486,7 +1487,7 @@ static int prepare_staging_locked(
   int temporary_published = 0;
   int prepare_result = -1;
   if (ready_content == NULL || ready_path == NULL ||
-      transaction == NULL || !transaction->acquired) {
+      (options->system_stage == NULL && !transaction->acquired)) {
     goto cleanup;
   }
   if (ensure_muon_gitignore_entry(options->stage_dir) != 0) {
@@ -1501,8 +1502,11 @@ static int prepare_staging_locked(
         result, options->stage_dir, options->muon_path, cef_path, 1);
     goto cleanup;
   }
-  temporary_directory = muon_create_temporary_path(
-      transaction->parent, transaction->raw_key);
+  temporary_directory = options->system_stage == NULL
+                            ? muon_create_temporary_path(transaction->parent,
+                                                         transaction->raw_key)
+                            : muon_path_join(options->system_stage->workspace,
+                                             "runtime");
   temporary_ready =
       temporary_directory == NULL
           ? NULL
@@ -1694,7 +1698,10 @@ static int prepare_staged_runtime_transaction(
     NodePrepareTask *node_task, PrepareResult *result) {
   PrepareRuntimeTransaction transaction = {0};
   int prepare_result = -1;
-  if (begin_staged_prepare_runtime_transaction(options, &transaction) != 0) {
+  // The system helper already holds the lock covering the shared cache and
+  // its runtime. Do not create a second, user-mode lock in the public parent.
+  if (options->system_stage == NULL &&
+      begin_staged_prepare_runtime_transaction(options, &transaction) != 0) {
     return -1;
   }
   if (configure_staged_launcher_state(options) != 0) {
@@ -2090,10 +2097,11 @@ int muon_prepare_in_place(const char *muon_path, const char *target,
                                              force, quiet, NULL, NULL);
 }
 
-int muon_prepare_staged_with_progress(
+static int prepare_staged(
     const char *muon_path, const char *stage_dir, const char *target,
     const char *cache_dir, int force, int quiet,
-    MuonPrepareProgressCallback progress_callback, void *progress_user_data) {
+    MuonPrepareProgressCallback progress_callback, void *progress_user_data,
+    const MuonSystemStage *system_stage) {
   setvbuf(stderr, NULL, _IONBF, 0);
   muon_set_quiet(0);
   PrepareOptions options = {0};
@@ -2103,6 +2111,7 @@ int muon_prepare_staged_with_progress(
   int exit_code = 1;
   options.muon_path = muon_duplicate_path_string(muon_path);
   options.stage_dir = muon_duplicate_path_string(stage_dir);
+  options.system_stage = system_stage;
   options.target =
       target == NULL || target[0] == '\0'
           ? muon_duplicate_string(MUON_PREPARE_TARGET_NAME)
@@ -2172,6 +2181,20 @@ cleanup_paths:
   muon_prepare_free_node_runtime_requirement(
       &options.node_runtime_requirement);
   return exit_code;
+}
+
+int muon_prepare_staged_with_progress(
+    const char *muon_path, const char *stage_dir, const char *target,
+    const char *cache_dir, int force, int quiet,
+    MuonPrepareProgressCallback progress_callback, void *progress_user_data) {
+  return prepare_staged(muon_path, stage_dir, target, cache_dir, force, quiet,
+                        progress_callback, progress_user_data, NULL);
+}
+
+int muon_prepare_system_runtime(const char *source, const char *runtime,
+                                const char *target, const char *cache,
+                                const MuonSystemStage *stage) {
+  return prepare_staged(source, runtime, target, cache, 0, 0, NULL, NULL, stage);
 }
 
 static int run_runtime_command(int argc, char **argv, int start_index) {

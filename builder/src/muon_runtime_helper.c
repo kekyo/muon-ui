@@ -12,12 +12,15 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 #include "common.h"
@@ -221,12 +224,110 @@ static int validate_helper_binary(const char *path) {
 }
 
 static int reset_environment(void) {
+  umask(0022);
   environ = NULL;
   return setenv("PATH", "/usr/sbin:/usr/bin:/sbin:/bin", 1) != 0 ||
          setenv("HOME", "/var/lib/muon", 1) != 0 ||
          setenv("LC_ALL", "C", 1) != 0
              ? -1
              : 0;
+}
+
+static const int directory_flags =
+    O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+
+static int is_protected(const struct stat *entry) {
+  return entry->st_uid == 0 && (entry->st_mode & 0022) == 0;
+}
+
+// Only descend through directories whose entries cannot be replaced by a
+// caller. mkdirat's mode also caps permissions inherited from a default ACL.
+static int open_system_directory(const char *path) {
+  if (!path_is_absolute(path)) return -1;
+  char *copy = muon_duplicate_string(path);
+  if (copy == NULL) return -1;
+  int parent = open("/", directory_flags);
+  char *state = NULL;
+  for (char *name = strtok_r(copy, "/", &state); parent >= 0 && name != NULL;
+       name = strtok_r(NULL, "/", &state)) {
+    if (!strcmp(name, ".") || !strcmp(name, "..") ||
+        (mkdirat(parent, name, 0755) != 0 && errno != EEXIST)) {
+      close(parent);
+      parent = -1;
+      break;
+    }
+    const int child = openat(parent, name, directory_flags);
+    close(parent);
+    struct stat entry;
+    if (child < 0 || fstat(child, &entry) != 0 || !is_protected(&entry)) {
+      if (child >= 0) close(child);
+      parent = -1;
+      break;
+    }
+    parent = child;
+  }
+  free(copy);
+  return parent;
+}
+
+// The shared downloader and launcher configuration writer create files by
+// name. A default ACL could override their umask on later writes.
+static int has_no_default_acl(int fd) {
+  return fgetxattr(fd, "system.posix_acl_default", NULL, 0) < 0 &&
+         (errno == ENODATA || errno == ENOTSUP);
+}
+
+// Takes ownership of fd. Check every existing entry before reading any
+// configuration, marker, catalog, or archive from a previous installation.
+static int check_system_tree(int fd) {
+  struct stat entry;
+  if (fstat(fd, &entry) != 0 || !is_protected(&entry) ||
+      !S_ISDIR(entry.st_mode) || !has_no_default_acl(fd)) {
+    close(fd);
+    return -1;
+  }
+  DIR *dir = fdopendir(fd);
+  if (dir == NULL) {
+    close(fd);
+    return -1;
+  }
+  int result = -1;
+  for (;;) {
+    errno = 0;
+    const struct dirent *child = readdir(dir);
+    if (child == NULL) {
+      if (errno == 0) result = 0;
+      break;
+    }
+    const char *name = child->d_name;
+    if (!strcmp(name, ".") || !strcmp(name, "..")) continue;
+    if (fstatat(fd, name, &entry, AT_SYMLINK_NOFOLLOW) != 0 ||
+        !is_protected(&entry)) break;
+    if (S_ISDIR(entry.st_mode)) {
+      const int subdir = openat(fd, name, directory_flags);
+      if (subdir < 0 || check_system_tree(subdir) != 0) break;
+    } else if (!S_ISREG(entry.st_mode) || entry.st_nlink != 1) {
+      break;
+    }
+  }
+  return closedir(dir) == 0 ? result : -1;
+}
+
+// Different applications can use the same cache. Lock a private inode across
+// validation, download, extraction and publication, including cache hits.
+static int lock_cache(int cache) {
+  const int fd = openat(cache, ".muon-prepare.lock",
+                        O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK,
+                        0600);
+  if (fd < 0) return -1;
+  struct stat entry;
+  if (fstat(fd, &entry) != 0 || !S_ISREG(entry.st_mode) ||
+      !is_protected(&entry) || entry.st_nlink != 1 ||
+      (entry.st_mode & 0077) != 0 || flock(fd, LOCK_EX) != 0) {
+    close(fd);
+    return -1;
+  }
+  return fd;
 }
 
 static int normalize_runtime_tree(const char *path) {
@@ -278,6 +379,57 @@ static int normalize_runtime_tree(const char *path) {
   return 0;
 }
 
+static int prepare_system_runtime(const MuonRuntimeHelperPlan *plan) {
+  char *parent = muon_parent_directory(plan->system_runtime_dir);
+  if (parent == NULL) return -1;
+  int result = -1;
+  int target = -1;
+  char *workspace = NULL;
+  const int cache = open_system_directory(plan->cache_dir);
+  const int lock = cache < 0 ? -1 : lock_cache(cache);
+  if (lock < 0) {
+    if (cache >= 0) close(cache);
+    goto cleanup;
+  }
+  if (check_system_tree(cache) != 0) goto cleanup;
+  target = open_system_directory(parent);
+  if (target < 0) goto cleanup;
+  const int current = openat(target, "runtime", directory_flags);
+  if (current < 0 ? errno != ENOENT : check_system_tree(current) != 0) {
+    goto cleanup;
+  }
+
+  workspace = muon_path_join(parent, ".muon-prepare-XXXXXX");
+  if (workspace == NULL || mkdtemp(workspace) == NULL) goto cleanup;
+  // Archive modes are restored during extraction. Keep the enclosing
+  // directory private even after all payload files have their final modes.
+  const int fd = open(workspace, directory_flags);
+  struct stat entry;
+  if (fd >= 0 && fstat(fd, &entry) == 0 && entry.st_uid == 0 &&
+      (entry.st_mode & 0777) == 0700 &&
+      (has_no_default_acl(fd) ||
+       fremovexattr(fd, "system.posix_acl_default") == 0)) {
+    const MuonSystemStage stage = {.workspace = workspace};
+    if (muon_prepare_system_runtime(plan->source_runtime_dir,
+                                    plan->system_runtime_dir, plan->target,
+                                    plan->cache_dir, &stage) == 0) {
+      result = normalize_runtime_tree(plan->system_runtime_dir);
+    }
+  }
+  if (fd >= 0) close(fd);
+  if (muon_remove_recursive(workspace) != 0) result = -1;
+cleanup:
+  if (result != 0) {
+    muon_print_error("muon-runtime-helper: cannot safely prepare %s with cache %s.\n",
+                     plan->system_runtime_dir, plan->cache_dir);
+  }
+  if (target >= 0) close(target);
+  if (lock >= 0) close(lock);
+  free(workspace);
+  free(parent);
+  return result;
+}
+
 static char *get_helper_path(const char *argv0) {
   (void)argv0;
   char buffer[PATH_MAX];
@@ -309,12 +461,7 @@ int main(int argc, char **argv) {
     free(helper_path);
     return 1;
   }
-  const int prepare_result = muon_prepare_staged_with_progress(
-      plan.source_runtime_dir, plan.system_runtime_dir, plan.target,
-      plan.cache_dir, 0, 0, NULL, NULL);
-  const int normalize_result =
-      prepare_result == 0 ? normalize_runtime_tree(plan.system_runtime_dir) : -1;
-  const int result = prepare_result == 0 && normalize_result == 0 ? 0 : 1;
+  const int result = prepare_system_runtime(&plan) == 0 ? 0 : 1;
   helper_plan_free(&plan);
   free(helper_path);
   return result;

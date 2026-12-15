@@ -221,6 +221,11 @@ Under MIT.
 
 ## History
 
+- 0.41.0
+  - Updated `cardio`, the native asynchronous I/O library. If your prebuilt plugins or native services use `cardio`, rebuild them with `muon-plugin-sdk` 0.41.0 or install packages built with that SDK. [Plugin SDK guide](./docs/en/muon-plugin-sdk.md#select-targets)
+  - Translated the README and 25 guides into eight more languages. The `muon-plugin-sdk` npm package now includes translated READMEs for the SDK and its examples.
+  - Added an English guide to [local HTTP and WebSocket servers](./docs/en/local-server.md) with an example of how to expose MCP tools.
+  - `npm test` and CI now run `cppcheck` on muon's C and C++ sources. Windows notification tests now wait until the notification switch in Settings is ready to use.
 - 0.40.0
   - Replaced `muon.android.permissions` and the Android notification permission methods with `muon.permissions.getState(target)` and `muon.permissions.request(target)`. Apps can map target names to Android permissions in `android.permissionTargets` and grant each page access per target. For notifications, use `muon.permissions.request("notifications")`. [Android runtime permissions](./docs/en/android.md#android-runtime-permissions)
   - Removed the built-in `muon.android.usb` and `muon.android.accelerometer` APIs and the Java `MuonUsbDeviceProvider`. Native plugins can expose device-specific permissions through `muon.permissions` using a plugin-issued resource ID.

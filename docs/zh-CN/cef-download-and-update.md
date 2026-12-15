@@ -59,3 +59,5 @@ CEF 配置文件被放置在相同应用程序状态路径的 `profile/` 中。
 常规的 Linux deb 包也会使用与上述常规安装程序相同的用户状态目录中的“runtime”文件夹。
 只有通过 `muon pack --type deb --linux-sandbox=setuid` 生成的 deb 包属于例外情况：这些包由 root 用户拥有的特权工具来为系统运行时准备 CEF 以及所需的 Node.js 运行时环境。
 配置此系统运行时需要管理员权限，但作为补偿，Linux 上的 CEF 所需的一个组件 `cef-sandbox` 将会被完全激活。
+
+如果您使用 Muon 0.10.0 至 0.41.0（含）中的任一版本构建并分发了采用 setuid 方式的 deb 包，请使用包含修正版 `muon-runtime-helper` 的 Muon 重新构建 deb 包，并通知用户更新已安装的软件包。CEF 的自动更新不会更新 deb 包中附带的 `muon-runtime-helper`。更新软件包后首次启动时，Muon 会重新构建系统运行时，因此启动时间可能比平时长。

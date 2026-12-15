@@ -62,3 +62,5 @@ However, downloaded CEF and Node.js archive caches are still stored under `MUON_
 Normal Linux deb packages also use a runtime in the user state directory, just like the normal installer flow described above.
 Only a deb package generated with `muon pack --type deb --linux-sandbox=setuid` is an exception: a root-owned privileged helper prepares CEF and any required Node.js runtime in a system runtime.
 Installing this system runtime requires administrator privileges, and in exchange fully enables `cef-sandbox`, which CEF requires on Linux.
+
+If you distributed a setuid deb built with Muon 0.10.0 through 0.41.0, rebuild it with a version of Muon that includes the corrected `muon-runtime-helper` and ask users to update the installed package. Automatic CEF updates do not update the `muon-runtime-helper` bundled in the deb. The first launch after the package update may take longer than usual because Muon rebuilds the system runtime.

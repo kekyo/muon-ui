@@ -59,3 +59,5 @@ Cependant, le cache des archives CEF et Node.js téléchargées est conservé da
 Les paquets deb Linux standard utilisent également le répertoire d'état utilisateur « runtime », qui est le même que celui de l'installateur standard mentionné ci-dessus.
 Seuls les paquets deb générés à partir de `muon pack --type deb --linux-sandbox=setuid` sont une exception. Le helper privilegié appartenant au root prépare le CEF et les versions de Node.js nécessaires pour le runtime système.
 Pour configurer ce système de démarrage, il est nécessaire d'avoir les droits d'administrateur. En contrepartie, le fichier `cef-sandbox` nécessaire pour CEF sous Linux est complètement activé.
+
+Si vous avez distribué un paquet deb avec setuid créé avec Muon 0.10.0 à 0.41.0 inclus, recréez-le avec une version de Muon qui inclut la version corrigée de `muon-runtime-helper` et invitez les utilisateurs à mettre à jour le paquet installé. Les mises à jour automatiques de CEF ne mettent pas à jour le `muon-runtime-helper` fourni dans le deb. Le premier démarrage après la mise à jour peut prendre plus de temps que d’habitude, car Muon reconstruit l’environnement d’exécution du système.

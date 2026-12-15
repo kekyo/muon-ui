@@ -1,3 +1,7 @@
+// SDK staging copies the pinned third-party header into the public include directory.
+*:deps/cardio/include/cardio.h
+*:sdk/include/cardio.h
+
 // Cppcheck 2.13 on Ubuntu 24.04 reports fallthrough in these C++20
 // cardio::promise<void> coroutines. Reaching the closing brace is valid.
 missingReturn:core/android-test/service-driver/src/main/cpp/muon_service_fixture.cpp:73

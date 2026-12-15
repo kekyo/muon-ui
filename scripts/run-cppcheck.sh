@@ -19,7 +19,8 @@ git ls-files -z --cached --others --exclude-standard -- \
     --std=c99 --std=c++20 --include=scripts/cppcheck-predefines.h \
     --suppressions-list=scripts/cppcheck-suppressions.txt \
     --config-exclude=/usr/include --config-exclude="$yyjson_include" \
-    "${gio_includes[@]}" -I"$yyjson_include" -Isdk/include -Ibuilder/src \
+    --config-exclude=deps/cardio/include --config-exclude=sdk/include/cardio.h \
+    "${gio_includes[@]}" -I"$yyjson_include" -Ideps/cardio/include -Isdk/include -Ibuilder/src \
     -Icore/common/include -Icore/common/src -Icore/cef/src -Icore/cef/src/platform \
     -Icore/service-host -Icore/android/runtime/src/main/cpp -Inode/native \
     -Isdk/examples/vendor-source

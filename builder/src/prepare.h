@@ -87,6 +87,8 @@ int muon_prepare_staged_with_progress(
 typedef struct {
   /** Newly created, inaccessible to other users, on the runtime filesystem. */
   const char *workspace;
+  /** Set and check permissions before publication. Return zero on success. */
+  int (*finalize)(const char *directory, const char *sandbox_sha256);
 } MuonSystemStage;
 
 /**

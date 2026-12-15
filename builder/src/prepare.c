@@ -470,7 +470,8 @@ static char *sanitize_key(const char *value) {
 
 static int extract_archive(
     const char *archive_path, const char *destination, size_t *file_count,
-    MuonPrepareProgressCallback progress_callback, void *progress_user_data) {
+    MuonPrepareProgressCallback progress_callback, void *progress_user_data,
+    char *sandbox_sha256) {
   if (muon_ensure_directory(destination) != 0) {
     return -1;
   }
@@ -502,7 +503,18 @@ static int extract_archive(
   const int has_release = muon_path_exists(release_path);
   const int has_resources = muon_path_exists(resource_path);
   int result = 0;
-  if (has_release || has_resources) {
+  if (sandbox_sha256 != NULL) {
+    // Record the verified CEF executable before merging Release, Resources
+    // and the application payload. Only those bytes may become setuid.
+    char *sandbox = muon_path_join(
+        has_release || has_resources ? release_path : temporary_directory,
+        "chrome-sandbox");
+    if (sandbox == NULL || muon_sha256_file_hex(sandbox, sandbox_sha256) != 0) {
+      result = -1;
+    }
+    free(sandbox);
+  }
+  if (result == 0 && (has_release || has_resources)) {
     if (has_release) {
       result = muon_copy_directory_contents_progress(
           release_path, destination, file_count, progress_callback,
@@ -515,7 +527,7 @@ static int extract_archive(
           progress_user_data, MUON_PREPARE_PROGRESS_PHASE_INSTALLING,
           "Installing CEF runtime...");
     }
-  } else {
+  } else if (result == 0) {
     result = muon_copy_directory_contents_progress(
         temporary_directory, destination, file_count, progress_callback,
         progress_user_data, MUON_PREPARE_PROGRESS_PHASE_INSTALLING,
@@ -1527,10 +1539,12 @@ static int prepare_staging_locked(
   }
   muon_log_message("muon files copied to staging: files=%llu",
                    (unsigned long long)muon_file_count);
+  char sandbox_sha256[SHA256_DIGEST_STRING_LENGTH] = {0};
   if ((cef_is_archive
            ? extract_archive(cef_path, temporary_directory, &cef_file_count,
                              get_prepare_progress_callback(options),
-                             get_prepare_progress_user_data(options))
+                             get_prepare_progress_user_data(options),
+                             options->system_stage ? sandbox_sha256 : NULL)
            : copy_cef_source(cef_path, temporary_directory, &cef_file_count,
                              get_prepare_progress_callback(options),
                              get_prepare_progress_user_data(options))) != 0) {
@@ -1553,6 +1567,8 @@ static int prepare_staging_locked(
                      (unsigned long long)node_file_count);
   }
   if (save_launcher_config_to_directory(options, temporary_directory) != 0 ||
+      (options->system_stage != NULL &&
+       options->system_stage->finalize(temporary_directory, sandbox_sha256) != 0) ||
       muon_write_text_file(temporary_ready, ready_content) != 0) {
     goto cleanup;
   }
@@ -1627,7 +1643,7 @@ static int prepare_runtime_in_place_locked(
   if ((cef_is_archive
            ? extract_archive(cef_path, options->muon_path, &cef_file_count,
                              get_prepare_progress_callback(options),
-                             get_prepare_progress_user_data(options))
+                             get_prepare_progress_user_data(options), NULL)
            : copy_cef_source(cef_path, options->muon_path,
                              &cef_file_count,
                              get_prepare_progress_callback(options),

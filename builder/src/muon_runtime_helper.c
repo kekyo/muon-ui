@@ -277,12 +277,52 @@ static int has_no_default_acl(int fd) {
          (errno == ENODATA || errno == ENOTSUP);
 }
 
-// Takes ownership of fd. Check every existing entry before reading any
-// configuration, marker, catalog, or archive from a previous installation.
-static int check_system_tree(int fd) {
+static int set_permissions(int fd, const struct stat *entry, mode_t mode) {
+  // Only fresh files created by the helper inside its private workspace can
+  // reach this function. Changing ownership can clear setuid, so do it first.
+  struct stat result;
+  if (entry->st_uid != 0 ||
+      (entry->st_gid != 0 && fchown(fd, 0, 0) != 0) ||
+      fchmod(fd, mode) != 0 || fstat(fd, &result) != 0 ||
+      result.st_uid != 0 || result.st_gid != 0 ||
+      (result.st_mode & 07777) != mode ||
+      (S_ISREG(result.st_mode) && result.st_nlink != 1)) {
+    return -1;
+  }
+  return 0;
+}
+
+static int finalize_file(int parent, const char *name,
+                         const char *sandbox_sha256) {
+  const int fd = openat(parent, name,
+                        O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+  if (fd < 0) return -1;
+  int result = -1;
   struct stat entry;
-  if (fstat(fd, &entry) != 0 || !is_protected(&entry) ||
-      !S_ISDIR(entry.st_mode) || !has_no_default_acl(fd)) {
+  if (fstat(fd, &entry) != 0 || !S_ISREG(entry.st_mode) ||
+      entry.st_nlink != 1) goto cleanup;
+  mode_t mode = (entry.st_mode & 0111) != 0 ? 0755 : 0644;
+  if (sandbox_sha256 != NULL) {
+    char actual[SHA256_DIGEST_STRING_LENGTH];
+    if (mode != 0755 || entry.st_size == 0 ||
+        muon_sha256_fd_hex(fd, actual) != 0 ||
+        strcmp(actual, sandbox_sha256) != 0) goto cleanup;
+    mode = 04755;
+  }
+  result = set_permissions(fd, &entry, mode);
+cleanup:
+  close(fd);
+  return result;
+}
+
+// Takes ownership of fd. Existing trees are only inspected; only a newly
+// extracted tree with a known CEF digest may have its permissions changed.
+static int visit_system_tree(int fd, const char *sandbox_sha256, int top) {
+  const int installing = sandbox_sha256 != NULL;
+  int need_sandbox = installing && top;
+  struct stat directory;
+  if (fstat(fd, &directory) != 0 || !S_ISDIR(directory.st_mode) ||
+      (!installing && !is_protected(&directory)) || !has_no_default_acl(fd)) {
     close(fd);
     return -1;
   }
@@ -296,21 +336,38 @@ static int check_system_tree(int fd) {
     errno = 0;
     const struct dirent *child = readdir(dir);
     if (child == NULL) {
-      if (errno == 0) result = 0;
+      if (errno == 0 && !need_sandbox) {
+        result = installing ? set_permissions(fd, &directory, 0755) : 0;
+      }
       break;
     }
     const char *name = child->d_name;
     if (!strcmp(name, ".") || !strcmp(name, "..")) continue;
+    struct stat entry;
     if (fstatat(fd, name, &entry, AT_SYMLINK_NOFOLLOW) != 0 ||
-        !is_protected(&entry)) break;
+        (!installing && !is_protected(&entry))) break;
     if (S_ISDIR(entry.st_mode)) {
       const int subdir = openat(fd, name, directory_flags);
-      if (subdir < 0 || check_system_tree(subdir) != 0) break;
+      if (subdir < 0 || visit_system_tree(subdir, sandbox_sha256, 0) != 0) break;
     } else if (!S_ISREG(entry.st_mode) || entry.st_nlink != 1) {
       break;
+    } else if (installing) {
+      const int sandbox = top && strcmp(name, "chrome-sandbox") == 0;
+      if (finalize_file(fd, name, sandbox ? sandbox_sha256 : NULL) != 0) break;
+      if (sandbox) need_sandbox = 0;
     }
+    // A replaced name invalidates the entire staging operation.
+    struct stat current;
+    if (installing &&
+        (fstatat(fd, name, &current, AT_SYMLINK_NOFOLLOW) != 0 ||
+         current.st_dev != entry.st_dev || current.st_ino != entry.st_ino)) break;
   }
   return closedir(dir) == 0 ? result : -1;
+}
+
+static int finalize_system_runtime(const char *path, const char *sandbox_sha256) {
+  const int fd = open(path, directory_flags);
+  return fd < 0 ? -1 : visit_system_tree(fd, sandbox_sha256, 1);
 }
 
 // Different applications can use the same cache. Lock a private inode across
@@ -330,55 +387,6 @@ static int lock_cache(int cache) {
   return fd;
 }
 
-static int normalize_runtime_tree(const char *path) {
-  struct stat entry;
-  if (lstat(path, &entry) != 0) {
-    muon_print_errno(path);
-    return -1;
-  }
-  if (S_ISDIR(entry.st_mode)) {
-    DIR *directory = opendir(path);
-    if (directory == NULL) {
-      muon_print_errno(path);
-      return -1;
-    }
-    struct dirent *child = NULL;
-    while ((child = readdir(directory)) != NULL) {
-      if (strcmp(child->d_name, ".") == 0 || strcmp(child->d_name, "..") == 0) {
-        continue;
-      }
-      char *child_path = muon_path_join(path, child->d_name);
-      if (child_path == NULL || normalize_runtime_tree(child_path) != 0) {
-        free(child_path);
-        closedir(directory);
-        return -1;
-      }
-      free(child_path);
-    }
-    closedir(directory);
-    if (chown(path, 0, 0) != 0 || chmod(path, 0755) != 0) {
-      muon_print_errno(path);
-      return -1;
-    }
-    return 0;
-  }
-  if (!S_ISREG(entry.st_mode)) {
-    muon_print_error("muon-runtime-helper: unsupported runtime file type: %s\n",
-                     path);
-    return -1;
-  }
-  const int is_chrome_sandbox =
-      strcmp(path_file_name(path), "chrome-sandbox") == 0;
-  const mode_t mode = is_chrome_sandbox
-                          ? 04755
-                          : ((entry.st_mode & 0111) != 0 ? 0755 : 0644);
-  if (chown(path, 0, 0) != 0 || chmod(path, mode) != 0) {
-    muon_print_errno(path);
-    return -1;
-  }
-  return 0;
-}
-
 static int prepare_system_runtime(const MuonRuntimeHelperPlan *plan) {
   char *parent = muon_parent_directory(plan->system_runtime_dir);
   if (parent == NULL) return -1;
@@ -391,11 +399,11 @@ static int prepare_system_runtime(const MuonRuntimeHelperPlan *plan) {
     if (cache >= 0) close(cache);
     goto cleanup;
   }
-  if (check_system_tree(cache) != 0) goto cleanup;
+  if (visit_system_tree(cache, NULL, 1) != 0) goto cleanup;
   target = open_system_directory(parent);
   if (target < 0) goto cleanup;
   const int current = openat(target, "runtime", directory_flags);
-  if (current < 0 ? errno != ENOENT : check_system_tree(current) != 0) {
+  if (current < 0 ? errno != ENOENT : visit_system_tree(current, NULL, 1) != 0) {
     goto cleanup;
   }
 
@@ -409,12 +417,11 @@ static int prepare_system_runtime(const MuonRuntimeHelperPlan *plan) {
       (entry.st_mode & 0777) == 0700 &&
       (has_no_default_acl(fd) ||
        fremovexattr(fd, "system.posix_acl_default") == 0)) {
-    const MuonSystemStage stage = {.workspace = workspace};
-    if (muon_prepare_system_runtime(plan->source_runtime_dir,
-                                    plan->system_runtime_dir, plan->target,
-                                    plan->cache_dir, &stage) == 0) {
-      result = normalize_runtime_tree(plan->system_runtime_dir);
-    }
+    const MuonSystemStage stage = {
+        .workspace = workspace, .finalize = finalize_system_runtime};
+    result = muon_prepare_system_runtime(plan->source_runtime_dir,
+                                         plan->system_runtime_dir, plan->target,
+                                         plan->cache_dir, &stage);
   }
   if (fd >= 0) close(fd);
   if (muon_remove_recursive(workspace) != 0) result = -1;

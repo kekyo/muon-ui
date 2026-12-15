@@ -133,6 +133,12 @@ int muon_remove_recursive(const char *path) {
   return 0;
 }
 
+int muon_sha256_fd_hex(int input, char output[SHA256_DIGEST_STRING_LENGTH]) {
+  (void)input;
+  (void)output;
+  return -1;
+}
+
 int muon_prepare_system_runtime(const char *muon_path, const char *stage_dir,
                                 const char *target, const char *cache_dir,
                                 const MuonSystemStage *stage) {

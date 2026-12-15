@@ -257,6 +257,14 @@ int muon_sha256_file_hex(const char *path,
                          char output[SHA256_DIGEST_STRING_LENGTH]);
 
 /**
+ * Hashes the remaining bytes of an open file without reopening its path.
+ * @param input Borrowed descriptor, advanced to EOF on success.
+ * @param output Receives the null-terminated SHA-256 digest in lowercase hex.
+ * @return Zero on success, -1 on read failure.
+ */
+int muon_sha256_fd_hex(int input, char output[SHA256_DIGEST_STRING_LENGTH]);
+
+/**
  * Calculates the SHA-1 digest required by the CEF artifact catalog.
  *
  * @param path Path to the CEF artifact archive.

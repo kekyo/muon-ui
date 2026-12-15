@@ -31,6 +31,10 @@ mkdir -p "$root$source_dir" "$root/proc/self" "$work/cef/Release"
 ln -s "$helper" "$root/proc/self/exe"
 echo app >"$root$source_dir/muon-core"
 chmod 755 "$root$source_dir/muon-core"
+mkdir "$root$source_dir/assets"
+echo data >"$root$source_dir/assets/data"
+echo other >"$root$source_dir/assets/chrome-sandbox"
+chmod 755 "$root$source_dir/assets/chrome-sandbox"
 echo sandbox >"$work/cef/Release/chrome-sandbox"
 chmod 755 "$work/cef/Release/chrome-sandbox"
 tar -C "$work" -cjf "$root/fixture.tar.bz2" cef
@@ -50,7 +54,8 @@ EOF
 
 gcc -std=c99 -Wall -Wextra -Werror -pedantic -D_FILE_OFFSET_BITS=64 -static \
   -I"$work" -I./src -I../deps/sha2 -I./.deps/src/yyjson-0.12.0/src \
-  src/muon_runtime_helper.c src/prepare.c "$out/libmuon-builder.a" \
+  src/muon_runtime_helper.c src/prepare.c test/system_runtime_faults.c \
+  -Wl,--wrap=fchmod,--wrap=muon_sha256_file_hex "$out/libmuon-builder.a" \
   .deps/build/libarchive-linux64/libarchive/libarchive.a \
   .deps/build/bzip2-linux64/libbz2.a .deps/build/zlib-linux64/install/lib/libz.a \
   -pthread -o "$root$helper"
@@ -79,6 +84,9 @@ expect_mode() {
 (umask 000; prepare_runtime)
 expect_mode "$runtime/chrome-sandbox" 4755
 expect_mode "$runtime/muon-core" 755
+expect_mode "$runtime/assets/chrome-sandbox" 755
+expect_mode "$runtime/assets/data" 644
+[[ $(stat -c %u:%g "$runtime/chrome-sandbox") == 0:0 ]]
 expect_mode "$target" 755
 expect_mode "$root/var/lib/muon/apps" 755
 expect_mode "$cache/.muon-prepare.lock" 600
@@ -100,6 +108,12 @@ mv "$target.saved" "$target"
 ln -s /fixture.tar.bz2 "$cache/link"
 expect_refusal "link in cache"
 unlink "$cache/link"
+ln "$root/fixture.tar.bz2" "$runtime/hardlink"
+expect_refusal "multiply linked file"
+unlink "$runtime/hardlink"
+mkfifo "$runtime/fifo"
+expect_refusal "FIFO in runtime"
+unlink "$runtime/fifo"
 if chown 1 "$target" 2>/dev/null; then
   expect_refusal "non-root target"
   [[ $(stat -c %u "$target") == 1 ]]
@@ -116,4 +130,15 @@ if command -v setfacl >/dev/null; then
 fi
 (umask 077; prepare_runtime)
 expect_mode "$runtime/chrome-sandbox" 4755
+
+echo changed >>"$root$source_dir/muon-core"
+echo untouched >"$root/replacement"
+chmod 600 "$root/replacement"
+expect_refusal "changed sandbox entry"
+expect_mode "$root/swapped" 600
+echo substitute >"$root/substitute"
+chmod 755 "$root/substitute"
+expect_refusal "different executable from the verified CEF payload"
+[[ ! -e "$root/substitute" ]]
+
 echo "System runtime tests passed."

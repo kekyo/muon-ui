@@ -177,6 +177,9 @@ muonをより詳しく知りたい場合は、以下のドキュメントを参�
 - [muon DevTools](./docs/ja/muon-devtools.md)
 - [ローカルアセットの構成](./docs/ja/local-assets.md)
 - [muonプラグインを使用する](./docs/ja/muon-plugins.md)
+- [バックグラウンドサービス](./docs/ja/services.md)
+- [QuickJSでメモサービスを作る](./docs/ja/quickjs-service-tutorial.md)
+- [ローカルHTTP・WebSocketサーバー](./docs/ja/local-server.md)
 - [外部ネットワークにアクセスする](./docs/ja/external-network.md)
 
 ### Advanced topics

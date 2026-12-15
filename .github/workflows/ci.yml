@@ -82,6 +82,7 @@ jobs:
             ca-certificates \
             ccache \
             cmake \
+            cppcheck \
             curl \
             dbus \
             file \
@@ -153,6 +154,10 @@ jobs:
             core/cef/.deps/*.tar.gz
             core/cef/.deps/src
           key: ${{ runner.os }}-${{ runner.arch }}-native-deps-v1-${{ steps.native-toolchain.outputs.fingerprint }}-${{ hashFiles('builder/build.sh', 'builder/build_*.sh', 'core/cef/build_*.sh') }}
+
+      - name: Run cppcheck
+        if: matrix.suite == 'packages'
+        run: npm run test:cppcheck
 
       - name: Cache verified AppImage tools
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

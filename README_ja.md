@@ -10,7 +10,7 @@
 
 ---
 
-[(English language is here)](./README.md)
+[English](./README.md) · [العربية](./README_ar.md) · [Español](./README_es.md) · [Français](./README_fr.md) · [हिन्दी](./README_hi.md) · 日本語 · [한국어](./README_ko.md) · [Português](./README_pt.md) · [Русский](./README_ru.md) · [简体中文](./README_zh-CN.md)
 
 ## これは何?
 
@@ -177,6 +177,9 @@ muonをより詳しく知りたい場合は、以下のドキュメントを参�
 - [muon DevTools](./docs/ja/muon-devtools.md)
 - [ローカルアセットの構成](./docs/ja/local-assets.md)
 - [muonプラグインを使用する](./docs/ja/muon-plugins.md)
+- [バックグラウンドサービス](./docs/ja/services.md)
+- [QuickJSでメモサービスを作る](./docs/ja/quickjs-service-tutorial.md)
+- [ローカルHTTP・WebSocketサーバー](./docs/ja/local-server.md)
 - [外部ネットワークにアクセスする](./docs/ja/external-network.md)
 
 ### Advanced topics

@@ -14,7 +14,7 @@ import { spawn } from "muon:executor";
 
 ## HTTP and WebSocket servers on CEF
 
-`window.muon.server.createServer(options)` creates a loopback server owned by the current page. In validate mode, import from `muon:server` and allow `muon.server.createServer`. HTTP handlers use Request/Response, while WebSocket handlers use connection handles. Optional Bearer authentication is supported, and applications can provide MCP endpoints on top of HTTP. Android is not supported. See the [Japanese guide to setup, authentication, lifetime, and MCP](../ja/local-server.md).
+`window.muon.server.createServer(options)` creates a loopback server owned by the current page. In validate mode, import from `muon:server` and allow `muon.server.createServer`. HTTP handlers use Request/Response, while WebSocket handlers use connection handles. Optional Bearer authentication is supported, and applications can provide MCP endpoints on top of HTTP. Android is not supported. See the [guide to setup, authentication, lifetime, and MCP](./local-server.md).
 
 ## Notifications and Android features
 

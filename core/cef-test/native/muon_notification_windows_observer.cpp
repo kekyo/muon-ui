@@ -9,6 +9,7 @@
 #include <cardio.h>
 #include <atomic>
 #include <iostream>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <sstream>
@@ -133,6 +134,14 @@ static void Invoke(IUIAutomationElement* element) {
   Check(pattern.value->Invoke(), "Invoke notification UI control");
 }
 
+static bool SettingProviderReady(HRESULT result, const char* operation) {
+  if (result == static_cast<HRESULT>(UIA_E_ELEMENTNOTAVAILABLE) ||
+      result == static_cast<HRESULT>(UIA_E_ELEMENTNOTENABLED) ||
+      result == static_cast<HRESULT>(UIA_E_NOTSUPPORTED)) return false;
+  Check(result, operation);
+  return true;
+}
+
 static std::optional<bool> Setting(IUIAutomation* automation,
     IUIAutomationElement* root, const std::wstring& desired, bool& toggled) {
   auto window = FindProperty(automation, root, UIA_NamePropertyId, L"Settings", TreeScope_Children);
@@ -141,20 +150,28 @@ static std::optional<bool> Setting(IUIAutomation* automation,
       L"SystemSettings_Notifications_ShowAppNotifications_ToggleSwitch", TreeScope_Descendants);
   if (!control.value) return {};
   ComPointer<IUIAutomationTogglePattern> pattern;
-  Check(control.value->GetCurrentPatternAs(UIA_TogglePatternId, IID_IUIAutomationTogglePattern,
-      reinterpret_cast<void**>(&pattern.value)), "Get notification setting pattern");
+  const auto result = control.value->GetCurrentPatternAs(UIA_TogglePatternId,
+      IID_IUIAutomationTogglePattern, reinterpret_cast<void**>(&pattern.value));
+  // Settings can expose the element before it supplies a toggle pattern.
+  if (!SettingProviderReady(result, "Get notification setting pattern") || !pattern.value)
+    return {};
   // UIA has a third, indeterminate state. For this boolean Settings switch it
   // provides no value to restore or toggle safely; await the already subscribed
   // ToggleToggleState/structure events, subject to Observe's original deadline.
   // https://learn.microsoft.com/windows/win32/api/uiautomationcore/ne-uiautomationcore-togglestate
   return ObserveMuonNotificationToggle([&]() -> std::optional<bool> {
     ToggleState state;
-    Check(pattern.value->get_CurrentToggleState(&state), "Read notification setting");
+    if (!SettingProviderReady(pattern.value->get_CurrentToggleState(&state), "Read notification setting"))
+      return std::nullopt;
     if (state == ToggleState_On) return true;
     if (state == ToggleState_Off) return false;
     return std::nullopt;
-  }, [&] { Check(pattern.value->Toggle(), "Change notification setting"); },
-      desired.empty() ? std::nullopt : std::optional{desired == L"1"}, toggled);
+  }, [&] {
+    const auto change = pattern.value->Toggle();
+    // The Settings provider can reject Toggle with E_FAIL while the page is
+    // changing. Reacquire the switch and read its state on the next UIA event.
+    return change != E_FAIL && SettingProviderReady(change, "Change notification setting");
+  }, desired.empty() ? std::nullopt : std::optional{desired == L"1"}, toggled);
 }
 
 class Changes final : public IUIAutomationStructureChangedEventHandler,
@@ -210,9 +227,11 @@ static int Observe(const std::wstring& operation, const std::wstring& title,
   Check(automation.value->AddStructureChangedEventHandler(root.value, TreeScope_SubTree,
       nullptr, changes.value), "Subscribe to UIA structure changes");
   PROPERTYID properties[] = {UIA_IsOffscreenPropertyId, UIA_BoundingRectanglePropertyId,
-      UIA_NamePropertyId, UIA_ToggleToggleStatePropertyId};
+      UIA_NamePropertyId, UIA_ToggleToggleStatePropertyId, UIA_IsTogglePatternAvailablePropertyId,
+      UIA_IsEnabledPropertyId};
   Check(automation.value->AddPropertyChangedEventHandlerNativeArray(root.value,
-      TreeScope_SubTree, nullptr, changes.value, properties, 4), "Subscribe to UIA properties");
+      TreeScope_SubTree, nullptr, changes.value, properties, static_cast<int>(std::size(properties))),
+      "Subscribe to UIA properties");
   try {
     const auto deadline = GetTickCount64() + 30000;
     bool expanded = false;

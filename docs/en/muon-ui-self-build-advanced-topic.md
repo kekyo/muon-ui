@@ -5,7 +5,7 @@ Install the required packages:
 ```bash
 apt-get update
 apt-get install -y \
-  build-essential ca-certificates cmake curl dbus file g++-mingw-w64 \
+  build-essential ca-certificates cmake cppcheck curl dbus file g++-mingw-w64 \
   git libasound2-dev libdrm-dev libgbm-dev libgtk-3-dev \
   libnss3-dev libxss-dev ninja-build wine xvfb
 apt-get install -y \
@@ -33,6 +33,8 @@ npm install
 npm run build
 npm run test
 ```
+
+`npm test` first runs cppcheck on Muon's C and C++ sources. To run this check on its own, use `npm run test:cppcheck` from the repository root.
 
 To launch muon with the debug page:
 

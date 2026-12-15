@@ -50,8 +50,10 @@ static void Invoke(void*, const muon_service_call_context* context, const char* 
     argument.kind = MUON_SERVICE_VALUE_STRING;
     argument.data.string_value = {"hello", 5};
     auto* identity = new uint64_t(context->call_id);
-    assert(context->callback(context->user_data, values[0].data.callback_id,
-        &argument, 1, &CallbackDone, identity));
+    const auto accepted = context->callback(context->user_data, values[0].data.callback_id,
+        &argument, 1, &CallbackDone, identity);
+    if (!accepted) delete identity;
+    assert(accepted);
   }
 }
 

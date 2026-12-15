@@ -10,7 +10,7 @@ A multi-platform framework for building native applications with web technologie
 
 ---
 
-[(For Japanese language/日本語はこちら)](./README_ja.md)
+English · [العربية](./README_ar.md) · [Español](./README_es.md) · [Français](./README_fr.md) · [हिन्दी](./README_hi.md) · [日本語](./README_ja.md) · [한국어](./README_ko.md) · [Português](./README_pt.md) · [Русский](./README_ru.md) · [简体中文](./README_zh-CN.md)
 
 > Please note that this English version of the document was machine-translated and then partially edited, so it may contain inaccuracies.
 > We welcome pull requests to correct any errors in the text.
@@ -179,6 +179,9 @@ See the following documents for more detailed information about muon.
 - [muon DevTools](./docs/en/muon-devtools.md)
 - [Local asset configuration](./docs/en/local-assets.md)
 - [Using muon plugins](./docs/en/muon-plugins.md)
+- [Background services](./docs/en/services.md)
+- [Building a note service with QuickJS](./docs/en/quickjs-service-tutorial.md)
+- [Local HTTP and WebSocket servers](./docs/en/local-server.md)
 - [Accessing external networks](./docs/en/external-network.md)
 
 ### Advanced topics
@@ -218,6 +221,11 @@ Under MIT.
 
 ## History
 
+- 0.41.0
+  - Updated `cardio`, the native asynchronous I/O library. If your prebuilt plugins or native services use `cardio`, rebuild them with `muon-plugin-sdk` 0.41.0 or install packages built with that SDK. [Plugin SDK guide](./docs/en/muon-plugin-sdk.md#select-targets)
+  - Translated the README and 25 guides into eight more languages. The `muon-plugin-sdk` npm package now includes translated READMEs for the SDK and its examples.
+  - Added an English guide to [local HTTP and WebSocket servers](./docs/en/local-server.md) with an example of how to expose MCP tools.
+  - `npm test` and CI now run `cppcheck` on muon's C and C++ sources. Windows notification tests now wait until the notification switch in Settings is ready to use.
 - 0.40.0
   - Replaced `muon.android.permissions` and the Android notification permission methods with `muon.permissions.getState(target)` and `muon.permissions.request(target)`. Apps can map target names to Android permissions in `android.permissionTargets` and grant each page access per target. For notifications, use `muon.permissions.request("notifications")`. [Android runtime permissions](./docs/en/android.md#android-runtime-permissions)
   - Removed the built-in `muon.android.usb` and `muon.android.accelerometer` APIs and the Java `MuonUsbDeviceProvider`. Native plugins can expose device-specific permissions through `muon.permissions` using a plugin-issued resource ID.

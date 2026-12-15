@@ -230,7 +230,7 @@ Give each service its own `io` grants in `muon.json`. Page permissions apply sep
   return { methods: {}, stop: async () => await listener.close() };
   ```
 
-For HTTP requests to a listener with a Bearer token, send an Authorization header containing `Bearer <token>`. A browser WebSocket client can offer the `muon.auth` subprotocol together with `muon.bearer.` followed by the Base64URL-encoded token. [WebSocket authentication example (Japanese)](../ja/local-server.md#ブラウザーからのwebsocket認証)
+For HTTP requests to a listener with a Bearer token, send an Authorization header containing `Bearer <token>`. A browser WebSocket client can offer the `muon.auth` subprotocol together with `muon.bearer.` followed by the Base64URL-encoded token. See the [WebSocket authentication example](local-server.md#websocket-authentication-from-a-browser).
 
 Use `isServiceIoError(error)` to narrow a caught value. Its `code` identifies failures such as `permission-denied`, `tls-error`, `size-limit`, `timeout` or `cancelled`. Native code and Node standard libraries retain the OS permissions of their process. The Android builder adds the `INTERNET` permission when a service uses networking and puts permitted cleartext hosts in the network security configuration. [Android networking permission](https://developer.android.com/develop/connectivity/network-ops/connecting) · [Android network security configuration](https://developer.android.com/privacy-and-security/security-config)
 

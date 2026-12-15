@@ -1,5 +1,7 @@
 # Independent plugin and application examples
 
+English · [العربية](./README_ar.md) · [Español](./README_es.md) · [Français](./README_fr.md) · [हिन्दी](./README_hi.md) · [日本語](./README_ja.md) · [한국어](./README_ko.md) · [Português](./README_pt.md) · [Русский](./README_ru.md) · [简体中文](./README_zh-CN.md)
+
 Copy this directory outside the muon-ui repository. Run `npm install` in `application`, then `npx muon-plugin doctor --target linux-amd64` to check prerequisites. Before publication, install the SDK and muon-ui tarballs with `npm install -D /path/to/muon-plugin-sdk.tgz /path/to/muon-ui.tgz`.
 
 | Directory       | Workflow                                                                                               |

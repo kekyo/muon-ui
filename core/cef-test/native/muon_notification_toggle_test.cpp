@@ -7,7 +7,11 @@ int main() {
   bool toggled = false;
   int changes = 0;
   const auto read = [&] { return state; };
-  const auto toggle = [&] { ++changes; state.reset(); };
+  const auto toggle = [&] {
+    ++changes;
+    state.reset();
+    return true;
+  };
 
   // An unresolved initial value must neither fail nor mutate the OS setting.
   assert(!ObserveMuonNotificationToggle(read, toggle, false, toggled));
@@ -34,5 +38,26 @@ int main() {
   assert(ObserveMuonNotificationToggle(read, toggle, std::nullopt, toggled) == true);
   assert(ObserveMuonNotificationToggle(read, toggle, true, toggled) == true);
   assert(changes == 1 && !toggled);
+
+  // Settings can expose the switch before its provider accepts an action.
+  // A later UI event must allow a rejected request to reach the desired state.
+  int attempts = 0;
+  const auto toggle_when_ready = [&] {
+    if (++attempts == 1) return false;
+    state = false;
+    return true;
+  };
+  assert(!ObserveMuonNotificationToggle(read, toggle_when_ready, false, toggled));
+  assert(ObserveMuonNotificationToggle(read, toggle_when_ready, false, toggled) == false);
+  assert(attempts == 2);
+
+  // If the requested state arrives after an error, don't reverse that change.
+  state = true;
+  toggled = false;
+  attempts = 0;
+  assert(!ObserveMuonNotificationToggle(read, toggle_when_ready, false, toggled));
+  state = false;
+  assert(ObserveMuonNotificationToggle(read, toggle_when_ready, false, toggled) == false);
+  assert(attempts == 1);
   std::cout << "Notification setting transitions passed\n";
 }

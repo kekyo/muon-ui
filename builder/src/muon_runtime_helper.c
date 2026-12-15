@@ -4,6 +4,9 @@
 // https://github.com/kekyo/muon-ui
 
 #ifndef _WIN32
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #ifndef _XOPEN_SOURCE
 #define _XOPEN_SOURCE 700
 #endif
@@ -24,6 +27,7 @@
 #include <unistd.h>
 
 #include "common.h"
+#include "launcher_config.h"
 #include "prepare.h"
 
 #ifndef PATH_MAX
@@ -315,9 +319,32 @@ cleanup:
   return result;
 }
 
+typedef struct {
+  int reusable;
+  char sandbox_sha256[SHA256_DIGEST_STRING_LENGTH];
+} InstalledRuntime;
+
+static int inspect_installed_file(int parent, const char *name,
+                                  const struct stat *entry, int sandbox,
+                                  InstalledRuntime *installed) {
+  const mode_t mode = entry->st_mode & 07777;
+  if (entry->st_gid != 0 ||
+      (sandbox ? mode != 04755 : (mode != 0644 && mode != 0755))) {
+    installed->reusable = 0;
+    return 0;
+  }
+  if (!sandbox) return 0;
+  const int fd = openat(parent, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+  if (fd < 0) return -1;
+  const int result = muon_sha256_fd_hex(fd, installed->sandbox_sha256);
+  close(fd);
+  return result;
+}
+
 // Takes ownership of fd. Existing trees are only inspected; only a newly
 // extracted tree with a known CEF digest may have its permissions changed.
-static int visit_system_tree(int fd, const char *sandbox_sha256, int top) {
+static int visit_system_tree(int fd, const char *sandbox_sha256,
+                             InstalledRuntime *installed, int top) {
   const int installing = sandbox_sha256 != NULL;
   int need_sandbox = installing && top;
   struct stat directory;
@@ -325,6 +352,10 @@ static int visit_system_tree(int fd, const char *sandbox_sha256, int top) {
       (!installing && !is_protected(&directory)) || !has_no_default_acl(fd)) {
     close(fd);
     return -1;
+  }
+  if (installed && (directory.st_gid != 0 ||
+                    (directory.st_mode & 07777) != 0755)) {
+    installed->reusable = 0;
   }
   DIR *dir = fdopendir(fd);
   if (dir == NULL) {
@@ -346,15 +377,19 @@ static int visit_system_tree(int fd, const char *sandbox_sha256, int top) {
     struct stat entry;
     if (fstatat(fd, name, &entry, AT_SYMLINK_NOFOLLOW) != 0 ||
         (!installing && !is_protected(&entry))) break;
+    const int sandbox = top && strcmp(name, "chrome-sandbox") == 0;
     if (S_ISDIR(entry.st_mode)) {
       const int subdir = openat(fd, name, directory_flags);
-      if (subdir < 0 || visit_system_tree(subdir, sandbox_sha256, 0) != 0) break;
+      if (subdir < 0 ||
+          visit_system_tree(subdir, sandbox_sha256, installed, 0) != 0) break;
     } else if (!S_ISREG(entry.st_mode) || entry.st_nlink != 1) {
       break;
     } else if (installing) {
-      const int sandbox = top && strcmp(name, "chrome-sandbox") == 0;
       if (finalize_file(fd, name, sandbox ? sandbox_sha256 : NULL) != 0) break;
       if (sandbox) need_sandbox = 0;
+    } else if (installed &&
+               inspect_installed_file(fd, name, &entry, sandbox, installed) != 0) {
+      break;
     }
     // A replaced name invalidates the entire staging operation.
     struct stat current;
@@ -367,7 +402,39 @@ static int visit_system_tree(int fd, const char *sandbox_sha256, int top) {
 
 static int finalize_system_runtime(const char *path, const char *sandbox_sha256) {
   const int fd = open(path, directory_flags);
-  return fd < 0 ? -1 : visit_system_tree(fd, sandbox_sha256, 1);
+  return fd < 0 ? -1 : visit_system_tree(fd, sandbox_sha256, NULL, 1);
+}
+
+static int publish_system_runtime(const char *directory, const char *runtime,
+                                   int config_only) {
+  const char *name = config_only ? MUON_LAUNCHER_CONFIG_FILE_NAME
+                                 : ".muon-runtime-ready.json";
+  const int fd = open(directory, directory_flags);
+  if (fd < 0) return -1;
+  const int result = finalize_file(fd, name, NULL);
+  close(fd);
+  if (result != 0) return -1;
+  if (config_only) {
+    char *source = muon_path_join(directory, name);
+    char *destination = muon_path_join(runtime, name);
+    char *content = source ? muon_read_text_file(source) : NULL;
+    const int updated = content != NULL && destination != NULL &&
+        (muon_ready_file_matches(destination, content) ||
+         muon_atomic_replace(source, destination) == 0);
+    free(content);
+    free(source);
+    free(destination);
+    return updated ? 0 : -1;
+  }
+  // On update the old tree moves into the private workspace. Never delete
+  // the live tree first, even if the filesystem cannot exchange directories.
+  const unsigned int flags = muon_path_exists(runtime) ? RENAME_EXCHANGE
+                                                       : RENAME_NOREPLACE;
+  if (renameat2(AT_FDCWD, directory, AT_FDCWD, runtime, flags) != 0) {
+    muon_print_errno(runtime);
+    return -1;
+  }
+  return 0;
 }
 
 // Different applications can use the same cache. Lock a private inode across
@@ -399,11 +466,13 @@ static int prepare_system_runtime(const MuonRuntimeHelperPlan *plan) {
     if (cache >= 0) close(cache);
     goto cleanup;
   }
-  if (visit_system_tree(cache, NULL, 1) != 0) goto cleanup;
+  if (visit_system_tree(cache, NULL, NULL, 1) != 0) goto cleanup;
   target = open_system_directory(parent);
   if (target < 0) goto cleanup;
   const int current = openat(target, "runtime", directory_flags);
-  if (current < 0 ? errno != ENOENT : visit_system_tree(current, NULL, 1) != 0) {
+  InstalledRuntime installed = {.reusable = 1};
+  if (current < 0 ? errno != ENOENT
+                  : visit_system_tree(current, NULL, &installed, 1) != 0) {
     goto cleanup;
   }
 
@@ -418,7 +487,12 @@ static int prepare_system_runtime(const MuonRuntimeHelperPlan *plan) {
       (has_no_default_acl(fd) ||
        fremovexattr(fd, "system.posix_acl_default") == 0)) {
     const MuonSystemStage stage = {
-        .workspace = workspace, .finalize = finalize_system_runtime};
+        .workspace = workspace,
+        .installed_sandbox_sha256 =
+            installed.reusable && installed.sandbox_sha256[0]
+                ? installed.sandbox_sha256 : NULL,
+        .finalize = finalize_system_runtime,
+        .publish = publish_system_runtime};
     result = muon_prepare_system_runtime(plan->source_runtime_dir,
                                          plan->system_runtime_dir, plan->target,
                                          plan->cache_dir, &stage);

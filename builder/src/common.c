@@ -478,7 +478,11 @@ static MuonSSize muon_write(int descriptor, const void *buffer, size_t size) {
 }
 
 #else
-static int muon_access(const char *path, int mode) { return access(path, mode); }
+static int muon_access(const char *path, int mode) {
+  // A setuid helper's real UID cannot traverse its private staging directory.
+  // Match the effective credentials used by the subsequent file operations.
+  return faccessat(AT_FDCWD, path, mode, AT_EACCESS);
+}
 
 int muon_chmod(const char *path, int mode) { return chmod(path, mode); }
 

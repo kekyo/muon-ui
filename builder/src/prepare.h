@@ -87,8 +87,12 @@ int muon_prepare_staged_with_progress(
 typedef struct {
   /** Newly created, inaccessible to other users, on the runtime filesystem. */
   const char *workspace;
+  /** Digest of the installed sandbox, or NULL when a rebuild is required. */
+  const char *installed_sandbox_sha256;
   /** Set and check permissions before publication. Return zero on success. */
   int (*finalize)(const char *directory, const char *sandbox_sha256);
+  /** Publish a complete tree or just the updated launcher configuration. */
+  int (*publish)(const char *directory, const char *runtime, int config_only);
 } MuonSystemStage;
 
 /**

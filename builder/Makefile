@@ -126,7 +126,7 @@ $(LAUNCHER_TARGET): src/muon_launcher.c src/launcher_progress.h src/launcher_con
 	$(CC) $(CPPFLAGS) $(SHA2_CPPFLAGS) $(LAUNCHER_CPPFLAGS) $(CFLAGS) $(LAUNCHER_LDFLAGS) $(UNICODE_ENTRY_FLAGS) -o "$@" src/muon_launcher.c "$(OUT_DIR)/launcher_progress.o" $(LAUNCHER_NOTIFICATION_OBJECTS) $(LAUNCHER_RESOURCE_OBJECTS) "$(LIB_TARGET)" $(LDLIBS) $(LAUNCHER_LDLIBS) $(LAUNCHER_NOTIFICATION_LIBS)
 
 ifneq ($(strip $(RUNTIME_HELPER_TARGET)),)
-$(RUNTIME_HELPER_TARGET): src/muon_runtime_helper.c src/prepare.h src/common.h src/sha1.h $(SHA2_SOURCE_DIR)/sha2.h $(LIB_TARGET)
+$(RUNTIME_HELPER_TARGET): src/muon_runtime_helper.c src/prepare.h src/launcher_config.h src/common.h src/sha1.h $(SHA2_SOURCE_DIR)/sha2.h $(LIB_TARGET)
 	mkdir -p "$(OUT_DIR)"
 	$(CC) $(CPPFLAGS) $(SHA2_CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o "$@" src/muon_runtime_helper.c "$(LIB_TARGET)" $(LDLIBS)
 endif

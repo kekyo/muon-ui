@@ -5,10 +5,10 @@ set -euo pipefail
 # tiny offline CEF distribution. Never install a setuid binary on the host.
 cd "$(dirname "$0")"
 if [[ "$EUID" != 0 ]]; then
-  if unshare --map-root-user true 2>/dev/null; then
-    exec unshare --map-root-user bash ./test_system_runtime.sh "$@"
-  elif command -v podman >/dev/null && podman unshare true 2>/dev/null; then
+  if command -v podman >/dev/null && podman unshare true 2>/dev/null; then
     exec podman unshare bash ./test_system_runtime.sh "$@"
+  elif unshare --map-root-user true 2>/dev/null; then
+    exec unshare --map-root-user bash ./test_system_runtime.sh "$@"
   fi
   echo "System runtime tests require unprivileged user namespaces or rootless Podman." >&2
   exit 77
@@ -55,13 +55,19 @@ EOF
 gcc -std=c99 -Wall -Wextra -Werror -pedantic -D_FILE_OFFSET_BITS=64 -static \
   -I"$work" -I./src -I../deps/sha2 -I./.deps/src/yyjson-0.12.0/src \
   src/muon_runtime_helper.c src/prepare.c test/system_runtime_faults.c \
-  -Wl,--wrap=fchmod,--wrap=muon_sha256_file_hex "$out/libmuon-builder.a" \
+  -Wl,--wrap=fchmod,--wrap=muon_sha256_file_hex,--wrap=muon_write_text_file,--wrap=renameat2 \
+  "$out/libmuon-builder.a" \
   .deps/build/libarchive-linux64/libarchive/libarchive.a \
   .deps/build/bzip2-linux64/libbz2.a .deps/build/zlib-linux64/install/lib/libz.a \
   -pthread -o "$root$helper"
 chmod 4755 "$root$helper"
 
-prepare_runtime() { chroot "$root" "$helper"; }
+# With subordinate IDs the caller has a distinct real UID, as in a deb.
+caller=()
+if [[ $(wc -l </proc/self/uid_map) -gt 1 ]]; then
+  caller=(--userspec=1:1)
+fi
+prepare_runtime() { chroot "${caller[@]}" "$root" "$helper"; }
 expect_refusal() {
   if prepare_runtime >"$work/refusal.log" 2>&1; then
     echo "Unexpected success: $1" >&2
@@ -81,6 +87,10 @@ expect_mode() {
   fi
 }
 
+touch "$root/fail-permissions"
+expect_refusal "initial permissions failure"
+[[ ! -e "$runtime" ]]
+rm "$root/fail-permissions"
 (umask 000; prepare_runtime)
 expect_mode "$runtime/chrome-sandbox" 4755
 expect_mode "$runtime/muon-core" 755
@@ -132,6 +142,18 @@ fi
 expect_mode "$runtime/chrome-sandbox" 4755
 
 echo changed >>"$root$source_dir/muon-core"
+ready="$runtime/.muon-runtime-ready.json"
+old_runtime=$(stat -c %i "$runtime")
+cp "$ready" "$work/old-ready"
+for failure in permissions marker publish; do
+  touch "$root/fail-$failure"
+  expect_refusal "$failure failure during update"
+  rm "$root/fail-$failure"
+  [[ $(stat -c %i "$runtime") == "$old_runtime" ]]
+  cmp "$ready" "$work/old-ready"
+  [[ -z "$(find "$target" -name '.muon-prepare-*' -print -quit)" ]]
+done
+
 echo untouched >"$root/replacement"
 chmod 600 "$root/replacement"
 expect_refusal "changed sandbox entry"
@@ -141,4 +163,32 @@ chmod 755 "$root/substitute"
 expect_refusal "different executable from the verified CEF payload"
 [[ ! -e "$root/substitute" ]]
 
+prepare_runtime &
+first=$!
+prepare_runtime &
+second=$!
+wait "$first"
+wait "$second"
+cmp "$runtime/muon-core" "$root$source_dir/muon-core"
+expect_mode "$ready" 644
+expect_mode "$runtime/chrome-sandbox" 4755
+
+# Reproduce a pre-migration marker with exactly the same input fingerprints.
+sed -i 's/,"systemSandboxSha256":"[0-9a-f]*"//' "$ready"
+echo old >"$runtime/legacy-only"
+prepare_runtime
+[[ ! -e "$runtime/legacy-only" ]]
+grep -q systemSandboxSha256 "$ready"
+
+# Do not touch the published tree when nothing changed.
+before=$(stat -c '%i %z' "$runtime" "$runtime/chrome-sandbox" "$runtime/muon-launcher.ini")
+prepare_runtime
+[[ "$before" == "$(stat -c '%i %z' "$runtime" "$runtime/chrome-sandbox" "$runtime/muon-launcher.ini")" ]]
+chmod 755 "$runtime/chrome-sandbox"
+prepare_runtime
+expect_mode "$runtime/chrome-sandbox" 4755
+echo invalid >"$runtime/chrome-sandbox"
+chmod 4755 "$runtime/chrome-sandbox"
+prepare_runtime
+cmp "$runtime/chrome-sandbox" "$work/cef/Release/chrome-sandbox"
 echo "System runtime tests passed."

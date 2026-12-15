@@ -16,6 +16,10 @@
 int __real_fchmod(int fd, mode_t mode);
 
 int __wrap_fchmod(int fd, mode_t mode) {
+  if (mode == 04755 && access("/fail-permissions", F_OK) == 0) {
+    errno = EPERM;
+    return -1;
+  }
   if (mode == 04755 && access("/replacement", F_OK) == 0) {
     glob_t paths = {0};
     if (glob("/var/lib/muon/apps/sample-app/linux-amd64/.muon-prepare-*/"
@@ -40,4 +44,27 @@ int __wrap_muon_sha256_file_hex(const char *path, char *output) {
     _exit(91);
   }
   return result;
+}
+
+int __real_muon_write_text_file(const char *path, const char *content);
+
+int __wrap_muon_write_text_file(const char *path, const char *content) {
+  if (strstr(path, "/.muon-runtime-ready.json") != NULL &&
+      access("/fail-marker", F_OK) == 0) {
+    errno = ENOSPC;
+    return -1;
+  }
+  return __real_muon_write_text_file(path, content);
+}
+
+int __real_renameat2(int oldfd, const char *oldpath, int newfd,
+                     const char *newpath, unsigned int flags);
+
+int __wrap_renameat2(int oldfd, const char *oldpath, int newfd,
+                     const char *newpath, unsigned int flags) {
+  if (access("/fail-publish", F_OK) == 0) {
+    errno = EOPNOTSUPP;
+    return -1;
+  }
+  return __real_renameat2(oldfd, oldpath, newfd, newpath, flags);
 }

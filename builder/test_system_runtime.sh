@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 022
 
 # Exercise the real, statically linked helper with an isolated filesystem and a
 # tiny offline CEF distribution. Never install a setuid binary on the host.
@@ -55,7 +56,8 @@ EOF
 gcc -std=c99 -Wall -Wextra -Werror -pedantic -D_FILE_OFFSET_BITS=64 -static \
   -I"$work" -I./src -I../deps/sha2 -I./.deps/src/yyjson-0.12.0/src \
   src/muon_runtime_helper.c src/prepare.c test/system_runtime_faults.c \
-  -Wl,--wrap=fchmod,--wrap=muon_sha256_file_hex,--wrap=muon_write_text_file,--wrap=renameat2 \
+  -Wl,--wrap=fchmod,--wrap=muon_sha256_file_hex,--wrap=muon_write_text_file \
+  -Wl,--wrap=renameat2,--wrap=muon_remove_recursive \
   "$out/libmuon-builder.a" \
   .deps/build/libarchive-linux64/libarchive/libarchive.a \
   .deps/build/bzip2-linux64/libbz2.a .deps/build/zlib-linux64/install/lib/libz.a \
@@ -88,7 +90,7 @@ expect_mode() {
 }
 
 touch "$root/fail-permissions"
-expect_refusal "initial permissions failure"
+(umask 000; expect_refusal "initial permissions failure")
 [[ ! -e "$runtime" ]]
 rm "$root/fail-permissions"
 (umask 000; prepare_runtime)
@@ -100,6 +102,11 @@ expect_mode "$runtime/assets/data" 644
 expect_mode "$target" 755
 expect_mode "$root/var/lib/muon/apps" 755
 expect_mode "$cache/.muon-prepare.lock" 600
+if [[ ${#caller[@]} != 0 ]]; then
+  chmod 700 "$target"
+  expect_refusal "runtime inaccessible to the caller"
+  chmod 755 "$target"
+fi
 if [[ -n "$(find "$cache" -perm /022 -print -quit)" ]]; then
   echo "Unexpected write permission in cache" >&2
   exit 1
@@ -191,4 +198,9 @@ echo invalid >"$runtime/chrome-sandbox"
 chmod 4755 "$runtime/chrome-sandbox"
 prepare_runtime
 cmp "$runtime/chrome-sandbox" "$work/cef/Release/chrome-sandbox"
+echo last-update >>"$root$source_dir/muon-core"
+touch "$root/fail-cleanup"
+prepare_runtime >"$work/cleanup.log" 2>&1
+grep -q "cleanup" "$work/cleanup.log"
+cmp "$runtime/muon-core" "$root$source_dir/muon-core"
 echo "System runtime tests passed."

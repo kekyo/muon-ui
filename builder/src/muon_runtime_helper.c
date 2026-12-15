@@ -469,6 +469,12 @@ static int prepare_system_runtime(const MuonRuntimeHelperPlan *plan) {
   if (visit_system_tree(cache, NULL, NULL, 1) != 0) goto cleanup;
   target = open_system_directory(parent);
   if (target < 0) goto cleanup;
+  // Unlike private staging, the published runtime must be reachable with
+  // the launcher's real credentials, including through all parent directories.
+  if (access(parent, X_OK) != 0) {
+    muon_print_errno(parent);
+    goto cleanup;
+  }
   const int current = openat(target, "runtime", directory_flags);
   InstalledRuntime installed = {.reusable = 1};
   if (current < 0 ? errno != ENOENT
@@ -498,7 +504,11 @@ static int prepare_system_runtime(const MuonRuntimeHelperPlan *plan) {
                                          plan->cache_dir, &stage);
   }
   if (fd >= 0) close(fd);
-  if (muon_remove_recursive(workspace) != 0) result = -1;
+  // An exchange cannot be rolled back after partially deleting the old
+  // tree. Keep the successful publication and report leftover private files.
+  if (muon_remove_recursive(workspace) != 0) {
+    muon_print_error("muon-runtime-helper: cleanup failed for %s.\n", workspace);
+  }
 cleanup:
   if (result != 0) {
     muon_print_error("muon-runtime-helper: cannot safely prepare %s with cache %s.\n",

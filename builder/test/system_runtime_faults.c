@@ -5,9 +5,11 @@
 
 #define _GNU_SOURCE
 #include <errno.h>
+#include <fcntl.h>
 #include <glob.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -62,9 +64,29 @@ int __real_renameat2(int oldfd, const char *oldpath, int newfd,
 
 int __wrap_renameat2(int oldfd, const char *oldpath, int newfd,
                      const char *newpath, unsigned int flags) {
+  // A second open file description must still be unable to take the lock
+  // at the publication point, regardless of scheduling in the parallel test.
+  const int other = open("/var/cache/muon/cef/.muon-prepare.lock", O_RDWR);
+  if (other < 0 || flock(other, LOCK_EX | LOCK_NB) == 0 ||
+      errno != EWOULDBLOCK) {
+    _exit(92);
+  }
+  close(other);
   if (access("/fail-publish", F_OK) == 0) {
     errno = EOPNOTSUPP;
     return -1;
   }
   return __real_renameat2(oldfd, oldpath, newfd, newpath, flags);
+}
+
+int __real_muon_remove_recursive(const char *path);
+
+int __wrap_muon_remove_recursive(const char *path) {
+  const char *base = path == NULL ? NULL : strrchr(path, '/');
+  if (base && strncmp(base, "/.muon-prepare-", 15) == 0 &&
+      access("/fail-cleanup", F_OK) == 0) {
+    errno = EIO;
+    return -1;
+  }
+  return __real_muon_remove_recursive(path);
 }

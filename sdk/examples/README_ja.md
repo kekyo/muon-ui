@@ -1,5 +1,7 @@
 # 独立したプラグインとアプリの例
 
+[English](./README.md) · [العربية](./README_ar.md) · [Español](./README_es.md) · [Français](./README_fr.md) · [हिन्दी](./README_hi.md) · 日本語 · [한국어](./README_ko.md) · [Português](./README_pt.md) · [Русский](./README_ru.md) · [简体中文](./README_zh-CN.md)
+
 このディレクトリをmuon-uiのリポジトリ外へコピーして使用できます。`application`で`npm install`を実行し、`npx muon-plugin doctor --target linux-amd64`で必要な環境を確認してください。公開前のSDKとmuon-uiを試す場合は、両パッケージのtgzを`npm install -D /path/to/muon-plugin-sdk.tgz /path/to/muon-ui.tgz`で指定します。
 
 | ディレクトリ    | 示す使い方                                                                                                              |

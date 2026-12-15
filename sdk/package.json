@@ -40,7 +40,7 @@
     "src/runtime-profile.json",
     "LICENSE",
     "README.md",
-    "README_ja.md",
+    "README_*.md",
     "examples"
   ],
   "scripts": {

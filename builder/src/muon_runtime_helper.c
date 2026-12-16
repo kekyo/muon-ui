@@ -4,6 +4,9 @@
 // https://github.com/kekyo/muon-ui
 
 #ifndef _WIN32
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #ifndef _XOPEN_SOURCE
 #define _XOPEN_SOURCE 700
 #endif
@@ -12,15 +15,19 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 #include "common.h"
+#include "launcher_config.h"
 #include "prepare.h"
 
 #ifndef PATH_MAX
@@ -221,6 +228,7 @@ static int validate_helper_binary(const char *path) {
 }
 
 static int reset_environment(void) {
+  umask(0022);
   environ = NULL;
   return setenv("PATH", "/usr/sbin:/usr/bin:/sbin:/bin", 1) != 0 ||
          setenv("HOME", "/var/lib/muon", 1) != 0 ||
@@ -229,53 +237,288 @@ static int reset_environment(void) {
              : 0;
 }
 
-static int normalize_runtime_tree(const char *path) {
-  struct stat entry;
-  if (lstat(path, &entry) != 0) {
-    muon_print_errno(path);
-    return -1;
-  }
-  if (S_ISDIR(entry.st_mode)) {
-    DIR *directory = opendir(path);
-    if (directory == NULL) {
-      muon_print_errno(path);
-      return -1;
+static const int directory_flags =
+    O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+
+static int is_protected(const struct stat *entry) {
+  return entry->st_uid == 0 && (entry->st_mode & 0022) == 0;
+}
+
+// Only descend through directories whose entries cannot be replaced by a
+// caller. mkdirat's mode also caps permissions inherited from a default ACL.
+static int open_system_directory(const char *path) {
+  if (!path_is_absolute(path)) return -1;
+  char *copy = muon_duplicate_string(path);
+  if (copy == NULL) return -1;
+  int parent = open("/", directory_flags);
+  char *state = NULL;
+  for (char *name = strtok_r(copy, "/", &state); parent >= 0 && name != NULL;
+       name = strtok_r(NULL, "/", &state)) {
+    if (!strcmp(name, ".") || !strcmp(name, "..") ||
+        (mkdirat(parent, name, 0755) != 0 && errno != EEXIST)) {
+      close(parent);
+      parent = -1;
+      break;
     }
-    struct dirent *child = NULL;
-    while ((child = readdir(directory)) != NULL) {
-      if (strcmp(child->d_name, ".") == 0 || strcmp(child->d_name, "..") == 0) {
-        continue;
-      }
-      char *child_path = muon_path_join(path, child->d_name);
-      if (child_path == NULL || normalize_runtime_tree(child_path) != 0) {
-        free(child_path);
-        closedir(directory);
-        return -1;
-      }
-      free(child_path);
+    const int child = openat(parent, name, directory_flags);
+    close(parent);
+    struct stat entry;
+    if (child < 0 || fstat(child, &entry) != 0 || !is_protected(&entry)) {
+      if (child >= 0) close(child);
+      parent = -1;
+      break;
     }
-    closedir(directory);
-    if (chown(path, 0, 0) != 0 || chmod(path, 0755) != 0) {
-      muon_print_errno(path);
-      return -1;
-    }
-    return 0;
+    parent = child;
   }
-  if (!S_ISREG(entry.st_mode)) {
-    muon_print_error("muon-runtime-helper: unsupported runtime file type: %s\n",
-                     path);
-    return -1;
-  }
-  const int is_chrome_sandbox =
-      strcmp(path_file_name(path), "chrome-sandbox") == 0;
-  const mode_t mode = is_chrome_sandbox
-                          ? 04755
-                          : ((entry.st_mode & 0111) != 0 ? 0755 : 0644);
-  if (chown(path, 0, 0) != 0 || chmod(path, mode) != 0) {
-    muon_print_errno(path);
+  free(copy);
+  return parent;
+}
+
+// The shared downloader and launcher configuration writer create files by
+// name. A default ACL could override their umask on later writes.
+static int has_no_default_acl(int fd) {
+  return fgetxattr(fd, "system.posix_acl_default", NULL, 0) < 0 &&
+         (errno == ENODATA || errno == ENOTSUP);
+}
+
+static int set_permissions(int fd, const struct stat *entry, mode_t mode) {
+  // Only fresh files created by the helper inside its private workspace can
+  // reach this function. Changing ownership can clear setuid, so do it first.
+  struct stat result;
+  if (entry->st_uid != 0 ||
+      (entry->st_gid != 0 && fchown(fd, 0, 0) != 0) ||
+      fchmod(fd, mode) != 0 || fstat(fd, &result) != 0 ||
+      result.st_uid != 0 || result.st_gid != 0 ||
+      (result.st_mode & 07777) != mode ||
+      (S_ISREG(result.st_mode) && result.st_nlink != 1)) {
     return -1;
   }
   return 0;
+}
+
+static int finalize_file(int parent, const char *name,
+                         const char *sandbox_sha256) {
+  const int fd = openat(parent, name,
+                        O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+  if (fd < 0) return -1;
+  int result = -1;
+  struct stat entry;
+  if (fstat(fd, &entry) != 0 || !S_ISREG(entry.st_mode) ||
+      entry.st_nlink != 1) goto cleanup;
+  mode_t mode = (entry.st_mode & 0111) != 0 ? 0755 : 0644;
+  if (sandbox_sha256 != NULL) {
+    char actual[SHA256_DIGEST_STRING_LENGTH];
+    if (mode != 0755 || entry.st_size == 0 ||
+        muon_sha256_fd_hex(fd, actual) != 0 ||
+        strcmp(actual, sandbox_sha256) != 0) goto cleanup;
+    mode = 04755;
+  }
+  result = set_permissions(fd, &entry, mode);
+cleanup:
+  close(fd);
+  return result;
+}
+
+typedef struct {
+  int reusable;
+  char sandbox_sha256[SHA256_DIGEST_STRING_LENGTH];
+} InstalledRuntime;
+
+static int inspect_installed_file(int parent, const char *name,
+                                  const struct stat *entry, int sandbox,
+                                  InstalledRuntime *installed) {
+  const mode_t mode = entry->st_mode & 07777;
+  if (entry->st_gid != 0 ||
+      (sandbox ? mode != 04755 : (mode != 0644 && mode != 0755))) {
+    installed->reusable = 0;
+    return 0;
+  }
+  if (!sandbox) return 0;
+  const int fd = openat(parent, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+  if (fd < 0) return -1;
+  const int result = muon_sha256_fd_hex(fd, installed->sandbox_sha256);
+  close(fd);
+  return result;
+}
+
+// Takes ownership of fd. Existing trees are only inspected; only a newly
+// extracted tree with a known CEF digest may have its permissions changed.
+static int visit_system_tree(int fd, const char *sandbox_sha256,
+                             InstalledRuntime *installed, int top) {
+  const int installing = sandbox_sha256 != NULL;
+  int need_sandbox = installing && top;
+  struct stat directory;
+  if (fstat(fd, &directory) != 0 || !S_ISDIR(directory.st_mode) ||
+      (!installing && !is_protected(&directory)) || !has_no_default_acl(fd)) {
+    close(fd);
+    return -1;
+  }
+  if (installed && (directory.st_gid != 0 ||
+                    (directory.st_mode & 07777) != 0755)) {
+    installed->reusable = 0;
+  }
+  DIR *dir = fdopendir(fd);
+  if (dir == NULL) {
+    close(fd);
+    return -1;
+  }
+  int result = -1;
+  for (;;) {
+    errno = 0;
+    const struct dirent *child = readdir(dir);
+    if (child == NULL) {
+      if (errno == 0 && !need_sandbox) {
+        result = installing ? set_permissions(fd, &directory, 0755) : 0;
+      }
+      break;
+    }
+    const char *name = child->d_name;
+    if (!strcmp(name, ".") || !strcmp(name, "..")) continue;
+    struct stat entry;
+    if (fstatat(fd, name, &entry, AT_SYMLINK_NOFOLLOW) != 0 ||
+        (!installing && !is_protected(&entry))) break;
+    const int sandbox = top && strcmp(name, "chrome-sandbox") == 0;
+    if (S_ISDIR(entry.st_mode)) {
+      const int subdir = openat(fd, name, directory_flags);
+      if (subdir < 0 ||
+          visit_system_tree(subdir, sandbox_sha256, installed, 0) != 0) break;
+    } else if (!S_ISREG(entry.st_mode) || entry.st_nlink != 1) {
+      break;
+    } else if (installing) {
+      if (finalize_file(fd, name, sandbox ? sandbox_sha256 : NULL) != 0) break;
+      if (sandbox) need_sandbox = 0;
+    } else if (installed &&
+               inspect_installed_file(fd, name, &entry, sandbox, installed) != 0) {
+      break;
+    }
+    // A replaced name invalidates the entire staging operation.
+    struct stat current;
+    if (installing &&
+        (fstatat(fd, name, &current, AT_SYMLINK_NOFOLLOW) != 0 ||
+         current.st_dev != entry.st_dev || current.st_ino != entry.st_ino)) break;
+  }
+  return closedir(dir) == 0 ? result : -1;
+}
+
+static int finalize_system_runtime(const char *path, const char *sandbox_sha256) {
+  const int fd = open(path, directory_flags);
+  return fd < 0 ? -1 : visit_system_tree(fd, sandbox_sha256, NULL, 1);
+}
+
+static int publish_system_runtime(const char *directory, const char *runtime,
+                                   int config_only) {
+  const char *name = config_only ? MUON_LAUNCHER_CONFIG_FILE_NAME
+                                 : ".muon-runtime-ready.json";
+  const int fd = open(directory, directory_flags);
+  if (fd < 0) return -1;
+  const int result = finalize_file(fd, name, NULL);
+  close(fd);
+  if (result != 0) return -1;
+  if (config_only) {
+    char *source = muon_path_join(directory, name);
+    char *destination = muon_path_join(runtime, name);
+    char *content = source ? muon_read_text_file(source) : NULL;
+    const int updated = content != NULL && destination != NULL &&
+        (muon_ready_file_matches(destination, content) ||
+         muon_atomic_replace(source, destination) == 0);
+    free(content);
+    free(source);
+    free(destination);
+    return updated ? 0 : -1;
+  }
+  // On update the old tree moves into the private workspace. Never delete
+  // the live tree first, even if the filesystem cannot exchange directories.
+  const unsigned int flags = muon_path_exists(runtime) ? RENAME_EXCHANGE
+                                                       : RENAME_NOREPLACE;
+  if (renameat2(AT_FDCWD, directory, AT_FDCWD, runtime, flags) != 0) {
+    muon_print_errno(runtime);
+    return -1;
+  }
+  return 0;
+}
+
+// Different applications can use the same cache. Lock a private inode across
+// validation, download, extraction and publication, including cache hits.
+static int lock_cache(int cache) {
+  const int fd = openat(cache, ".muon-prepare.lock",
+                        O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK,
+                        0600);
+  if (fd < 0) return -1;
+  struct stat entry;
+  if (fstat(fd, &entry) != 0 || !S_ISREG(entry.st_mode) ||
+      !is_protected(&entry) || entry.st_nlink != 1 ||
+      (entry.st_mode & 0077) != 0 || flock(fd, LOCK_EX) != 0) {
+    close(fd);
+    return -1;
+  }
+  return fd;
+}
+
+static int prepare_system_runtime(const MuonRuntimeHelperPlan *plan) {
+  char *parent = muon_parent_directory(plan->system_runtime_dir);
+  if (parent == NULL) return -1;
+  int result = -1;
+  int target = -1;
+  char *workspace = NULL;
+  const int cache = open_system_directory(plan->cache_dir);
+  const int lock = cache < 0 ? -1 : lock_cache(cache);
+  if (lock < 0) {
+    if (cache >= 0) close(cache);
+    goto cleanup;
+  }
+  if (visit_system_tree(cache, NULL, NULL, 1) != 0) goto cleanup;
+  target = open_system_directory(parent);
+  if (target < 0) goto cleanup;
+  // Unlike private staging, the published runtime must be reachable with
+  // the launcher's real credentials, including through all parent directories.
+  if (access(parent, X_OK) != 0) {
+    muon_print_errno(parent);
+    goto cleanup;
+  }
+  const int current = openat(target, "runtime", directory_flags);
+  InstalledRuntime installed = {.reusable = 1};
+  if (current < 0 ? errno != ENOENT
+                  : visit_system_tree(current, NULL, &installed, 1) != 0) {
+    goto cleanup;
+  }
+
+  workspace = muon_path_join(parent, ".muon-prepare-XXXXXX");
+  if (workspace == NULL || mkdtemp(workspace) == NULL) goto cleanup;
+  // Archive modes are restored during extraction. Keep the enclosing
+  // directory private even after all payload files have their final modes.
+  const int fd = open(workspace, directory_flags);
+  struct stat entry;
+  if (fd >= 0 && fstat(fd, &entry) == 0 && entry.st_uid == 0 &&
+      (entry.st_mode & 0777) == 0700 &&
+      (has_no_default_acl(fd) ||
+       fremovexattr(fd, "system.posix_acl_default") == 0)) {
+    const MuonSystemStage stage = {
+        .workspace = workspace,
+        .installed_sandbox_sha256 =
+            installed.reusable && installed.sandbox_sha256[0]
+                ? installed.sandbox_sha256 : NULL,
+        .finalize = finalize_system_runtime,
+        .publish = publish_system_runtime};
+    result = muon_prepare_system_runtime(plan->source_runtime_dir,
+                                         plan->system_runtime_dir, plan->target,
+                                         plan->cache_dir, &stage);
+  }
+  if (fd >= 0) close(fd);
+  // An exchange cannot be rolled back after partially deleting the old
+  // tree. Keep the successful publication and report leftover private files.
+  if (muon_remove_recursive(workspace) != 0) {
+    muon_print_error("muon-runtime-helper: cleanup failed for %s.\n", workspace);
+  }
+cleanup:
+  if (result != 0) {
+    muon_print_error("muon-runtime-helper: cannot safely prepare %s with cache %s.\n",
+                     plan->system_runtime_dir, plan->cache_dir);
+  }
+  if (target >= 0) close(target);
+  if (lock >= 0) close(lock);
+  free(workspace);
+  free(parent);
+  return result;
 }
 
 static char *get_helper_path(const char *argv0) {
@@ -309,12 +552,7 @@ int main(int argc, char **argv) {
     free(helper_path);
     return 1;
   }
-  const int prepare_result = muon_prepare_staged_with_progress(
-      plan.source_runtime_dir, plan.system_runtime_dir, plan.target,
-      plan.cache_dir, 0, 0, NULL, NULL);
-  const int normalize_result =
-      prepare_result == 0 ? normalize_runtime_tree(plan.system_runtime_dir) : -1;
-  const int result = prepare_result == 0 && normalize_result == 0 ? 0 : 1;
+  const int result = prepare_system_runtime(&plan) == 0 ? 0 : 1;
   helper_plan_free(&plan);
   free(helper_path);
   return result;

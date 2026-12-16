@@ -54,6 +54,7 @@ typedef struct {
   char *muon_path;
   char *cef_path;
   char *stage_dir;
+  const MuonSystemStage *system_stage;
   char *output_dir;
   char *target;
   char *cef_version;
@@ -469,7 +470,8 @@ static char *sanitize_key(const char *value) {
 
 static int extract_archive(
     const char *archive_path, const char *destination, size_t *file_count,
-    MuonPrepareProgressCallback progress_callback, void *progress_user_data) {
+    MuonPrepareProgressCallback progress_callback, void *progress_user_data,
+    char *sandbox_sha256) {
   if (muon_ensure_directory(destination) != 0) {
     return -1;
   }
@@ -501,7 +503,18 @@ static int extract_archive(
   const int has_release = muon_path_exists(release_path);
   const int has_resources = muon_path_exists(resource_path);
   int result = 0;
-  if (has_release || has_resources) {
+  if (sandbox_sha256 != NULL) {
+    // Record the verified CEF executable before merging Release, Resources
+    // and the application payload. Only those bytes may become setuid.
+    char *sandbox = muon_path_join(
+        has_release || has_resources ? release_path : temporary_directory,
+        "chrome-sandbox");
+    if (sandbox == NULL || muon_sha256_file_hex(sandbox, sandbox_sha256) != 0) {
+      result = -1;
+    }
+    free(sandbox);
+  }
+  if (result == 0 && (has_release || has_resources)) {
     if (has_release) {
       result = muon_copy_directory_contents_progress(
           release_path, destination, file_count, progress_callback,
@@ -514,7 +527,7 @@ static int extract_archive(
           progress_user_data, MUON_PREPARE_PROGRESS_PHASE_INSTALLING,
           "Installing CEF runtime...");
     }
-  } else {
+  } else if (result == 0) {
     result = muon_copy_directory_contents_progress(
         temporary_directory, destination, file_count, progress_callback,
         progress_user_data, MUON_PREPARE_PROGRESS_PHASE_INSTALLING,
@@ -1439,12 +1452,18 @@ static int begin_in_place_prepare_runtime_transaction(
 
 static char *create_runtime_ready_content(const char *muon_fingerprint,
                                           const char *cef_fingerprint,
-                                          const char *node_fingerprint) {
-  const int size = snprintf(
-      NULL, 0,
+                                          const char *node_fingerprint,
+                                          const char *sandbox_sha256) {
+  // A legacy marker never authorizes reuse by the system helper. Keep the
+  // existing marker byte-for-byte for user and portable installations.
+  const char *format =
       "{\"ready\":true,\"muonFingerprint\":\"%s\","
-      "\"cefFingerprint\":\"%s\",\"nodeFingerprint\":\"%s\"}\n",
-      muon_fingerprint, cef_fingerprint, node_fingerprint);
+      "\"cefFingerprint\":\"%s\",\"nodeFingerprint\":\"%s\"%s%s%s}\n";
+  const char *key = sandbox_sha256 ? ",\"systemSandboxSha256\":\"" : "";
+  const char *digest = sandbox_sha256 ? sandbox_sha256 : "";
+  const char *end = sandbox_sha256 ? "\"" : "";
+  const int size = snprintf(NULL, 0, format, muon_fingerprint, cef_fingerprint,
+                            node_fingerprint, key, digest, end);
   if (size < 0) {
     return NULL;
   }
@@ -1452,10 +1471,8 @@ static char *create_runtime_ready_content(const char *muon_fingerprint,
   if (result == NULL) {
     return NULL;
   }
-  snprintf(result, (size_t)size + 1,
-           "{\"ready\":true,\"muonFingerprint\":\"%s\","
-           "\"cefFingerprint\":\"%s\",\"nodeFingerprint\":\"%s\"}\n",
-           muon_fingerprint, cef_fingerprint, node_fingerprint);
+  snprintf(result, (size_t)size + 1, format, muon_fingerprint, cef_fingerprint,
+           node_fingerprint, key, digest, end);
   return result;
 }
 
@@ -1477,8 +1494,11 @@ static int prepare_staging_locked(
   if (node_fingerprint == NULL) {
     return -1;
   }
+  const MuonSystemStage *system_stage = options->system_stage;
+  const char *installed_sandbox =
+      system_stage ? system_stage->installed_sandbox_sha256 : NULL;
   char *ready_content = create_runtime_ready_content(
-      muon_fingerprint, cef_fingerprint, node_fingerprint);
+      muon_fingerprint, cef_fingerprint, node_fingerprint, installed_sandbox);
   char *ready_path =
       muon_path_join(options->stage_dir, ".muon-runtime-ready.json");
   char *temporary_directory = NULL;
@@ -1486,23 +1506,30 @@ static int prepare_staging_locked(
   int temporary_published = 0;
   int prepare_result = -1;
   if (ready_content == NULL || ready_path == NULL ||
-      transaction == NULL || !transaction->acquired) {
+      (system_stage == NULL && !transaction->acquired)) {
     goto cleanup;
   }
   if (ensure_muon_gitignore_entry(options->stage_dir) != 0) {
     goto cleanup;
   }
-  if (!options->force && muon_path_exists(ready_path) &&
+  if (!options->force && (!system_stage || installed_sandbox) &&
+      muon_path_exists(ready_path) &&
       muon_ready_file_matches(ready_path, ready_content)) {
-    if (save_launcher_config_to_directory(options, options->stage_dir) != 0) {
+    const char *config_dir =
+        system_stage ? system_stage->workspace : options->stage_dir;
+    if (save_launcher_config_to_directory(options, config_dir) != 0 ||
+        (system_stage &&
+         system_stage->publish(config_dir, options->stage_dir, 1) != 0)) {
       goto cleanup;
     }
     prepare_result = set_prepare_result(
         result, options->stage_dir, options->muon_path, cef_path, 1);
     goto cleanup;
   }
-  temporary_directory = muon_create_temporary_path(
-      transaction->parent, transaction->raw_key);
+  temporary_directory =
+      system_stage ? muon_path_join(system_stage->workspace, "runtime")
+                   : muon_create_temporary_path(transaction->parent,
+                                                transaction->raw_key);
   temporary_ready =
       temporary_directory == NULL
           ? NULL
@@ -1523,10 +1550,12 @@ static int prepare_staging_locked(
   }
   muon_log_message("muon files copied to staging: files=%llu",
                    (unsigned long long)muon_file_count);
+  char sandbox_sha256[SHA256_DIGEST_STRING_LENGTH] = {0};
   if ((cef_is_archive
            ? extract_archive(cef_path, temporary_directory, &cef_file_count,
                              get_prepare_progress_callback(options),
-                             get_prepare_progress_user_data(options))
+                             get_prepare_progress_user_data(options),
+                             system_stage ? sandbox_sha256 : NULL)
            : copy_cef_source(cef_path, temporary_directory, &cef_file_count,
                              get_prepare_progress_callback(options),
                              get_prepare_progress_user_data(options))) != 0) {
@@ -1548,24 +1577,45 @@ static int prepare_staging_locked(
                      node_artifact->version,
                      (unsigned long long)node_file_count);
   }
-  if (save_launcher_config_to_directory(options, temporary_directory) != 0 ||
+  if (save_launcher_config_to_directory(options, temporary_directory) != 0) {
+    goto cleanup;
+  }
+  if (system_stage) {
+    if (system_stage->finalize(temporary_directory, sandbox_sha256) != 0) {
+      goto cleanup;
+    }
+    free(ready_content);
+    ready_content = create_runtime_ready_content(
+        muon_fingerprint, cef_fingerprint, node_fingerprint, sandbox_sha256);
+  }
+  if (ready_content == NULL ||
       muon_write_text_file(temporary_ready, ready_content) != 0) {
     goto cleanup;
   }
   prepare_report_progress(options, MUON_PREPARE_PROGRESS_PHASE_FINALIZING,
                           "Starting muon...", 0, 0, 0);
-  if (muon_path_exists(options->stage_dir) &&
-      muon_remove_recursive(options->stage_dir) != 0) {
-    goto cleanup;
-  }
-  if (muon_rename(temporary_directory, options->stage_dir) != 0) {
-    muon_print_errno(options->stage_dir);
-    goto cleanup;
+  if (system_stage) {
+    // Allocate the result before committing. The old runtime must remain in
+    // place on any failure up to and including the atomic exchange.
+    if (set_prepare_result(result, options->stage_dir, options->muon_path,
+                           cef_path, 0) != 0 ||
+        system_stage->publish(temporary_directory, options->stage_dir, 0) != 0) {
+      goto cleanup;
+    }
+    prepare_result = 0;
+  } else {
+    if (muon_path_exists(options->stage_dir) &&
+        muon_remove_recursive(options->stage_dir) != 0) {
+      goto cleanup;
+    }
+    if (muon_rename(temporary_directory, options->stage_dir) != 0) {
+      muon_print_errno(options->stage_dir);
+      goto cleanup;
+    }
+    prepare_result = set_prepare_result(result, options->stage_dir,
+                                        options->muon_path, cef_path, 0);
   }
   temporary_published = 1;
-  prepare_result =
-      set_prepare_result(result, options->stage_dir, options->muon_path,
-                         cef_path, 0);
 
 cleanup:
   if (!temporary_published) {
@@ -1594,7 +1644,7 @@ static int prepare_runtime_in_place_locked(
     return -1;
   }
   char *ready_content = create_runtime_ready_content(
-      kEmptyFingerprint, cef_fingerprint, node_fingerprint);
+      kEmptyFingerprint, cef_fingerprint, node_fingerprint, NULL);
   char *ready_path =
       muon_path_join(options->muon_path, ".muon-runtime-ready.json");
   if (ready_content == NULL || ready_path == NULL) {
@@ -1623,7 +1673,7 @@ static int prepare_runtime_in_place_locked(
   if ((cef_is_archive
            ? extract_archive(cef_path, options->muon_path, &cef_file_count,
                              get_prepare_progress_callback(options),
-                             get_prepare_progress_user_data(options))
+                             get_prepare_progress_user_data(options), NULL)
            : copy_cef_source(cef_path, options->muon_path,
                              &cef_file_count,
                              get_prepare_progress_callback(options),
@@ -1694,7 +1744,10 @@ static int prepare_staged_runtime_transaction(
     NodePrepareTask *node_task, PrepareResult *result) {
   PrepareRuntimeTransaction transaction = {0};
   int prepare_result = -1;
-  if (begin_staged_prepare_runtime_transaction(options, &transaction) != 0) {
+  // The system helper already holds the lock covering the shared cache and
+  // its runtime. Do not create a second, user-mode lock in the public parent.
+  if (options->system_stage == NULL &&
+      begin_staged_prepare_runtime_transaction(options, &transaction) != 0) {
     return -1;
   }
   if (configure_staged_launcher_state(options) != 0) {
@@ -2090,10 +2143,11 @@ int muon_prepare_in_place(const char *muon_path, const char *target,
                                              force, quiet, NULL, NULL);
 }
 
-int muon_prepare_staged_with_progress(
+static int prepare_staged(
     const char *muon_path, const char *stage_dir, const char *target,
     const char *cache_dir, int force, int quiet,
-    MuonPrepareProgressCallback progress_callback, void *progress_user_data) {
+    MuonPrepareProgressCallback progress_callback, void *progress_user_data,
+    const MuonSystemStage *system_stage) {
   setvbuf(stderr, NULL, _IONBF, 0);
   muon_set_quiet(0);
   PrepareOptions options = {0};
@@ -2103,6 +2157,7 @@ int muon_prepare_staged_with_progress(
   int exit_code = 1;
   options.muon_path = muon_duplicate_path_string(muon_path);
   options.stage_dir = muon_duplicate_path_string(stage_dir);
+  options.system_stage = system_stage;
   options.target =
       target == NULL || target[0] == '\0'
           ? muon_duplicate_string(MUON_PREPARE_TARGET_NAME)
@@ -2172,6 +2227,20 @@ cleanup_paths:
   muon_prepare_free_node_runtime_requirement(
       &options.node_runtime_requirement);
   return exit_code;
+}
+
+int muon_prepare_staged_with_progress(
+    const char *muon_path, const char *stage_dir, const char *target,
+    const char *cache_dir, int force, int quiet,
+    MuonPrepareProgressCallback progress_callback, void *progress_user_data) {
+  return prepare_staged(muon_path, stage_dir, target, cache_dir, force, quiet,
+                        progress_callback, progress_user_data, NULL);
+}
+
+int muon_prepare_system_runtime(const char *source, const char *runtime,
+                                const char *target, const char *cache,
+                                const MuonSystemStage *stage) {
+  return prepare_staged(source, runtime, target, cache, 0, 0, NULL, NULL, stage);
 }
 
 static int run_runtime_command(int argc, char **argv, int start_index) {

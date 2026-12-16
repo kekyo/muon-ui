@@ -61,3 +61,5 @@ runtimeとprofileのためにユーザーステートディレクトリは使用
 通常のLinux debパッケージも、上記の通常インストーラーと同じユーザーステートディレクトリのruntimeを使用します。
 `muon pack --type deb --linux-sandbox=setuid`で生成したdebパッケージだけは例外で、root所有のprivileged helperがsystem runtimeへCEFと必要なNode.jsランタイムを準備します。
 このsystem runtimeの配置には管理者権限が必要ですが、その代わりLinuxのCEFで必要となる`cef-sandbox`が完全に有効化されます。
+
+Muon 0.10.0 から 0.41.0 までのいずれかで setuid 方式の deb を配布した場合は、修正版の `muon-runtime-helper` を含む Muon で deb を作り直し、利用者にパッケージの更新を案内してください。CEF の自動更新では、deb に同梱した `muon-runtime-helper` は更新されません。更新後の初回起動時にシステム用のランタイムを再構築するため、通常より起動に時間がかかることがあります。

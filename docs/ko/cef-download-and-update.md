@@ -59,3 +59,5 @@ CEF 프로파일은 동일한 애플리케이션 상태 경로의 `profile/`에 
 일반적인 Linux deb 패키지도, 위에서 언급된 일반적인 설치 프로그램과 마찬가지로, 동일한 사용자 상태 디렉터리인 ‘runtime’를 사용합니다.
 `muon pack --type deb --linux-sandbox=setuid`에서 생성된 deb 패키지는 예외입니다. root 계정이 가지고 있는 권한을 가진 도구가 system runtime 환경에 CEF와 필요한 Node.js 런타임 환경을 준비해 줍니다.
 system runtime의 설정에는 관리자 권한이 필요합니다. 하지만 그 대신, Linux에서 필요한 `cef-sandbox`가 완전히 활성화됩니다.
+
+Muon 0.10.0부터 0.41.0까지의 버전으로 만든 setuid 방식의 deb 패키지를 배포했다면 수정된 `muon-runtime-helper`가 포함된 Muon으로 패키지를 다시 만들고 사용자에게 설치된 패키지를 업데이트하도록 안내하세요. CEF를 자동으로 업데이트해도 deb에 포함된 `muon-runtime-helper`는 업데이트되지 않습니다. 패키지를 업데이트한 뒤 처음 실행할 때는 Muon이 시스템 런타임을 다시 구성하므로 평소보다 시간이 더 걸릴 수 있습니다.

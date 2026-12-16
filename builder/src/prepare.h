@@ -83,4 +83,29 @@ int muon_prepare_staged_with_progress(
     const char *cache_dir, int force, int quiet,
     MuonPrepareProgressCallback progress_callback, void *progress_user_data);
 
+/** Private staging area owned by the privileged Linux helper. */
+typedef struct {
+  /** Newly created, inaccessible to other users, on the runtime filesystem. */
+  const char *workspace;
+  /** Digest of the installed sandbox, or NULL when a rebuild is required. */
+  const char *installed_sandbox_sha256;
+  /** Set and check permissions before publication. Return zero on success. */
+  int (*finalize)(const char *directory, const char *sandbox_sha256);
+  /** Publish a complete tree or just the updated launcher configuration. */
+  int (*publish)(const char *directory, const char *runtime, int config_only);
+} MuonSystemStage;
+
+/**
+ * Prepares an installed system runtime while the helper holds the cache lock.
+ * @param source Installed application directory.
+ * @param runtime Validated system runtime destination.
+ * @param target Linux target embedded in the helper.
+ * @param cache Validated shared download directory.
+ * @param stage Private staging area, valid until the call returns.
+ * @return Zero on success, nonzero on failure.
+ */
+int muon_prepare_system_runtime(const char *source, const char *runtime,
+                                const char *target, const char *cache,
+                                const MuonSystemStage *stage);
+
 #endif

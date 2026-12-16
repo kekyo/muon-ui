@@ -128,21 +128,6 @@ char *muon_parent_directory(const char *path) {
   return muon_substring(path, (size_t)(slash - path));
 }
 
-int muon_prepare_staged_with_progress(
-    const char *muon_path, const char *stage_dir, const char *target,
-    const char *cache_dir, int force, int quiet,
-    MuonPrepareProgressCallback progress_callback, void *progress_user_data) {
-  (void)muon_path;
-  (void)stage_dir;
-  (void)target;
-  (void)cache_dir;
-  (void)force;
-  (void)quiet;
-  (void)progress_callback;
-  (void)progress_user_data;
-  return 1;
-}
-
 static int expect_string(const char *name, const char *actual,
                          const char *expected) {
   if (actual != NULL && strcmp(actual, expected) == 0) {
@@ -193,7 +178,8 @@ int main(int argc, char **argv) {
 }
 HARNESS_EOF
 
-gcc -std=c99 -Wall -Wextra -pedantic \
+# Link only the path validation code. The system test exercises real staging.
+gcc -std=c99 -Wall -Wextra -pedantic -D_GNU_SOURCE -ffunction-sections -Wl,--gc-sections \
   -I"${SCRIPT_DIR}/src" \
   -I"${SCRIPT_DIR}/../deps/sha2" \
   -I"${SCRIPT_DIR}/.deps/src/yyjson-0.12.0/src" \

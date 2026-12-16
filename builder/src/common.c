@@ -478,7 +478,11 @@ static MuonSSize muon_write(int descriptor, const void *buffer, size_t size) {
 }
 
 #else
-static int muon_access(const char *path, int mode) { return access(path, mode); }
+static int muon_access(const char *path, int mode) {
+  // A setuid helper's real UID cannot traverse its private staging directory.
+  // Match the effective credentials used by the subsequent file operations.
+  return faccessat(AT_FDCWD, path, mode, AT_EACCESS);
+}
 
 int muon_chmod(const char *path, int mode) { return chmod(path, mode); }
 
@@ -1399,21 +1403,14 @@ void muon_sha256_digest_to_hex(
   output[SHA256_DIGEST_STRING_LENGTH - 1] = '\0';
 }
 
-static int muon_sha256_file_digest(
-    const char *path, uint8_t digest[SHA256_DIGEST_LENGTH]) {
-  const int input = muon_open(path, MUON_OPEN_READ_FLAGS, 0);
-  if (input < 0) {
-    muon_print_errno(path);
-    return -1;
-  }
+static int sha256_fd_digest(int input, uint8_t digest[SHA256_DIGEST_LENGTH]) {
   SHA256_CTX context;
   SHA256_Init(&context);
   uint8_t buffer[64 * 1024];
   for (;;) {
     const MuonSSize read_size = muon_read(input, buffer, sizeof(buffer));
     if (read_size < 0) {
-      muon_print_errno(path);
-      muon_close(input);
+      if (errno == EINTR) continue;
       return -1;
     }
     if (read_size == 0) {
@@ -1421,11 +1418,30 @@ static int muon_sha256_file_digest(
     }
     muon_sha256_update_bytes(&context, buffer, (size_t)read_size);
   }
+  SHA256_Final(digest, &context);
+  return 0;
+}
+
+static int muon_sha256_file_digest(
+    const char *path, uint8_t digest[SHA256_DIGEST_LENGTH]) {
+  const int input = muon_open(path, MUON_OPEN_READ_FLAGS, 0);
+  if (input < 0) {
+    muon_print_errno(path);
+    return -1;
+  }
+  const int result = sha256_fd_digest(input, digest);
+  if (result != 0) muon_print_errno(path);
   if (muon_close(input) != 0) {
     muon_print_errno(path);
     return -1;
   }
-  SHA256_Final(digest, &context);
+  return result;
+}
+
+int muon_sha256_fd_hex(int input, char output[SHA256_DIGEST_STRING_LENGTH]) {
+  uint8_t digest[SHA256_DIGEST_LENGTH];
+  if (sha256_fd_digest(input, digest) != 0) return -1;
+  muon_sha256_digest_to_hex(digest, output);
   return 0;
 }
 

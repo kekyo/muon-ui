@@ -221,6 +221,9 @@ Under MIT.
 
 ## History
 
+- 0.42.0
+  - Linux deb packages built with `--linux-sandbox=setuid` now include a fix for a race condition that could cause `muon-runtime-helper` to change permissions on the wrong file at startup. Failed runtime updates now leave the previous runtime intact.
+  - If you distributed a setuid deb built with Muon 0.10.0 through 0.41.0, rebuild it with Muon 0.42.0 and ask users to update the package. Automatic CEF updates do not replace the bundled `muon-runtime-helper`. [Runtime update guide](./docs/en/cef-download-and-update.md)
 - 0.41.0
   - Updated `cardio`, the native asynchronous I/O library. If your prebuilt plugins or native services use `cardio`, rebuild them with `muon-plugin-sdk` 0.41.0 or install packages built with that SDK. [Plugin SDK guide](./docs/en/muon-plugin-sdk.md#select-targets)
   - Translated the README and 25 guides into eight more languages. The `muon-plugin-sdk` npm package now includes translated READMEs for the SDK and its examples.

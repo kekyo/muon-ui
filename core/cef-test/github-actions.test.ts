@@ -58,12 +58,8 @@ describe("GitHub Actions CI", () => {
       "push",
       "workflow_dispatch",
     ]);
-    expect(
-      requireSequence(
-        requireMapping(triggers.push, "Push trigger").branches,
-        "Push branches",
-      ).sort(),
-    ).toEqual(["develop", "main"]);
+    // An unfiltered push runs CI for every branch and tag.
+    expect(triggers.push ?? {}).toEqual({});
     expect(workflow.permissions).toEqual({ contents: "read" });
 
     const jobs = requireMapping(workflow.jobs, "Workflow jobs");

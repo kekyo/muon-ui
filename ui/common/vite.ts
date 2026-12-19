@@ -783,6 +783,30 @@ const muon = (options: MuonVitePluginOptions = {}): Plugin => {
       }
       return source;
     },
+    transformIndexHtml: {
+      order: "pre",
+      handler: (_html, context) => {
+        if (
+          !context.server ||
+          !closeAndroid ||
+          context.server.config.server.hmr === false
+        )
+          return;
+        // Acknowledgements come from the running WebView, after Vite applies
+        // an update. A server-side file change alone does not imply delivery.
+        return [
+          {
+            tag: "script",
+            attrs: { type: "module" },
+            injectTo: "head",
+            children: `if (import.meta.hot && navigator.userAgent.includes("; wv)")) {
+  import.meta.hot.send("muon:android:connected");
+  import.meta.hot.on("vite:afterUpdate", () => import.meta.hot.send("muon:android:updated"));
+}`,
+          },
+        ];
+      },
+    },
     configureServer: async (server) => {
       const args = developmentArguments(process.argv);
       const pluginOptions = args.includes("--no-muon")

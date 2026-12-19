@@ -57,6 +57,15 @@ export const startAndroidDevelopment = async (
     options.dev?.android?.serial,
   );
   logger.info(`muon Android: ${device.model} (${device.serial})`);
+  server.ws.on("muon:android:connected", (_data, client) => {
+    logger.info("muon Android HMR connected");
+    client.socket.once("close", () =>
+      logger.info("muon Android HMR disconnected"),
+    );
+  });
+  server.ws.on("muon:android:updated", () =>
+    logger.info("muon Android HMR updated"),
+  );
   const devicePort = server.config.server.port || 5173;
   const startPage = new URL(`https://localhost:${devicePort}`);
   startPage.pathname = server.config.base;

@@ -8,7 +8,7 @@ import type { Logger } from "vite";
 import type { MuonAndroidApplicationResult } from "./build.ts";
 import { isInstalled } from "./development-cache.ts";
 import { createAndroidDebugger } from "./development-debugger.ts";
-import type { selectAndroidDevice } from "./devices.ts";
+import type { AndroidDevelopmentDevice } from "./devices.ts";
 
 /**
  * Owns one serial's app, reverse mappings, debug socket and reconnect state.
@@ -19,7 +19,7 @@ import type { selectAndroidDevice } from "./devices.ts";
  * @returns Operations for this device only.
  */
 export const createAndroidDevelopmentDevice = (
-  device: Awaited<ReturnType<typeof selectAndroidDevice>>,
+  device: AndroidDevelopmentDevice,
   logger: Logger,
   origin: string,
   debuggerEnabled: boolean,

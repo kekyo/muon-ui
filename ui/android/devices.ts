@@ -62,16 +62,16 @@ const chooseDevice = async (
 };
 
 /**
- * Resolves a device once and scopes all ADB commands to that serial.
+ * Resolves the selected devices and scopes each command runner to its serial.
  * @param sdkPath Validated SDK directory.
  * @param root Application directory.
- * @param serial Optional explicit serial, ahead of ANDROID_SERIAL.
- * @returns A device with a bound command runner.
+ * @param serial Optional explicit serial or list, ahead of ANDROID_SERIAL.
+ * @returns Devices in selection order with bound command runners.
  */
-export const selectAndroidDevice = async (
+export const selectAndroidDevices = async (
   sdkPath: string,
   root: string,
-  serial: string | undefined,
+  serial: string | readonly string[] | undefined,
 ) => {
   const executable = join(sdkPath, "platform-tools", "adb");
   const run = (...args: string[]) =>
@@ -89,13 +89,31 @@ export const selectAndroidDevice = async (
         model: /model:(\S+)/u.exec(row)?.[1]?.replaceAll("_", " ") ?? match[1]!,
       });
   }
-  const device = await chooseDevice(
-    devices,
-    serial ?? process.env.ANDROID_SERIAL,
+  const requested = serial ?? process.env.ANDROID_SERIAL;
+  const serials =
+    typeof requested === "string" || requested === undefined
+      ? [requested]
+      : [...new Set(requested)];
+  if (
+    !serials.length ||
+    serials.some(
+      (id) => id !== undefined && (typeof id !== "string" || !id.trim()),
+    )
+  )
+    throw new Error("dev.android.serial requires at least one device serial.");
+  return await Promise.all(
+    serials.map(async (id) => {
+      const device = await chooseDevice(devices, id);
+      return {
+        ...device,
+        executable,
+        adb: (...args: string[]) => run("-s", device.serial, ...args),
+      };
+    }),
   );
-  return {
-    ...device,
-    executable,
-    adb: (...args: string[]) => run("-s", device.serial, ...args),
-  };
 };
+
+/** One selected Android transport with a serial-bound command runner. */
+export type AndroidDevelopmentDevice = Awaited<
+  ReturnType<typeof selectAndroidDevices>
+>[number];

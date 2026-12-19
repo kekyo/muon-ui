@@ -7,7 +7,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 import type { Logger } from "vite";
-import type { selectAndroidDevice } from "./devices.ts";
+import type { AndroidDevelopmentDevice } from "./devices.ts";
 
 const inspect = "chrome://inspect/#devices";
 const openBrowser = async (url: string) => {
@@ -61,7 +61,7 @@ const frontend = async (port: string, origin: string) => {
  * @returns PID-aware debugger controls and shutdown hook.
  */
 export const createAndroidDebugger = (
-  device: Awaited<ReturnType<typeof selectAndroidDevice>>,
+  device: AndroidDevelopmentDevice,
   logger: Logger,
   origin: string,
   enabled: boolean,

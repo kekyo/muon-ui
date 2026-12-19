@@ -15,7 +15,7 @@ import {
 } from "../common/build-config.ts";
 import { ensureMuonGitignoreEntry } from "../common/gitignore.ts";
 import { buildMuonAndroidTarget, prepareMuonAndroidTarget } from "./target.ts";
-import { selectAndroidDevice } from "./devices.ts";
+import { selectAndroidDevices } from "./devices.ts";
 import { createAndroidDevelopmentDevice } from "./development-device.ts";
 import {
   createMuonDevelopmentServiceWatcher,
@@ -26,6 +26,7 @@ import type { MuonServiceInput } from "../common/service-inputs.ts";
 /**
  * Starts the Android application when Vite starts listening.
  * @param server Development server owning this session.
+ * @param terminal Vite server owning terminal shortcuts for all backends.
  * @param options Plugin configuration.
  * @param runtimePluginConfig Policy of the modules served by this Vite instance.
  * @param nativePluginAccess Android native artifacts resolved by Vite.
@@ -35,6 +36,7 @@ import type { MuonServiceInput } from "../common/service-inputs.ts";
  */
 export const startAndroidDevelopment = async (
   server: ViteDevServer,
+  terminal: ViteDevServer,
   options: MuonVitePluginOptions,
   runtimePluginConfig: MuonRuntimePluginConfig,
   nativePluginAccess: MuonResolvedPluginAccessOptions | undefined,
@@ -60,12 +62,13 @@ export const startAndroidDevelopment = async (
     process.env,
     false,
   );
-  const device = await selectAndroidDevice(
+  const devices = await selectAndroidDevices(
     tools.sdkPath,
     root,
     options.dev?.android?.serial,
   );
-  logger.info(`muon Android: ${device.model} (${device.serial})`);
+  for (const device of devices)
+    logger.info(`muon Android: ${device.model} (${device.serial})`);
   server.ws.on("muon:android:connected", (_data, client) => {
     logger.info("muon Android HMR connected");
     client.socket.once("close", () =>
@@ -78,12 +81,27 @@ export const startAndroidDevelopment = async (
   const devicePort = server.config.server.port || 5173;
   const startPage = new URL(`https://localhost:${devicePort}`);
   startPage.pathname = server.config.base;
-  const session = createAndroidDevelopmentDevice(
-    device,
-    logger,
-    startPage.origin,
-    options.enableDebugger !== false,
+  const sessions = devices.map((device) =>
+    createAndroidDevelopmentDevice(
+      device,
+      logger,
+      startPage.origin,
+      options.enableDebugger !== false,
+    ),
   );
+  const each = async (
+    action: (session: (typeof sessions)[number]) => Promise<void>,
+  ) => {
+    await Promise.all(
+      sessions.map(async (session, index) => {
+        try {
+          await action(session);
+        } catch (error) {
+          report(`${devices[index]!.serial}: ${String(error)}`);
+        }
+      }),
+    );
+  };
   let closed = false;
   let pending: Promise<void> | undefined;
   let checking: Promise<void> | undefined;
@@ -132,7 +150,7 @@ export const startAndroidDevelopment = async (
     if (closed) return;
     try {
       if (!pending) {
-        checking = session.refresh();
+        checking = each((session) => session.refresh());
         await checking;
       }
     } catch (error) {
@@ -146,10 +164,6 @@ export const startAndroidDevelopment = async (
     const address = server.httpServer?.address();
     if (!address || typeof address === "string")
       throw new Error("Android requires a Vite TCP listener.");
-    await session.reverse(devicePort, address.port);
-    const ws = server.config.server.ws;
-    if (ws && server.config.server.hmr !== false && (ws.clientPort || ws.port))
-      await session.reverse(ws.clientPort || ws.port!, ws.port || address.port);
     logger.info("muon Android page: " + startPage.href);
     const settings = { ...build, runtimePluginConfig, nativePluginAccess };
     const observed: MuonServiceInput[] = [];
@@ -186,7 +200,21 @@ export const startAndroidDevelopment = async (
       await watch(observed);
       throw error;
     }
-    if (!closed) await session.deploy(result, force);
+    if (!closed)
+      await each(async (session) => {
+        await session.reverse(devicePort, address.port);
+        const ws = server.config.server.ws;
+        if (
+          ws &&
+          server.config.server.hmr !== false &&
+          (ws.clientPort || ws.port)
+        )
+          await session.reverse(
+            ws.clientPort || ws.port!,
+            ws.port || address.port,
+          );
+        await session.deploy(result, force);
+      });
   };
   const run = async (action: () => Promise<void>) => {
     if (closed) return;
@@ -207,7 +235,7 @@ export const startAndroidDevelopment = async (
     }
   };
   server.httpServer.once("listening", async () => {
-    server.bindCLIShortcuts({
+    terminal.bindCLIShortcuts({
       customShortcuts: [
         ...(options.enableDebugger === false
           ? []
@@ -215,18 +243,22 @@ export const startAndroidDevelopment = async (
               {
                 key: "d",
                 description: "open Android WebView DevTools",
-                action: async () => await run(session.open),
+                action: async () =>
+                  await run(
+                    async () => await each((session) => session.open()),
+                  ),
               },
             ]),
         {
           key: "a",
           description: "restart the Android application",
-          action: async () => await run(session.restart),
+          action: async () =>
+            await run(async () => await each((session) => session.restart())),
         },
         {
           key: "l",
           description: "toggle Android application logcat",
-          action: session.toggle,
+          action: () => sessions.forEach((session) => session.toggle()),
         },
         {
           key: "i",
@@ -247,6 +279,6 @@ export const startAndroidDevelopment = async (
     clearTimeout(reloadTimer);
     await Promise.allSettled([pending, checking]);
     await watcher?.close();
-    await session.close();
+    await each((session) => session.close());
   };
 };

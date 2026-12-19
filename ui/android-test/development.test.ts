@@ -18,8 +18,10 @@ import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import muon, { type MuonVitePluginOptions } from "../common/vite.ts";
 import type { MuonAndroidApplicationInput } from "../android/build.ts";
+import { getMuonVitePluginRuntimeState } from "../common/vite-options.ts";
 
-const { build, adb, prepare } = vi.hoisted(() => ({
+const { build, adb, prepare, desktop } = vi.hoisted(() => ({
+  desktop: vi.fn(),
   prepare: vi.fn(async (_options: { prepareGradle: boolean }) => ({
     sdkPath: "/sdk",
   })),
@@ -41,6 +43,9 @@ const { build, adb, prepare } = vi.hoisted(() => ({
   ),
 }));
 vi.mock("../android/build.ts", () => ({ buildAndroidApplication: build }));
+vi.mock("../cef/vite-internals.ts", () => ({
+  startMuonViteBrowserBridge: desktop,
+}));
 vi.mock("../android/command.ts", () => ({ runAndroidCommand: adb }));
 vi.mock("../android/toolchain.ts", () => ({
   prepareAndroid: prepare,
@@ -49,6 +54,7 @@ vi.mock("../android/toolchain.ts", () => ({
 let root: string;
 let server: ViteDevServer | undefined;
 let keys: CLIShortcut<ViteDevServer>[];
+let servers: ViteDevServer[];
 const start = async (
   options: MuonVitePluginOptions,
   config: InlineConfig = {},
@@ -64,6 +70,7 @@ const start = async (
         name: "shortcuts",
         enforce: "pre",
         configureServer(vite) {
+          servers.push(vite);
           vite.bindCLIShortcuts = (options) => {
             keys = options?.customShortcuts ?? [];
           };
@@ -82,6 +89,7 @@ const start = async (
   return server;
 };
 beforeEach(async () => {
+  servers = [];
   keys = [];
   vi.stubEnv("ANDROID_SERIAL", "pixel");
   root = await mkdtemp(join(tmpdir(), "muon-android-dev-"));
@@ -508,4 +516,81 @@ it("observes native edits made while Gradle is still assembling the APK", async 
     { server: { watch: {} } },
   );
   await expect.poll(() => build.mock.calls.length, { timeout: 4000 }).toBe(2);
+});
+
+it("shares one Android build across selected devices and isolates the CEF and Android module graphs", async () => {
+  await writeFile(
+    join(root, "muon.json"),
+    JSON.stringify({
+      plugin: {
+        mode: "validate",
+        plugins: [
+          {
+            name: "internal",
+            imports: [
+              {
+                sources: ["main.ts"],
+                allow: ["muon.environments.getRuntimeInfo"],
+              },
+            ],
+          },
+        ],
+      },
+    }),
+  );
+  const vite = await start({
+    dev: {
+      targets: ["cef", "android"],
+      android: { serial: ["pixel", "emulator-5554"] },
+    },
+    build: { targets: ["android", "linux-amd64"] },
+  });
+  expect(desktop).toHaveBeenCalledOnce();
+  await expect.poll(() => servers.length, { timeout: 5000 }).toBe(2);
+  const android = servers[1]!;
+  expect(android.moduleGraph).not.toBe(vite.moduleGraph);
+  expect(android.config.server.https).toBeDefined();
+  expect(vite.config.server.https).toBeUndefined();
+  const policy = (v: ViteDevServer) =>
+    getMuonVitePluginRuntimeState(
+      v.config.plugins.find((p) => p.name === "muon"),
+    )!.getRuntimePluginConfig();
+  expect(policy(vite)).not.toEqual(policy(android));
+  const permissions = policy(android);
+  if (permissions?.mode !== "validate")
+    throw new Error("Expected Android validate mode.");
+  await expect
+    .poll(() =>
+      adb.mock.calls
+        .filter(([, args]) => args.includes("start"))
+        .map(([, args]) => args[1])
+        .sort(),
+    )
+    .toEqual(["emulator-5554", "pixel"]);
+  expect(build).toHaveBeenCalledOnce();
+  expect(build.mock.calls[0]![0].pluginAccess).toMatchObject({
+    mode: "validate",
+    capabilities: permissions.capabilities.map(({ id }) =>
+      expect.objectContaining({ id }),
+    ),
+  });
+  expect(android.httpServer!.listening).toBe(true);
+  await vite.close();
+  expect(android.httpServer!.listening).toBe(false);
+});
+it("keeps mixed development on CEF unless Android is selected", async () => {
+  await start({ build: { targets: ["linux-amd64", "android"] } });
+  expect(desktop).toHaveBeenCalledOnce();
+  expect(adb).not.toHaveBeenCalled();
+});
+it("overrides simultaneous development from the command line", async () => {
+  const n = process.argv.push("--", "--muon-target=android");
+  try {
+    await start({ dev: { targets: ["cef", "android"] } });
+    await vi.waitFor(() => expect(build).toHaveBeenCalledOnce());
+    expect(desktop).not.toHaveBeenCalled();
+    expect(servers).toHaveLength(1);
+  } finally {
+    process.argv.splice(n - 2);
+  }
 });

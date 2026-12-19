@@ -46,6 +46,7 @@ import { collectMuonPluginFunctionPathsForAccess } from "../cef/plugin-inspector
 import { resolveMuonCefNotificationFunctionPaths } from "../cef/notifications.js";
 import { collectMuonAndroidPluginAccess } from "../android/plugin-catalog.js";
 import { startMuonViteBrowserBridge } from "../cef/vite-internals.js";
+import { startAndroidDevelopment } from "../android/development.ts";
 import {
   attachMuonVitePluginOptions,
   attachMuonVitePluginRuntimeState,
@@ -81,13 +82,32 @@ interface InternalMuonBuildOptions extends MuonBuildOptions {
 const getErrorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
-const muonViteDisableArgument = "--no-muon";
-const isMuonDisabledByViteArguments = (argv: readonly string[]): boolean => {
+const developmentArguments = (argv: readonly string[]): readonly string[] => {
   const separatorIndex = argv.indexOf("--");
-  return (
-    separatorIndex >= 0 &&
-    argv.slice(separatorIndex + 1).includes(muonViteDisableArgument)
-  );
+  return separatorIndex < 0 ? [] : argv.slice(separatorIndex + 1);
+};
+
+const developmentTarget = (
+  options: MuonVitePluginOptions,
+  args: readonly string[],
+) => {
+  const specified =
+    args
+      .find((arg) => arg.startsWith("--muon-target="))
+      ?.slice("--muon-target=".length) ?? options.dev?.target;
+  if (specified !== undefined) {
+    if (specified !== "android" && specified !== "cef")
+      throw new Error("Expected --muon-target=android or --muon-target=cef.");
+    return specified;
+  }
+  const targets =
+    typeof options.build === "object"
+      ? options.build.targets?.flatMap((value) => value.split(","))
+      : undefined;
+  return targets?.length &&
+    targets.every((target) => target.trim().toLowerCase() === "android")
+    ? "android"
+    : "cef";
 };
 
 /**
@@ -361,6 +381,15 @@ export interface MuonVitePluginAccessOptions extends MuonPluginAccessOptions {
  * Options applied only while the muon Vite development server is running.
  */
 export interface MuonViteDevOptions {
+  /** Application to launch. Android-only builds default to Android, others to host CEF. */
+  readonly target?: "android" | "cef";
+  /** Android development options, ignored when packaging. */
+  readonly android?: {
+    /** ADB device serial. Defaults to ANDROID_SERIAL, then automatic or interactive selection. */
+    readonly serial?: string;
+    /** Development application ID. Defaults to the app's ID followed by .dev. */
+    readonly applicationId?: string;
+  };
   /**
    * Application config values appended to the generated Vite development config.
    *
@@ -487,6 +516,8 @@ const muon = (options: MuonVitePluginOptions = {}): Plugin => {
   let loadedCapabilityRuntimePluginConfig: MuonRuntimePluginConfig | undefined =
     undefined;
   let developmentNativeTarget: MuonPluginTarget | undefined;
+  let launchTarget: "android" | "cef" = "cef";
+  let closeAndroid: (() => Promise<void>) | undefined;
 
   const getRuntimePluginConfig = (): MuonRuntimePluginConfig => {
     const policy = resolveMuonRuntimePluginConfig(
@@ -517,8 +548,14 @@ const muon = (options: MuonVitePluginOptions = {}): Plugin => {
     const normalizedTargets = targets.flatMap((target) =>
       target.split(",").map((part) => part.trim().toLowerCase()),
     );
-    const backend = normalizedTargets.includes("android") ? "android" : "cef";
+    const backend =
+      config.command === "serve"
+        ? launchTarget
+        : normalizedTargets.includes("android")
+          ? "android"
+          : "cef";
     if (
+      config.command === "build" &&
       backend === "android" &&
       normalizedTargets.some((target) => target !== "android")
     ) {
@@ -680,6 +717,11 @@ const muon = (options: MuonVitePluginOptions = {}): Plugin => {
     },
     configResolved: async (config): Promise<void> => {
       resolvedConfig = config;
+      if (config.command === "serve")
+        launchTarget = developmentTarget(
+          options,
+          developmentArguments(process.argv),
+        );
       await refreshPluginAccess(config);
       let serviceProjects: readonly ResolvedMuonNodeProject[] = [];
       try {
@@ -726,18 +768,19 @@ const muon = (options: MuonVitePluginOptions = {}): Plugin => {
       return source;
     },
     configureServer: async (server) => {
-      if (
-        typeof options.build === "object" &&
-        options.build.targets?.includes("android")
-      ) {
-        server.config.logger.info(
-          "Android live preview is unavailable. Run vite build and install the generated APK.",
+      const args = developmentArguments(process.argv);
+      const pluginOptions = args.includes("--no-muon")
+        ? { ...options, open: false }
+        : options;
+      if (launchTarget === "android") {
+        closeAndroid = await startAndroidDevelopment(
+          server,
+          pluginOptions,
+          getRuntimePluginConfig(),
+          resolvedPluginAccess,
         );
         return;
       }
-      const pluginOptions = isMuonDisabledByViteArguments(process.argv)
-        ? { ...options, open: false }
-        : options;
       await startMuonViteBrowserBridge({
         server,
         pluginOptions,
@@ -746,6 +789,9 @@ const muon = (options: MuonVitePluginOptions = {}): Plugin => {
         architecture: process.arch,
         environment: process.env,
       });
+    },
+    closeServer: async () => {
+      await closeAndroid?.();
     },
     closeBundle: async () => {
       if (resolvedConfig === undefined || resolvedConfig.command !== "build") {
@@ -891,7 +937,12 @@ const resolveMuonConfigPathForViteCommand = (
   config: ResolvedConfig,
   options: MuonVitePluginOptions,
 ): string | undefined => {
-  if (config.command !== "build" || typeof options.build !== "object") {
+  if (
+    typeof options.build !== "object" ||
+    (config.command !== "build" &&
+      developmentTarget(options, developmentArguments(process.argv)) !==
+        "android")
+  ) {
     return undefined;
   }
   return options.build.configPath;

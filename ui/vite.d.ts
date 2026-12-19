@@ -385,6 +385,15 @@ export interface MuonVitePluginAccessOptions {
  * Options applied only while the muon Vite development server is running.
  */
 export interface MuonViteDevOptions {
+  /** Application to launch. Android-only builds default to Android, others to host CEF. */
+  readonly target?: "android" | "cef";
+  /** Android development options, ignored when packaging. */
+  readonly android?: {
+    /** ADB device serial. Defaults to ANDROID_SERIAL, then automatic or interactive selection. */
+    readonly serial?: string;
+    /** Development application ID. Defaults to the app's ID followed by .dev. */
+    readonly applicationId?: string;
+  };
   /**
    * Application config values appended to the generated Vite development config.
    *

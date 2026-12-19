@@ -160,6 +160,10 @@ export const buildMuonAndroidTarget = async (input: {
   assets: { sourcePath: string; prefix: string };
   environment: NodeJS.ProcessEnv;
   progress: MuonProgressCallback | undefined;
+  development?: {
+    directory: string;
+    applicationId: string | undefined;
+  };
 }): Promise<MuonAndroidBuildTargetResult> => {
   const { root, options, config, packageJson } = input;
   const resolved = settings(
@@ -255,13 +259,16 @@ export const buildMuonAndroidTarget = async (input: {
     .replace(/^@[^/]+\//u, "")
     .replace(/[^A-Za-z0-9_]/gu, "_")
     .replace(/^[^A-Za-z]/u, "app_")}`;
-  const applicationId = string(
+  const baseId = string(
     options.android?.applicationId ??
       options.appId ??
       android.applicationId ??
       defaultId,
     "android.applicationId",
   );
+  const applicationId = input.development
+    ? (input.development.applicationId ?? baseId + ".dev")
+    : baseId;
   if (
     !/^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/u.test(applicationId)
   )
@@ -452,11 +459,9 @@ export const buildMuonAndroidTarget = async (input: {
   for (const permission of getAndroidServicePermissions(services)) {
     if (!permissions.includes(permission)) permissions.push(permission);
   }
-  const outputPath = resolve(
-    root,
-    options.outputRoot ?? ".",
-    "dist-muon/android",
-  );
+  const outputPath = input.development
+    ? join(input.development.directory, "apk")
+    : resolve(root, options.outputRoot ?? ".", "dist-muon/android");
   input.progress?.({ phase: "build", status: "Building Android APK" });
   let result = await buildAndroidApplication({
     componentsDirectory: join(input.packageDirectory, "android"),
@@ -489,7 +494,9 @@ export const buildMuonAndroidTarget = async (input: {
     plugins,
     services,
     icon,
-    projectDirectory: resolve(root, ".muon/android"),
+    projectDirectory: input.development
+      ? join(input.development.directory, "project")
+      : resolve(root, ".muon/android"),
     outputDirectory: outputPath,
     sdkPath: resolved.sdkPath,
     variant: signing === undefined ? "debug" : "release",

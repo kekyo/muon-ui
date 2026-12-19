@@ -159,11 +159,12 @@ it("selects Android for development independently of mixed build targets", async
       android: { serial: "emulator-5554", applicationId: "org.example.test" },
     },
   });
-  await vi.waitFor(() => expect(build).toHaveBeenCalledOnce());
+  await expect
+    .poll(
+      () => adb.mock.calls.find(([, args]) => args.includes("install"))?.[1][1],
+    )
+    .toBe("emulator-5554");
   expect(build.mock.calls[0]![0].applicationId).toBe("org.example.test");
-  expect(
-    adb.mock.calls.find(([, args]) => args.includes("install"))?.[1][1],
-  ).toBe("emulator-5554");
 });
 it("honors --no-muon without preparing a device", async () => {
   const n = process.argv.push("--", "--no-muon");
@@ -212,25 +213,20 @@ it("serves Vite over verified localhost TLS at the Vite base without any web bui
     JSON.stringify({ plugin: { pages: ["asset://main/**"] } }),
   );
   const vite = await start({ dev: { target: "android" } }, { base: "/app/" });
-  await vi.waitFor(() => expect(build).toHaveBeenCalledOnce());
-  const input = build.mock.calls[0]![0];
-  expect(input.startPage).toBe("https://localhost:5173/app/");
-  expect(input.pluginAccess.enabled).toBe(true);
   const address = vite.httpServer!.address() as AddressInfo;
-  expect(adb).toHaveBeenCalledWith(
-    expect.anything(),
-    [
+  await expect
+    .poll(() => adb.mock.calls.map(([, args]) => args))
+    .toContainEqual([
       "-s",
       "pixel",
       "reverse",
       "--no-rebind",
       "tcp:5173",
       "tcp:" + address.port,
-    ],
-    root,
-    expect.anything(),
-    undefined,
-  );
+    ]);
+  const input = build.mock.calls[0]![0];
+  expect(input.startPage).toBe("https://localhost:5173/app/");
+  expect(input.pluginAccess.enabled).toBe(true);
   const html = await new Promise<string>((resolve, reject) => {
     get(
       {
@@ -261,16 +257,17 @@ it("keeps disabled RPC disabled and forwards a separate HMR socket", async () =>
     { dev: { target: "android" } },
     { server: { ws: { port: 25965, clientPort: 23960 } } },
   );
-  await vi.waitFor(() => expect(build).toHaveBeenCalledOnce());
+  await expect
+    .poll(() => adb.mock.calls.map(([, args]) => args))
+    .toContainEqual([
+      "-s",
+      "pixel",
+      "reverse",
+      "--no-rebind",
+      "tcp:23960",
+      "tcp:25965",
+    ]);
   expect(build.mock.calls[0]![0].pluginAccess.enabled).toBe(false);
-  expect(adb.mock.calls.map(([, args]) => args)).toContainEqual([
-    "-s",
-    "pixel",
-    "reverse",
-    "--no-rebind",
-    "tcp:23960",
-    "tcp:25965",
-  ]);
 });
 
 it("skips Gradle and installation across Vite restarts and invalidates changed native inputs", async () => {

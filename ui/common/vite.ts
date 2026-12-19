@@ -49,6 +49,7 @@ import { startMuonViteBrowserBridge } from "../cef/vite-internals.js";
 import { startAndroidDevelopment } from "../android/development.ts";
 import { androidDevelopmentTls } from "../android/development-tls.ts";
 import { androidDevelopmentResolver } from "../android/development-cache.ts";
+import type { MuonServiceInput } from "./service-inputs.ts";
 import {
   attachMuonVitePluginOptions,
   attachMuonVitePluginRuntimeState,
@@ -521,6 +522,7 @@ const muon = (options: MuonVitePluginOptions = {}): Plugin => {
   let launchTarget: "android" | "cef" = "cef";
   let closeAndroid: (() => Promise<void>) | undefined;
   let developmentCa: string | undefined;
+  let developmentInputs: MuonServiceInput[] = [];
 
   const getRuntimePluginConfig = (): MuonRuntimePluginConfig => {
     const policy = resolveMuonRuntimePluginConfig(
@@ -565,6 +567,7 @@ const muon = (options: MuonVitePluginOptions = {}): Plugin => {
       throw new Error("Build Android and desktop Vite bundles separately.");
     }
     let projectConfigIgnored = false;
+    developmentInputs = [];
     resolvedPluginAccess = await resolveMuonPluginAccessOptions({
       root: config.root,
       configPath: resolveMuonConfigPathForViteCommand(config, options),
@@ -620,6 +623,13 @@ const muon = (options: MuonVitePluginOptions = {}): Plugin => {
         plugins: resolvedPluginAccess.plugins,
         targets: nativeTargets,
         environment: process.env,
+        ...(config.command === "serve" && backend === "android"
+          ? {
+              onInput: (input: MuonServiceInput) => {
+                developmentInputs.push(input);
+              },
+            }
+          : {}),
         ...(sdkPath === undefined ? {} : { androidSdkPath: sdkPath }),
       });
       resolvedPluginAccess.nativeArtifacts = artifacts;
@@ -821,13 +831,19 @@ const muon = (options: MuonVitePluginOptions = {}): Plugin => {
         ? { ...options, open: false }
         : options;
       if (launchTarget === "android") {
-        closeAndroid = await startAndroidDevelopment(
+        const cleanup = await startAndroidDevelopment(
           server,
           pluginOptions,
           getRuntimePluginConfig(),
           resolvedPluginAccess,
           developmentCa,
+          developmentInputs,
         );
+        // Vite can configure the replacement server before closing the old
+        // one, including when the same inline plugin instance is reused.
+        server.httpServer?.once("listening", () => {
+          closeAndroid = cleanup;
+        });
         return;
       }
       await startMuonViteBrowserBridge({
@@ -840,7 +856,9 @@ const muon = (options: MuonVitePluginOptions = {}): Plugin => {
       });
     },
     closeServer: async () => {
-      await closeAndroid?.();
+      const close = closeAndroid;
+      closeAndroid = undefined;
+      await close?.();
     },
     closeBundle: async () => {
       if (resolvedConfig === undefined || resolvedConfig.command !== "build") {

@@ -303,6 +303,8 @@ it("skips Gradle and installation across Vite restarts and invalidates changed n
   await writeFile(join(root, "app.ts"), "export const text = 'updated'");
   adb.mockImplementation(async (_command, args) => {
     if (args[0] === "devices") return "pixel device model:Pixel_6";
+    if (args.includes("pidof")) return "3245";
+    if (args.includes("tcp:0")) return "38501";
     if (args.includes("path")) return "package:/data/app/foobar/base.apk\n";
     if (args.includes("sha256sum"))
       return (
@@ -381,4 +383,129 @@ it("does not forward a debugger when enableDebugger is false", async () => {
   expect(adb.mock.calls.some(([, args]) => args.includes("forward"))).toBe(
     false,
   );
+});
+
+it("waits across disconnection and reattaches to a new PID without overwriting unrelated forwards", async () => {
+  let online = true;
+  let pid = "201";
+  let reverse = "";
+  let forward = "";
+  let disconnected = false;
+  const original = adb.getMockImplementation()!;
+  adb.mockImplementation(async (command, args) => {
+    if (!online) {
+      disconnected = true;
+      throw new Error("device offline");
+    }
+    if (args.includes("pidof")) {
+      if (!pid) throw new Error("not running");
+      return pid;
+    }
+    if (args.includes("reverse")) {
+      if (args.includes("--list")) return reverse;
+      if (args.includes("--no-rebind"))
+        reverse = "usb " + args.slice(-2).join(" ");
+    }
+    if (args.includes("forward")) {
+      if (args.includes("--list")) return forward;
+      if (args.includes("tcp:0")) forward = "pixel tcp:38501 " + args.at(-1);
+    }
+    return await original(command, args);
+  });
+  try {
+    const vite = await start({ dev: { target: "android" } });
+    await expect.poll(() => forward).toContain("_201");
+    pid = "";
+    await expect
+      .poll(
+        () => adb.mock.calls.some(([, args]) => args.includes("--remove")),
+        { timeout: 6000 },
+      )
+      .toBe(true);
+    pid = "321";
+    await expect.poll(() => forward, { timeout: 6000 }).toContain("_321");
+    expect(
+      adb.mock.calls.filter(([, args]) => args.includes("start")),
+    ).toHaveLength(1);
+    online = false;
+    await expect.poll(() => disconnected, { timeout: 6000 }).toBe(true);
+    reverse = "";
+    pid = "427";
+    online = true;
+    await expect.poll(() => forward, { timeout: 6000 }).toContain("_427");
+    expect(reverse).toContain("tcp:5173");
+    expect(build).toHaveBeenCalledOnce();
+    forward = "pixel tcp:38501 localabstract:other";
+    reverse = "usb tcp:5173 tcp:9999";
+    adb.mockClear();
+    await vite.close();
+    expect(adb.mock.calls.some(([, args]) => args.includes("--remove"))).toBe(
+      false,
+    );
+  } finally {
+    adb.mockReset();
+  }
+}, 30000);
+
+it("restarts for project policy and QuickJS source changes while serving the same project", async () => {
+  const path = join(root, "muon.json");
+  const service = join(root, "service.js");
+  await writeFile(service, "export default { name:'one' };");
+  await start({ dev: { target: "android" } }, { server: { watch: {} } });
+  await expect
+    .poll(() => adb.mock.calls.filter(([, args]) => args.includes("start")))
+    .toHaveLength(1);
+  await writeFile(
+    path,
+    JSON.stringify({
+      config: { channel: "new" },
+      services: {
+        worker: {
+          runtime: "quickjs",
+          entry: "service.js",
+          android: {
+            foregroundServiceType: "specialUse",
+            specialUseSubtype: "worker",
+            notification: {
+              channelId: "worker",
+              title: "Worker",
+              text: "Working",
+            },
+          },
+        },
+      },
+    }),
+  );
+  await expect
+    .poll(() => adb.mock.calls.filter(([, args]) => args.includes("start")), {
+      timeout: 5000,
+    })
+    .toHaveLength(2);
+  expect(build.mock.calls[1]![0].values.channel).toBe("new");
+  const initial = build.mock.calls[1]![0].services;
+  await writeFile(service, "export default { name:'two' };");
+  await expect
+    .poll(() => adb.mock.calls.filter(([, args]) => args.includes("start")), {
+      timeout: 5000,
+    })
+    .toHaveLength(3);
+  expect(build.mock.calls[2]![0].services).not.toEqual(initial);
+}, 20000);
+
+it("observes native edits made while Gradle is still assembling the APK", async () => {
+  const path = join(root, "library.jar");
+  await writeFile(path, "first");
+  const assemble = build.getMockImplementation()!;
+  build.mockImplementationOnce(async (input) => {
+    await writeFile(path, "second");
+    return await assemble(input);
+  });
+  await start(
+    {
+      dev: { target: "android" },
+      build: { android: { libraries: ["library.jar"] } },
+    },
+    { server: { watch: {} } },
+  );
+  await expect.poll(() => build.mock.calls.length, { timeout: 4000 }).toBe(2);
 });

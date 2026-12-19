@@ -99,6 +99,7 @@ export default function App(){
       server = await createServer({
         root,
         configFile: false,
+        appType: "mpa",
         cacheDir: join(root, ".vite"),
         customLogger: logger,
         plugins: [
@@ -161,6 +162,18 @@ export default function App(){
         expect(await screen()).toContain("undefined");
         expect(events.join("\n")).toContain("HMR connected");
         await expect.poll(() => events.join("\n")).toContain("HMR updated");
+        await call("browser_evaluate", {
+          function: '() => console.log("Android development console test")',
+        });
+        await expect
+          .poll(() => events.join("\n"), { timeout: 5000 })
+          .toContain("Android development console test");
+        await call("browser_evaluate", {
+          function: '() => { location.href="/missing-page.html"; }',
+        });
+        await expect
+          .poll(() => events.join("\n"), { timeout: 5000 })
+          .toContain("WebView HTTP 404");
       } finally {
         await client.close();
         await mcp.close();

@@ -6,6 +6,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import type { MuonServiceInputObserver } from "../common/service-inputs.ts";
 import {
   createMuonCapabilityModuleResolver,
   type MuonCapabilityOptions,
@@ -66,7 +67,10 @@ export const androidDevelopmentResolver = async (
   return resolver;
 };
 
-const fingerprint = async (input: MuonAndroidApplicationInput) => {
+const fingerprint = async (
+  input: MuonAndroidApplicationInput,
+  onInput: MuonServiceInputObserver,
+) => {
   // Only packaged inputs belong to this key. In particular, never serialize the
   // process environment or hash Vite's HTML, scripts or other live assets.
   const { environment: _environment, output: _output, ...settings } = input;
@@ -88,6 +92,9 @@ const fingerprint = async (input: MuonAndroidApplicationInput) => {
         files.add(dependency);
     }
   }
+  if (input.androidNotifications.smallIcon)
+    files.add(input.androidNotifications.smallIcon);
+  for (const path of files) onInput({ kind: "file", path });
   const components = async (path: string) => {
     for (const entry of await readdir(path, { withFileTypes: true })) {
       const child = join(path, entry.name);
@@ -105,13 +112,18 @@ const fingerprint = async (input: MuonAndroidApplicationInput) => {
  * Builds the hosted debug APK only if its packaged inputs or APK bytes changed.
  * @param input Validated APK contents.
  * @param force Ignore any matching cached artifact for an explicit rebuild.
+ * @param onInput Records native dependencies for the running development session.
+ * @param beforeBuild Starts observing inputs before handing control to Gradle.
  * @returns An APK in this project's own development output directory.
  */
 export const developmentApk = async (
   input: MuonAndroidApplicationInput,
   force: boolean,
+  onInput: MuonServiceInputObserver,
+  beforeBuild: () => Promise<void>,
 ): Promise<MuonAndroidApplicationResult> => {
-  const key = await fingerprint(input);
+  const key = await fingerprint(input, onInput);
+  await beforeBuild();
   const path = join(dirname(input.outputDirectory), "metadata.json");
   const cache = await readMetadata(path);
   if (

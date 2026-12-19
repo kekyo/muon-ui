@@ -33,6 +33,7 @@ import {
 import { assertAndroidArtifactApi, resolveAndroidPlugins } from "./plugins.js";
 import { muonPluginAndroidApi } from "muon-plugin-sdk/artifact";
 import { resolveMuonServices } from "../common/service-config.ts";
+import type { MuonServiceInputObserver } from "../common/service-inputs.ts";
 import {
   getAndroidServicePermissions,
   resolveAndroidServices,
@@ -165,6 +166,8 @@ export const buildMuonAndroidTarget = async (input: {
   environment: NodeJS.ProcessEnv;
   progress: MuonProgressCallback | undefined;
   development?: {
+    onInput: MuonServiceInputObserver;
+    beforeBuild: () => Promise<void>;
     force: boolean;
     directory: string;
     applicationId: string | undefined;
@@ -344,6 +347,14 @@ export const buildMuonAndroidTarget = async (input: {
       },
     ),
   );
+  if (input.development && Array.isArray(android.plugins)) {
+    for (const entry of android.plugins)
+      if (typeof entry?.metadata === "string")
+        input.development.onInput({
+          kind: "file",
+          path: resolve(resolved.pluginsDirectory, entry.metadata),
+        });
+  }
   const catalogs = await readAndroidPluginMetadata(
     android.plugins ?? [],
     abis,
@@ -470,6 +481,7 @@ export const buildMuonAndroidTarget = async (input: {
       {
         root,
         environment: input.environment,
+        ...(input.development ? { onInput: input.development.onInput } : {}),
         ...(resolved.sdkPath === undefined
           ? {}
           : { androidSdkPath: resolved.sdkPath }),
@@ -530,7 +542,12 @@ export const buildMuonAndroidTarget = async (input: {
         : (text) => input.progress?.({ phase: "build", status: text.trim() }),
   };
   let result = input.development
-    ? await developmentApk(application, input.development.force)
+    ? await developmentApk(
+        application,
+        input.development.force,
+        input.development.onInput,
+        input.development.beforeBuild,
+      )
     : await buildAndroidApplication(application);
   if (signing !== undefined) {
     const tools = await prepareAndroid({

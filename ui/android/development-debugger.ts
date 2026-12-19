@@ -5,6 +5,7 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
+import { createInterface } from "node:readline";
 import type { Logger } from "vite";
 import type { selectAndroidDevice } from "./devices.ts";
 
@@ -91,15 +92,21 @@ export const createAndroidDebugger = (
   const logs = () => {
     log?.kill();
     log = undefined;
-    if (!verbose || !pid) return;
+    if (!pid) return;
     const child = spawn(
       device.executable,
-      ["-s", serial, "logcat", "--pid=" + pid, "-T", "10"],
+      ["-s", serial, "logcat", "--pid=" + pid, "-T", "80"],
       { stdio: ["ignore", "pipe", "pipe"] },
     );
-    child.stdout.on("data", (data: Buffer) =>
-      logger.info(data.toString().trimEnd()),
-    );
+    createInterface({ input: child.stdout }).on("line", (line) => {
+      if (
+        verbose ||
+        /Muon\w*\s*:|AndroidRuntime\s*:|Fatal signal|F libc|CONSOLE:|SSL error|handshake failed/iu.test(
+          line,
+        )
+      )
+        logger.info(`[${serial}] ${line}`);
+    });
     child.stderr.on("data", (data: Buffer) =>
       logger.warn(data.toString().trimEnd()),
     );
@@ -124,7 +131,6 @@ export const createAndroidDebugger = (
     stop,
     toggle: () => {
       verbose = !verbose;
-      logs();
       logger.info("muon logcat " + (verbose ? "on" : "off"));
     },
     open: async () => {

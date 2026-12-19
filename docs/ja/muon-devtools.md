@@ -1,7 +1,28 @@
 # muon DevTools
 
+## Android
+
+[ViteでAndroidアプリを開発](android.md#実機やエミュレーターで開発する)しているときは、PCのターミナルで次のキーを押し、Enterで実行します。
+
+| キー | 操作 |
+| --- | --- |
+| `d` | PCのChromeでWebViewのDevToolsを開く |
+| `a` | インストール済みのアプリを再起動する |
+| `l` | 対象アプリの詳細なlogcat出力を切り替える |
+| `i` | 開発用APKを作り直して再インストールする |
+| `r` | Viteを再起動する |
+| `h` | キー操作の一覧を表示する |
+| `q` | 開発を終了する |
+
+通常表示でもアプリのコンソール出力や読み込みエラーを確認できます。複数の端末を選択しているときは、各端末に同じ操作を実行します。
+
+`d` で開けないときは、Chromeの `chrome://inspect/#devices` から対象のWebViewを選んでください。[WebViewのリモートデバッグ](https://developer.chrome.com/docs/devtools/remote-debugging/webviews)
+Chrome DevTools Protocol（CDP）に対応したツールからは、ターミナルの `muon CDP` に表示されたURLで接続できます。アプリを再起動したときは新しいURLを使ってください。
+`enableDebugger: false` にすると、muonはCDPのポートを転送せず、`d` も無効になります。
+
+## デスクトップ
+
 デスクトップ版では、以下の手順でmuon DevToolsを開き、ChromiumやChromeと同様にデバッグやパフォーマンス測定ができます。
-Androidのデバッグ用WebViewを調べるには、ADBで端末を接続し、Chromeで `chrome://inspect/` を開きます。[WebViewのリモートデバッグ](https://developer.chrome.com/docs/devtools/remote-debugging/webviews)
 
 `vite dev` でViteから起動した場合は、`F12` のmuon DevToolsキーバインドと `Ctrl+F12` のリサイクルキーバインドが自動的に有効化されますが、
 配布ビルド後のmuonアプリは、既定ではmuon DevToolsを開くことは出来ません。

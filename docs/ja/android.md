@@ -89,13 +89,38 @@ npx vite build
 
 APKの出力先は`dist-muon/android/com.example.notes-1-debug.apk`です。同名の`.json`にはvariant、署名状態、ABI、アプリID、バージョンを記録します。CLIの`--json`でも結果を取得できます。`.muon/android`は次のビルドで置き換える生成領域なので、直接編集しないでください。
 
-Androidは`--target android`またはVite設定で明示的に選びます。既定ターゲットと`--all`はdesktop向けです。Viteの開発サーバーからAndroidを自動起動する機能とHMRは今回の範囲に含みません。
+配布用にAndroidをビルドするには、`--target android`またはVite設定で明示的に選びます。既定ターゲットと`--all`はデスクトップ向けです。
 
 MuonのViteプラグインを設定していないプロジェクトでは、`--assets`ですでにビルドしたWebアセットを指定できます。
 
 ```bash
 npx muon build --target android --assets ./dist
 ```
+
+## 実機やエミュレーターで開発する
+
+上の例のように `build.targets` に `android` だけを指定し、`package.json` の `dev` スクリプトを `vite` にします。
+実機では[USBデバッグを有効にしてPCの接続を許可](https://developer.android.com/studio/run/device?hl=ja)してください。エミュレーターを使う場合は先に起動しておきます。
+
+```bash
+npm run dev
+```
+
+接続にはAndroid SDKの `platform-tools/adb` を使います。端末が1台なら、その端末で開発用アプリが起動します。複数台あるときはターミナルで選んでください。
+この例での開発用アプリIDは `com.example.notes.dev` です。通常版と別にインストールされ、データも別々に保存されます。
+
+初回に作った開発用APKの保存先は `.muon/development/android/` です。次回からはこのAPKを再利用し、端末に同じAPKがあればインストールも省きます。
+実行中のアプリで変更したモジュールだけを差し替えるのがViteのHMRです。React Fast Refreshに対応したコンポーネントなら、状態を保ったまま画面を更新できます。
+`muon.json` やサービスを編集すると設定を読み直し、権限やQuickJSのコードなどAPKに含まれる内容が変わった場合はAPKを作り直します。
+
+開発中は[ADBのポート転送](https://developer.android.com/develop/ui/views/layout/webapps/access-local-server)を使い、端末のWebViewからPCのViteにHTTPSで接続します。
+`server.https` を省略した場合は、PCの[OpenSSL 3](https://docs.openssl.org/3.0/man1/openssl-req/)でプロジェクトごとに開発用の認証局（CA）と `localhost` の証明書を作ります。
+開発用APKに組み込むのは公開CA証明書だけです。秘密鍵はPCに残ります。端末全体にCAを登録する必要はありません。
+Viteの `server.https` を自分で設定する場合は、`localhost` に有効な証明書を使い、必要に応じて `android.web.certificateAuthority` でそのCAを指定してください。
+
+端末を切断してもViteは待機し、同じ端末を接続し直すと転送が復旧します。アプリだけを閉じたときは、PCで `a` に続けてEnterを押すと再起動できます。
+開発を終了するには `q` とEnter、またはCtrl+Cを使います。
+端末の指定やデスクトップとの同時起動は[Viteプラグインの設定](muon-vite-plugin-reference.md#devキー)、デバッグの操作は[muon DevTools](muon-devtools.md)を参照してください。
 
 ## 設定とMuon API
 

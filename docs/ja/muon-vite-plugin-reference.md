@@ -1,6 +1,6 @@
 # muon Viteプラグインリファレンス
 
-Androidでは`build.targets: ['android']`を指定します。simpleモードでは`pluginAccess: false`を使い、validateモードでは許可するimport元と関数を設定してください。`build.android`とvirtual moduleの対応範囲は[Androidアプリのビルド・配布](./android.md)を参照してください。以下の開発サーバーとCEFの説明はdesktop版を対象とします。
+Androidでは`build.targets: ['android']`を指定します。simpleモードでは`pluginAccess: false`を使い、validateモードでは許可するimport元と関数を設定してください。開発環境の準備、`build.android`とvirtual moduleの対応範囲は[Androidアプリのビルド・配布](./android.md)を参照してください。
 
 muon Viteプラグインの引数 `options` は省略可能で、省略時は開発起動と配布用ビルドのどちらも既定動作を使用します。
 
@@ -28,7 +28,8 @@ export default defineConfig({
 | `muonPath`       | `string`              | 同梱muonランタイム          | 開発起動で使用するmuon-coreランタイムディレクトリです。              |
 | `cefPath`        | `string`              | muon-builderの自動取得      | 開発起動で使用するCEFディレクトリ、またはCEF archive rootです。      |
 | `stagePath`      | `string`              | `".muon/<public-target>"`   | 開発起動用にmuonランタイムを配置するディレクトリです。               |
-| `enableDebugger` | `boolean`             | `true`                      | 開発起動時にCDP、`F12` のmuon DevToolsキーバインド、`Ctrl+F12` のリサイクルキーバインドを有効化します。 |
+| `open` | `boolean` | `true` | `false` でViteサーバーだけを起動します。 |
+| `enableDebugger` | `boolean`             | `true`                      | デスクトップではCDPとデバッグ用キー操作、AndroidではWebViewへのCDP転送と `d` キーを有効にします。 |
 | `allowInsecureLocalhost` | `boolean` | `muon.json`、次に `false` | 開発起動時にlocalhostの無効なHTTPS証明書エラーを無視するかを上書きします。 |
 | `exitWithServer` | `boolean`             | `true`                      | muon-coreの終了や起動失敗に合わせてVite dev serverも終了するかどうかです。 |
 | `dev`            | `object`              | `{}`                        | Vite開発起動のmuonプロセスだけに適用する上書き設定です。             |
@@ -45,13 +46,13 @@ export default defineConfig({
 - `cefPath` を省略した場合は、muon-builderが `muonPath` のランタイム情報を元に、テスト済みのCEF artifactをダウンロードしてキャッシュします。
 - デスクトップアプリにNode.jsサービスを定義すると、`vite dev`はCEFとともに、そのサービスに必要なNode.jsランタイムを準備します。
 - `stagePath` を省略した場合は、Vite project root配下の `.muon/<public-target>` が使用されます。
-- `enableDebugger` を有効にした場合、開発起動用の上書き設定でCDPが有効化され、muon DevToolsを `F12` で開き、muonを `Ctrl+F12` でリサイクル再起動できるようになります。
+- デスクトップで `enableDebugger` を有効にした場合、開発起動用の上書き設定でCDPが有効化され、muon DevToolsを `F12` で開き、muonを `Ctrl+F12` でリサイクル再起動できるようになります。
   配布ビルドでmuon DevToolsを有効化したい場合は、Viteプラグイン引数ではなく `muon.json` の `cdp` や `browser.keybind` を設定します。
 - `allowInsecureLocalhost` を指定した場合、その値をプロジェクトの `muon.json` より後に読み込む開発用生成configの `network.localAccess.allowInsecureLocalhost` へ書き込みます。
   `vite dev` での優先順位は、明示したViteプラグインオプション、`muon.json`、`false` の順です。
   `muon run` では、`--allow-insecure-localhost` がViteプラグインオプションより優先されます。
   `vite build` はViteプラグインオプションを無視し、配布用ビルドでは `muon.json` から埋め込まれた値を使用します。
-- `exitWithServer` を省略または `true` にした場合、muon-coreが通常終了するとVite dev serverも終了します。
+- デスクトップだけを起動し、`exitWithServer` を省略または `true` にした場合、muon-coreが通常終了するとVite dev serverも終了します。
   muonのリサイクル再起動ではVite dev serverは終了しません。
 - muon-coreの起動に失敗した場合や、終了コード88以外の非ゼロ終了、シグナルによる終了が発生した場合は、Viteのログに終了理由を表示します。実行ファイルを起動できた場合は、そのパスと標準出力・標準エラーの末尾も表示します。保持する診断出力は合計64 KiBまでです。
   既定ではViteも終了し、CLIの終了コードは1になります。すでに非ゼロの終了コードが設定されている場合は、その値を維持します。
@@ -60,9 +61,36 @@ export default defineConfig({
 
 ## devキー
 
+`dev.target` で開発時の起動先を選べます。`'cef'` はPCのデスクトップアプリ、`'android'` はAndroid端末です。
+省略すると、`build.targets` がAndroidだけの場合にAndroidを起動します。デスクトップとAndroidを両方指定した場合や `build.targets` を省略した場合は、デスクトップで起動します。
+
+今回だけ起動先を変えるには、Viteの `--` より後ろに `--muon-target=android` または `--muon-target=cef` を指定します。コマンドラインの指定が `dev.target` や `dev.targets` より優先されます。
+次は `package.json` の `dev` スクリプトが `vite` の場合に、Androidを起動する例です。
+
+```bash
+npm run dev -- -- --muon-target=android
+```
+
+両方を同時に起動するには `dev.targets` を使います。`dev.target` との併用はできません。次の例ではデスクトップとAndroid端末2台で開発します。
+
+```ts
+muon({
+  dev: {
+    targets: ['cef', 'android'],
+    android: { serial: ['SERIAL_NUMBER', 'emulator-5554'] },
+  },
+})
+```
+
+デスクトップとAndroidでは別々のViteサーバーを使います。既定のポートは順に5173と5174です。
+複数のAndroid端末は同じサーバーから更新を受け取り、画面の状態は端末ごとに保持します。デスクトップを閉じてもAndroidの開発は続きます。
+配布用の `vite build` はデスクトップとAndroidに分けて実行してください。
+
+`dev.android.serial` は `adb devices -l` で確認した端末のシリアル番号を文字列または配列で指定します。省略すると環境変数 `ANDROID_SERIAL` を使い、未設定なら接続中の端末から選びます。
+開発用アプリIDの既定値は通常版のIDに `.dev` を付けたものです。外部サービスへの登録などで別のIDが必要なら `dev.android.applicationId` を指定してください。
+
 `dev.config` は、`vite dev` で起動するmuonプロセスだけにアプリケーション `config` の値を渡します。
-これらの値は、プロジェクトの `muon.json` より後に読み込まれる開発用生成設定へ書き込まれます。
-従って、同じキーはプロジェクト設定を上書きし、その他のキーは追加されます。
+`muon.json` に同じキーがあれば値を上書きし、なければ追加します。Androidでは開発用APKにこの設定を含めます。
 
 ```ts
 import { defineConfig } from "vite";

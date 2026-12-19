@@ -33,6 +33,7 @@ export const createAndroidDevelopmentDevice = (
   let closed = false;
   let disconnected = false;
   let active: MuonAndroidApplicationResult | undefined;
+  let launched: string | undefined;
   let previousPid: string | undefined;
   const route = (local: number, remote: number) => {
     routes.set("tcp:" + local, "tcp:" + remote);
@@ -79,6 +80,7 @@ export const createAndroidDevelopmentDevice = (
       applicationId + "/dev.muon.runtime.MuonAppActivity",
     );
     if (/^Error|^Status: (?!ok)/mu.test(status)) throw new Error(status);
+    launched = applicationId;
     logger.info(`muon launched ${applicationId} (${serial})`);
     // ActivityManager may complete the start request before pidof sees the process.
     for (let attempt = 0; attempt < 30 && !closed; attempt++) {
@@ -154,6 +156,16 @@ export const createAndroidDevelopmentDevice = (
       closed = true;
       await debug.stop();
       if (!owned.size || disconnected) return;
+      // Vite's HMR client reconnects after the HTTP listener closes. A request
+      // racing reverse --remove can terminate the host ADB server. Stop only
+      // the development process we last observed before releasing its routes.
+      if (launched && previousPid && (await pidOf(launched)) === previousPid) {
+        try {
+          await adb("shell", "am", "force-stop", "--user", "current", launched);
+        } catch (error) {
+          logger.warn("muon Android shutdown: " + String(error));
+        }
+      }
       try {
         const list = await mappings();
         for (const [from, to] of owned)

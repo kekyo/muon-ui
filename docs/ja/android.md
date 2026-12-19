@@ -119,7 +119,8 @@ npm run dev
 Viteの `server.https` を自分で設定する場合は、`localhost` に有効な証明書を使い、必要に応じて `android.web.certificateAuthority` でそのCAを指定してください。
 
 端末を切断してもViteは待機し、同じ端末を接続し直すと転送が復旧します。アプリだけを閉じたときは、PCで `a` に続けてEnterを押すと再起動できます。
-開発を終了するには `q` とEnter、またはCtrl+Cを使います。
+開発を終了するには `q` とEnter、またはCtrl+Cを押してください。
+Viteは接続中の端末で開発用アプリを停止し、ポート転送を解除します。開発用アプリとそのデータは端末に残ります。
 端末の指定やデスクトップとの同時起動は[Viteプラグインの設定](muon-vite-plugin-reference.md#devキー)、デバッグの操作は[muon DevTools](muon-devtools.md)を参照してください。
 
 ## 設定とMuon API

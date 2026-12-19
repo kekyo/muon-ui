@@ -631,7 +631,14 @@ it("overrides simultaneous development from the command line", async () => {
 it("closes the Android Vite session and releases both transports on Ctrl+C", async () => {
   const original = adb.getMockImplementation()!;
   let reverse = "";
+  let webViewRunning = false;
+  let releasedWhileReconnecting = false;
   adb.mockImplementation(async (command, args) => {
+    if (args.includes("start")) webViewRunning = true;
+    if (args.includes("force-stop") && args.at(-1) === "dev.muon.foobar.dev")
+      webViewRunning = false;
+    if (args.includes("reverse") && args.includes("--remove"))
+      releasedWhileReconnecting = webViewRunning;
     if (args.includes("--no-rebind"))
       reverse = "usb " + args.slice(-2).join(" ");
     if (args.includes("--list"))
@@ -650,6 +657,7 @@ it("closes the Android Vite session and releases both transports on Ctrl+C", asy
     for (const notify of process.listeners("SIGINT"))
       if (!before.includes(notify)) await notify("SIGINT");
     expect(vite.httpServer!.listening).toBe(false);
+    expect(releasedWhileReconnecting).toBe(false);
     expect(
       adb.mock.calls
         .filter(([, args]) => args.includes("--remove"))
@@ -657,6 +665,27 @@ it("closes the Android Vite session and releases both transports on Ctrl+C", asy
         .sort(),
     ).toEqual(["tcp:38501", "tcp:5173"]);
     expect(process.listeners("SIGINT")).toEqual(before);
+  } finally {
+    adb.mockReset();
+  }
+});
+
+it("does not stop a replacement process that was never attached to this session", async () => {
+  const original = adb.getMockImplementation()!;
+  let pid = "3245";
+  adb.mockImplementation(async (command, args) =>
+    args.includes("pidof") ? pid : await original(command, args),
+  );
+  try {
+    const vite = await start({ dev: { target: "android" } });
+    await expect
+      .poll(() => adb.mock.calls.some(([, args]) => args.includes("tcp:0")))
+      .toBe(true);
+    pid = "5432";
+    await vite.close();
+    expect(adb.mock.calls.some(([, args]) => args.includes("force-stop"))).toBe(
+      false,
+    );
   } finally {
     adb.mockReset();
   }

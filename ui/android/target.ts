@@ -4,6 +4,7 @@
 // https://github.com/kekyo/muon-ui
 
 import { resolveAndroidWebDeployment } from "./web.ts";
+import { developmentApk } from "./development-cache.ts";
 import { readFile, readdir, realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { resolveMuonPluginAccessOptions } from "../common/plugin-access.js";
@@ -11,6 +12,7 @@ import { resolveMuonNativePlugins } from "../common/native-plugins.js";
 import type { InternalMuonBuildOptions } from "../common/build-types.js";
 import {
   buildAndroidApplication,
+  type MuonAndroidApplicationInput,
   type MuonAndroidApplicationResult,
 } from "./build.js";
 import { prepareAndroid } from "./toolchain.js";
@@ -126,7 +128,8 @@ const settings = (
  * @param configDirectory - Base directory for configuration paths.
  * @param options - Explicit Android options, or undefined.
  * @param environment - Child process environment.
- * @returns Validated tools after preparing the Gradle Wrapper.
+ * @param prepareGradle - Check the wrapper during explicit preparation only.
+ * @returns Validated Android tools.
  */
 export const prepareMuonAndroidTarget = async (
   root: string,
@@ -135,13 +138,14 @@ export const prepareMuonAndroidTarget = async (
   configDirectory: string,
   options: MuonAndroidOptions | undefined,
   environment: NodeJS.ProcessEnv,
+  prepareGradle: boolean,
 ) => {
   const resolved = settings(root, config, configDirectory, options);
   return await prepareAndroid({
     componentsDirectory: join(packageDirectory, "android"),
     sdkPath: resolved.sdkPath,
     environment,
-    prepareGradle: true,
+    prepareGradle,
   });
 };
 
@@ -161,6 +165,7 @@ export const buildMuonAndroidTarget = async (input: {
   environment: NodeJS.ProcessEnv;
   progress: MuonProgressCallback | undefined;
   development?: {
+    force: boolean;
     directory: string;
     applicationId: string | undefined;
     startPage: string;
@@ -481,7 +486,7 @@ export const buildMuonAndroidTarget = async (input: {
     ? join(input.development.directory, "apk")
     : resolve(root, options.outputRoot ?? ".", "dist-muon/android");
   input.progress?.({ phase: "build", status: "Building Android APK" });
-  let result = await buildAndroidApplication({
+  const application: MuonAndroidApplicationInput = {
     componentsDirectory: join(input.packageDirectory, "android"),
     assetsDirectory: input.assets.sourcePath,
     assetPath,
@@ -523,7 +528,10 @@ export const buildMuonAndroidTarget = async (input: {
       input.progress === undefined
         ? undefined
         : (text) => input.progress?.({ phase: "build", status: text.trim() }),
-  });
+  };
+  let result = input.development
+    ? await developmentApk(application, input.development.force)
+    : await buildAndroidApplication(application);
   if (signing !== undefined) {
     const tools = await prepareAndroid({
       componentsDirectory: join(input.packageDirectory, "android"),

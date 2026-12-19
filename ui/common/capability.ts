@@ -1473,10 +1473,12 @@ ${exports.join("\n\n")}
  *
  * @param root Bundler project root.
  * @param options Capability import options.
+ * @param cachedIds Previously generated IDs for an identical Android development policy.
  */
 export const createMuonCapabilityModuleResolver = (
   root: string,
   options: MuonCapabilityOptions | undefined,
+  cachedIds: readonly string[] = [],
 ): MuonCapabilityModuleResolver => {
   const backend = options?.backend ?? "cef";
   const functionPaths = createFunctionPathCatalog(
@@ -1512,9 +1514,12 @@ export const createMuonCapabilityModuleResolver = (
   for (const rule of rules) {
     validateCapabilityRule(rule);
   }
-  const usedCapabilityIds = new Set<string>();
-  const runtimeEntries = rules.map((rule) =>
-    createRuleRuntimeEntry(rule, createCapabilityId(usedCapabilityIds)),
+  const usedCapabilityIds = new Set<string>(cachedIds);
+  const runtimeEntries = rules.map((rule, index) =>
+    createRuleRuntimeEntry(
+      rule,
+      cachedIds[index] ?? createCapabilityId(usedCapabilityIds),
+    ),
   );
 
   const permissionModules = new Map<string, string>();

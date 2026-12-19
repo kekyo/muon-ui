@@ -48,6 +48,7 @@ import { collectMuonAndroidPluginAccess } from "../android/plugin-catalog.js";
 import { startMuonViteBrowserBridge } from "../cef/vite-internals.js";
 import { startAndroidDevelopment } from "../android/development.ts";
 import { androidDevelopmentTls } from "../android/development-tls.ts";
+import { androidDevelopmentResolver } from "../android/development-cache.ts";
 import {
   attachMuonVitePluginOptions,
   attachMuonVitePluginRuntimeState,
@@ -681,9 +682,16 @@ const muon = (options: MuonVitePluginOptions = {}): Plugin => {
               resolvedPluginAccess,
             )),
           ];
+    const resolver =
+      config.command === "serve" &&
+      backend === "android" &&
+      options.open !== false &&
+      !developmentArguments(process.argv).includes("--no-muon")
+        ? androidDevelopmentResolver
+        : createMuonCapabilityModuleResolver;
     capabilityResolver =
       resolvedPluginAccess.mode === "validate"
-        ? createMuonCapabilityModuleResolver(config.root, {
+        ? await resolver(config.root, {
             ...resolvedPluginAccess.capabilityOptions,
             ...(androidAccess === undefined
               ? {}

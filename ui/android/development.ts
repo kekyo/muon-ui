@@ -16,6 +16,7 @@ import {
 import { ensureMuonGitignoreEntry } from "../common/gitignore.ts";
 import { buildMuonAndroidTarget, prepareMuonAndroidTarget } from "./target.ts";
 import { selectAndroidDevice } from "./devices.ts";
+import { isInstalled } from "./development-cache.ts";
 
 /**
  * Starts the Android application when Vite starts listening.
@@ -50,6 +51,7 @@ export const startAndroidDevelopment = async (
     configDirectory,
     build.android,
     process.env,
+    false,
   );
   const device = await selectAndroidDevice(
     tools.sdkPath,
@@ -106,6 +108,7 @@ export const startAndroidDevelopment = async (
       environment: process.env,
       progress: undefined,
       development: {
+        force: false,
         directory,
         startPage: startPage.href,
         certificateAuthority,
@@ -113,8 +116,12 @@ export const startAndroidDevelopment = async (
       },
     });
     if (closed) return;
-    logger.info("muon installing " + result.applicationId);
-    await device.adb("install", "-r", result.packagePath);
+    if (await isInstalled(device.adb, result))
+      logger.info("muon already installed " + result.applicationId);
+    else {
+      logger.info("muon installing " + result.applicationId);
+      await device.adb("install", "-r", result.packagePath);
+    }
     if (closed) return;
     await device.adb(
       "shell",

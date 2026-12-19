@@ -7,14 +7,17 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer, type ViteDevServer, type InlineConfig } from "vite";
-import { X509Certificate } from "node:crypto";
+import { createHash, X509Certificate } from "node:crypto";
 import { get } from "node:https";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import muon, { type MuonVitePluginOptions } from "../common/vite.ts";
 import type { MuonAndroidApplicationInput } from "../android/build.ts";
 
-const { build, adb } = vi.hoisted(() => ({
+const { build, adb, prepare } = vi.hoisted(() => ({
+  prepare: vi.fn(async (_options: { prepareGradle: boolean }) => ({
+    sdkPath: "/sdk",
+  })),
   build: vi.fn(async (input: MuonAndroidApplicationInput) => {
     await mkdir(input.outputDirectory, { recursive: true });
     const packagePath = join(input.outputDirectory, "app.apk");
@@ -31,7 +34,7 @@ const { build, adb } = vi.hoisted(() => ({
 vi.mock("../android/build.ts", () => ({ buildAndroidApplication: build }));
 vi.mock("../android/command.ts", () => ({ runAndroidCommand: adb }));
 vi.mock("../android/toolchain.ts", () => ({
-  prepareAndroid: async () => ({ sdkPath: "/sdk" }),
+  prepareAndroid: prepare,
 }));
 
 let root: string;
@@ -46,7 +49,15 @@ const start = async (
     logLevel: "silent",
     ...config,
     server: { host: "127.0.0.1", port: 0, watch: null, ...config.server },
-    plugins: [muon(options)],
+    plugins: [
+      muon({
+        ...options,
+        build: {
+          packageDirectory: join(root, "runtime"),
+          ...(typeof options.build === "object" ? options.build : {}),
+        },
+      }),
+    ],
   });
   await server.listen();
   return server;
@@ -56,6 +67,8 @@ beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "muon-android-dev-"));
   vi.stubEnv("XDG_CACHE_HOME", join(root, ".test-cache"));
   await mkdir(join(root, "dist"));
+  await mkdir(join(root, "runtime/android"), { recursive: true });
+  await writeFile(join(root, "runtime/android/runtime.aar"), "one");
   await writeFile(
     join(root, "package.json"),
     JSON.stringify({ name: "foobar" }),
@@ -230,4 +243,79 @@ it("keeps disabled RPC disabled and forwards a separate HMR socket", async () =>
     "tcp:23960",
     "tcp:25965",
   ]);
+});
+
+it("skips Gradle and installation across Vite restarts and invalidates changed native inputs", async () => {
+  const path = join(root, "muon.json");
+  const policy = (source: string) =>
+    JSON.stringify({
+      plugin: {
+        mode: "validate",
+        plugins: [
+          {
+            name: "internal",
+            imports: [
+              {
+                sources: [source],
+                allow: ["muon.environments.getRuntimeInfo"],
+              },
+            ],
+          },
+        ],
+      },
+    });
+  await writeFile(path, policy("app.ts"));
+  await writeFile(join(root, "addon.jar"), "one");
+  const launch = async (n: number) => {
+    const vite = await start({
+      dev: { target: "android" },
+      build: { android: { libraries: ["addon.jar"] } },
+    });
+    await vi.waitFor(() =>
+      expect(
+        adb.mock.calls.filter(([, args]) => args.includes("start")),
+      ).toHaveLength(n),
+    );
+    await vite.close();
+  };
+  await launch(1);
+  const first = build.mock.calls[0]![0];
+  await writeFile(join(root, "app.ts"), "export const text = 'updated'");
+  adb.mockImplementation(async (_command, args) => {
+    if (args[0] === "devices") return "pixel device model:Pixel_6";
+    if (args.includes("path")) return "package:/data/app/foobar/base.apk\n";
+    if (args.includes("sha256sum"))
+      return (
+        createHash("sha256").update("apk").digest("hex") +
+        "  /data/app/foobar/base.apk"
+      );
+    return "Success";
+  });
+  try {
+    await launch(2);
+    expect(build).toHaveBeenCalledOnce();
+    expect(prepare.mock.calls.some(([options]) => options.prepareGradle)).toBe(
+      false,
+    );
+    expect(
+      adb.mock.calls.filter(([, args]) => args.includes("install")),
+    ).toHaveLength(1);
+    await writeFile(join(root, "addon.jar"), "two");
+    await launch(3);
+    expect(build).toHaveBeenCalledTimes(2);
+    expect(build.mock.calls[1]![0].pluginAccess).toEqual(first.pluginAccess);
+    await writeFile(path, policy("other.ts"));
+    await launch(4);
+    expect(build.mock.calls[2]![0].pluginAccess).not.toEqual(
+      first.pluginAccess,
+    );
+    await writeFile(join(root, "runtime/android/runtime.aar"), "two");
+    await launch(5);
+    expect(build).toHaveBeenCalledTimes(4);
+    await writeFile(join(first.outputDirectory, "app.apk"), "broken");
+    await launch(6);
+    expect(build).toHaveBeenCalledTimes(5);
+  } finally {
+    adb.mockReset();
+  }
 });

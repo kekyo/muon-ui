@@ -109,5 +109,6 @@ export const prepareMuonAndroid = async (options: MuonBuildOptions = {}) => {
     config.directory,
     options.android,
     (options as InternalMuonBuildOptions).environment ?? process.env,
+    true,
   );
 };

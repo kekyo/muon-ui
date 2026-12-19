@@ -17,6 +17,8 @@ import { ensureMuonGitignoreEntry } from "../common/gitignore.ts";
 import { buildMuonAndroidTarget, prepareMuonAndroidTarget } from "./target.ts";
 import { selectAndroidDevice } from "./devices.ts";
 import { isInstalled } from "./development-cache.ts";
+import { createAndroidDebugger } from "./development-debugger.ts";
+import { setTimeout as delay } from "node:timers/promises";
 
 /**
  * Starts the Android application when Vite starts listening.
@@ -81,7 +83,43 @@ export const startAndroidDevelopment = async (
   };
   let closed = false;
   let pending: Promise<void> | undefined;
-  const deploy = async () => {
+  let applicationId: string | undefined;
+  const debug = createAndroidDebugger(
+    device,
+    logger,
+    startPage.origin,
+    options.enableDebugger !== false,
+  );
+  const restart = async () => {
+    if (!applicationId) throw new Error("No development APK installed yet.");
+    await debug.stop();
+    const status = await device.adb(
+      "shell",
+      "am",
+      "start",
+      "-W",
+      "-S",
+      "-n",
+      applicationId + "/dev.muon.runtime.MuonAppActivity",
+    );
+    if (/^Error|^Status: (?!ok)/mu.test(status)) throw new Error(status);
+    logger.info("muon launched " + applicationId);
+    // ActivityManager may complete the start request before pidof sees the process.
+    for (let attempt = 0; attempt < 30 && !closed; attempt++) {
+      let pid: string;
+      try {
+        pid = (await device.adb("shell", "pidof", applicationId)).trim();
+      } catch {
+        await delay(100);
+        continue;
+      }
+      await debug.attach(pid);
+      return;
+    }
+    if (!closed)
+      logger.warn("muon Android process not found: " + applicationId);
+  };
+  const deploy = async (force: boolean) => {
     const address = server.httpServer?.address();
     if (!address || typeof address === "string")
       throw new Error("Android requires a Vite TCP listener.");
@@ -108,7 +146,7 @@ export const startAndroidDevelopment = async (
       environment: process.env,
       progress: undefined,
       development: {
-        force: false,
+        force,
         directory,
         startPage: startPage.href,
         certificateAuthority,
@@ -116,36 +154,66 @@ export const startAndroidDevelopment = async (
       },
     });
     if (closed) return;
-    if (await isInstalled(device.adb, result))
+    if (!force && (await isInstalled(device.adb, result)))
       logger.info("muon already installed " + result.applicationId);
     else {
       logger.info("muon installing " + result.applicationId);
       await device.adb("install", "-r", result.packagePath);
     }
     if (closed) return;
-    await device.adb(
-      "shell",
-      "am",
-      "start",
-      "-W",
-      "-S",
-      "-n",
-      result.applicationId + "/dev.muon.runtime.MuonAppActivity",
-    );
-    logger.info("muon launched " + result.applicationId);
+    applicationId = result.applicationId;
+    await restart();
   };
-  server.httpServer.once("listening", async () => {
+  const run = async (action: () => Promise<void>) => {
     if (closed) return;
+    if (pending) {
+      logger.warn("muon Android deployment is in progress.");
+      return;
+    }
     try {
-      pending = deploy();
+      pending = action();
       await pending;
     } catch (error) {
-      if (!closed) logger.error("muon Android launch failed: " + String(error));
+      if (!closed) logger.error("muon Android: " + String(error));
+    } finally {
+      pending = undefined;
     }
+  };
+  server.httpServer.once("listening", async () => {
+    server.bindCLIShortcuts({
+      customShortcuts: [
+        ...(options.enableDebugger === false
+          ? []
+          : [
+              {
+                key: "d",
+                description: "open Android WebView DevTools",
+                action: async () => await run(debug.open),
+              },
+            ]),
+        {
+          key: "a",
+          description: "restart the Android application",
+          action: async () => await run(restart),
+        },
+        {
+          key: "l",
+          description: "toggle Android application logcat",
+          action: debug.toggle,
+        },
+        {
+          key: "i",
+          description: "rebuild and reinstall the Android APK",
+          action: async () => await run(async () => await deploy(true)),
+        },
+      ],
+    });
+    await run(async () => await deploy(false));
   });
   return async () => {
     closed = true;
     await Promise.allSettled(pending ? [pending] : []);
+    await debug.stop();
     if (!owned.size) return;
     try {
       const list = (await device.adb("reverse", "--list"))

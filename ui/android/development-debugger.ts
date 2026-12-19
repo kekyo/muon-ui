@@ -1,0 +1,144 @@
+// muon - Multi-platform GUI application framework that uses CEF as its backend
+// Copyright (c) Kouji Matsui. (@kekyo@mi.kekyo.net)
+// Under MIT.
+// https://github.com/kekyo/muon-ui
+
+import { spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
+import type { Logger } from "vite";
+import type { selectAndroidDevice } from "./devices.ts";
+
+const inspect = "chrome://inspect/#devices";
+const openBrowser = async (url: string) => {
+  const child = spawn(process.env.BROWSER || "google-chrome", [url], {
+    stdio: "ignore",
+    detached: true,
+  });
+  await once(child, "spawn");
+  child.unref();
+};
+
+// Only open the Chromium frontend for this exact local target. WebView target
+// descriptions and page URLs can include application-controlled data.
+const frontend = async (port: string, origin: string) => {
+  const host = "127.0.0.1:" + port;
+  const response = await fetch("http://" + host + "/json/list", {
+    redirect: "error",
+    signal: AbortSignal.timeout(3000),
+  });
+  const targets = (await response.json()) as {
+    type: string;
+    id: string;
+    url: string;
+    devtoolsFrontendUrl: string;
+  }[];
+  const target = targets.find(
+    (t) => t.type === "page" && t.url.startsWith(origin + "/"),
+  );
+  if (!target || !/^[a-zA-Z0-9-]+$/u.test(target.id)) return;
+  const url = new URL(target.devtoolsFrontendUrl);
+  if (
+    url.origin !== "https://chrome-devtools-frontend.appspot.com" ||
+    url.username ||
+    url.password ||
+    !/^\/serve_rev\/@[0-9a-f]+\/(inspector|devtools_app)\.html$/u.test(
+      url.pathname,
+    )
+  )
+    return;
+  return (
+    url.origin + url.pathname + "?ws=" + host + "/devtools/page/" + target.id
+  );
+};
+
+/**
+ * Manages one WebView's local DevTools socket and process-scoped log stream.
+ * @param device Selected ADB transport.
+ * @param logger Development terminal.
+ * @param origin Expected Android startup origin.
+ * @param enabled Whether to expose CDP to the development PC.
+ * @returns PID-aware debugger controls and shutdown hook.
+ */
+export const createAndroidDebugger = (
+  device: Awaited<ReturnType<typeof selectAndroidDevice>>,
+  logger: Logger,
+  origin: string,
+  enabled: boolean,
+) => {
+  const { adb, serial } = device;
+  let pid: string | undefined;
+  let port: string | undefined;
+  let verbose = false;
+  let log: ChildProcess | undefined;
+  const socket = (id: string) => "localabstract:webview_devtools_remote_" + id;
+  const stop = async () => {
+    log?.kill();
+    log = undefined;
+    if (port && pid) {
+      try {
+        const forwards = (await adb("forward", "--list"))
+          .trim()
+          .split(/\r?\n/u);
+        if (forwards.includes(`${serial} tcp:${port} ${socket(pid)}`))
+          await adb("forward", "--remove", "tcp:" + port);
+      } catch (error) {
+        logger.warn("muon CDP cleanup: " + String(error));
+      }
+    }
+    pid = undefined;
+    port = undefined;
+  };
+  const logs = () => {
+    log?.kill();
+    log = undefined;
+    if (!verbose || !pid) return;
+    const child = spawn(
+      device.executable,
+      ["-s", serial, "logcat", "--pid=" + pid, "-T", "10"],
+      { stdio: ["ignore", "pipe", "pipe"] },
+    );
+    child.stdout.on("data", (data: Buffer) =>
+      logger.info(data.toString().trimEnd()),
+    );
+    child.stderr.on("data", (data: Buffer) =>
+      logger.warn(data.toString().trimEnd()),
+    );
+    child.on("error", (error) => logger.warn("muon logcat: " + String(error)));
+    log = child;
+  };
+  const attach = async (id: string) => {
+    if (pid === id && (port || !enabled)) return;
+    await stop();
+    if (!/^\d+$/u.test(id)) return;
+    pid = id;
+    logs();
+    if (!enabled) return;
+    const assigned = (await adb("forward", "tcp:0", socket(pid))).trim();
+    if (!/^\d+$/u.test(assigned))
+      throw new Error("Unable to allocate CDP port.");
+    port = assigned;
+    logger.info(`muon CDP (${serial}): http://127.0.0.1:${port}`);
+  };
+  return {
+    attach,
+    stop,
+    toggle: () => {
+      verbose = !verbose;
+      logs();
+      logger.info("muon logcat " + (verbose ? "on" : "off"));
+    },
+    open: async () => {
+      try {
+        const url = port && (await frontend(port, origin));
+        if (!url)
+          throw new Error(
+            "The WebView is not ready or has no supported DevTools frontend.",
+          );
+        await openBrowser(url);
+        logger.info("muon DevTools opened. Alternative: " + inspect);
+      } catch (error) {
+        logger.warn("muon DevTools: " + String(error) + " Open " + inspect);
+      }
+    },
+  };
+};

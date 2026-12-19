@@ -6,7 +6,12 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createServer, type ViteDevServer, type InlineConfig } from "vite";
+import {
+  createServer,
+  type ViteDevServer,
+  type InlineConfig,
+  type CLIShortcut,
+} from "vite";
 import { createHash, X509Certificate } from "node:crypto";
 import { get } from "node:https";
 import type { AddressInfo } from "node:net";
@@ -26,9 +31,13 @@ const { build, adb, prepare } = vi.hoisted(() => ({
   }),
   adb: vi.fn(
     async (_command: string, args: readonly string[]): Promise<string> =>
-      args[0] === "devices"
-        ? "List of devices attached\npixel\tdevice model:Pixel_6\nemulator-5554\tdevice model:emu\n"
-        : "Success",
+      args.includes("pidof")
+        ? "3245"
+        : args.includes("tcp:0")
+          ? "38501"
+          : args[0] === "devices"
+            ? "List of devices attached\npixel\tdevice model:Pixel_6\nemulator-5554\tdevice model:emu\n"
+            : "Success",
   ),
 }));
 vi.mock("../android/build.ts", () => ({ buildAndroidApplication: build }));
@@ -39,6 +48,7 @@ vi.mock("../android/toolchain.ts", () => ({
 
 let root: string;
 let server: ViteDevServer | undefined;
+let keys: CLIShortcut<ViteDevServer>[];
 const start = async (
   options: MuonVitePluginOptions,
   config: InlineConfig = {},
@@ -50,6 +60,15 @@ const start = async (
     ...config,
     server: { host: "127.0.0.1", port: 0, watch: null, ...config.server },
     plugins: [
+      {
+        name: "shortcuts",
+        enforce: "pre",
+        configureServer(vite) {
+          vite.bindCLIShortcuts = (options) => {
+            keys = options?.customShortcuts ?? [];
+          };
+        },
+      },
       muon({
         ...options,
         build: {
@@ -63,6 +82,7 @@ const start = async (
   return server;
 };
 beforeEach(async () => {
+  keys = [];
   vi.stubEnv("ANDROID_SERIAL", "pixel");
   root = await mkdtemp(join(tmpdir(), "muon-android-dev-"));
   vi.stubEnv("XDG_CACHE_HOME", join(root, ".test-cache"));
@@ -318,4 +338,47 @@ it("skips Gradle and installation across Vite restarts and invalidates changed n
   } finally {
     adb.mockReset();
   }
+});
+
+it("binds the terminal to the selected WebView and rebuilds only for i", async () => {
+  const vite = await start({ dev: { target: "android" } });
+  await vi.waitFor(() =>
+    expect(adb.mock.calls.some(([, args]) => args.includes("start"))).toBe(
+      true,
+    ),
+  );
+  expect(keys.map((k) => k.key).sort()).toEqual(["a", "d", "i", "l"]);
+  expect(adb.mock.calls.map(([, args]) => args)).toContainEqual([
+    "-s",
+    "pixel",
+    "forward",
+    "tcp:0",
+    "localabstract:webview_devtools_remote_3245",
+  ]);
+  await keys.find((k) => k.key === "a")!.action!(vite);
+  expect(build).toHaveBeenCalledOnce();
+  expect(
+    adb.mock.calls.filter(([, args]) => args.includes("install")),
+  ).toHaveLength(1);
+  await keys.find((k) => k.key === "i")!.action!(vite);
+  expect(build).toHaveBeenCalledTimes(2);
+  expect(
+    adb.mock.calls.filter(([, args]) => args.includes("start")),
+  ).toHaveLength(3);
+  expect(
+    adb.mock.calls.filter(([, args]) => args.includes("install")),
+  ).toHaveLength(2);
+});
+
+it("does not forward a debugger when enableDebugger is false", async () => {
+  await start({ dev: { target: "android" }, enableDebugger: false });
+  await vi.waitFor(() =>
+    expect(adb.mock.calls.some(([, args]) => args.includes("start"))).toBe(
+      true,
+    ),
+  );
+  expect(keys.map((k) => k.key).sort()).toEqual(["a", "i", "l"]);
+  expect(adb.mock.calls.some(([, args]) => args.includes("forward"))).toBe(
+    false,
+  );
 });

@@ -3,7 +3,7 @@
 // Under MIT.
 // https://github.com/kekyo/muon-ui
 
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import type { ViteDevServer } from "vite";
 import type { MuonVitePluginOptions } from "../common/vite.ts";
 import type { MuonRuntimePluginConfig } from "../common/capability.ts";
@@ -23,6 +23,7 @@ import { selectAndroidDevice } from "./devices.ts";
  * @param options Plugin configuration.
  * @param runtimePluginConfig Policy of the modules served by this Vite instance.
  * @param nativePluginAccess Android native artifacts resolved by Vite.
+ * @param certificateAuthority Generated localhost CA, or undefined for user-supplied HTTPS.
  * @returns Cleanup for server closure or restart.
  */
 export const startAndroidDevelopment = async (
@@ -30,6 +31,7 @@ export const startAndroidDevelopment = async (
   options: MuonVitePluginOptions,
   runtimePluginConfig: MuonRuntimePluginConfig,
   nativePluginAccess: MuonResolvedPluginAccessOptions | undefined,
+  certificateAuthority: string | undefined,
 ) => {
   const { root, logger } = server.config;
   await ensureMuonGitignoreEntry(root);
@@ -55,9 +57,28 @@ export const startAndroidDevelopment = async (
     options.dev?.android?.serial,
   );
   logger.info(`muon Android: ${device.model} (${device.serial})`);
+  const devicePort = server.config.server.port || 5173;
+  const startPage = new URL(`https://localhost:${devicePort}`);
+  startPage.pathname = server.config.base;
+  const owned = new Map<string, string>();
+  const reverse = async (local: number, remote: number) => {
+    const from = "tcp:" + local;
+    const to = "tcp:" + remote;
+    if (owned.get(from) === to) return;
+    await device.adb("reverse", "--no-rebind", from, to);
+    owned.set(from, to);
+  };
   let closed = false;
   let pending: Promise<void> | undefined;
   const deploy = async () => {
+    const address = server.httpServer?.address();
+    if (!address || typeof address === "string")
+      throw new Error("Android requires a Vite TCP listener.");
+    await reverse(devicePort, address.port);
+    const ws = server.config.server.ws;
+    if (ws && server.config.server.hmr !== false && (ws.clientPort || ws.port))
+      await reverse(ws.clientPort || ws.port!, ws.port || address.port);
+    logger.info("muon Android page: " + startPage.href);
     const settings = { ...build, runtimePluginConfig, nativePluginAccess };
     const result = await buildMuonAndroidTarget({
       root,
@@ -70,13 +91,15 @@ export const startAndroidDevelopment = async (
       configDirectory,
       options: settings,
       assets: {
-        sourcePath: resolve(root, server.config.build.outDir),
+        sourcePath: join(directory, "assets"),
         prefix: "main",
       },
       environment: process.env,
       progress: undefined,
       development: {
         directory,
+        startPage: startPage.href,
+        certificateAuthority,
         applicationId: options.dev?.android?.applicationId,
       },
     });
@@ -107,5 +130,16 @@ export const startAndroidDevelopment = async (
   return async () => {
     closed = true;
     await Promise.allSettled(pending ? [pending] : []);
+    if (!owned.size) return;
+    try {
+      const list = (await device.adb("reverse", "--list"))
+        .trim()
+        .split(/\r?\n/u);
+      for (const [from, to] of owned)
+        if (list.some((line) => line.endsWith(` ${from} ${to}`)))
+          await device.adb("reverse", "--remove", from);
+    } catch (error) {
+      logger.warn("muon ADB cleanup: " + String(error));
+    }
   };
 };

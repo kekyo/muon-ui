@@ -47,6 +47,7 @@ import { resolveMuonCefNotificationFunctionPaths } from "../cef/notifications.js
 import { collectMuonAndroidPluginAccess } from "../android/plugin-catalog.js";
 import { startMuonViteBrowserBridge } from "../cef/vite-internals.js";
 import { startAndroidDevelopment } from "../android/development.ts";
+import { androidDevelopmentTls } from "../android/development-tls.ts";
 import {
   attachMuonVitePluginOptions,
   attachMuonVitePluginRuntimeState,
@@ -518,6 +519,7 @@ const muon = (options: MuonVitePluginOptions = {}): Plugin => {
   let developmentNativeTarget: MuonPluginTarget | undefined;
   let launchTarget: "android" | "cef" = "cef";
   let closeAndroid: (() => Promise<void>) | undefined;
+  let developmentCa: string | undefined;
 
   const getRuntimePluginConfig = (): MuonRuntimePluginConfig => {
     const policy = resolveMuonRuntimePluginConfig(
@@ -704,16 +706,30 @@ const muon = (options: MuonVitePluginOptions = {}): Plugin => {
 
   const plugin: Plugin = {
     name: "muon",
-    config: (config): Omit<UserConfig, "plugins"> | null => {
-      if (config.server?.watch === null) {
-        return null;
+    config: async (
+      config,
+      env,
+    ): Promise<Omit<UserConfig, "plugins"> | null> => {
+      const args = developmentArguments(process.argv);
+      const server: NonNullable<UserConfig["server"]> = {};
+      developmentCa = undefined;
+      if (config.server?.watch !== null)
+        server.watch = createMuonWatchOptions(config.server?.watch);
+      if (
+        env.command === "serve" &&
+        !env.isPreview &&
+        options.open !== false &&
+        !args.includes("--no-muon") &&
+        developmentTarget(options, args) === "android"
+      ) {
+        if (!config.server?.https) {
+          const tls = await androidDevelopmentTls(config.root ?? process.cwd());
+          server.https = tls.https;
+          developmentCa = tls.certificateAuthority;
+        }
+        if (config.server?.host === undefined) server.host = "127.0.0.1";
       }
-
-      return {
-        server: {
-          watch: createMuonWatchOptions(config.server?.watch),
-        },
-      };
+      return { server };
     },
     configResolved: async (config): Promise<void> => {
       resolvedConfig = config;
@@ -778,6 +794,7 @@ const muon = (options: MuonVitePluginOptions = {}): Plugin => {
           pluginOptions,
           getRuntimePluginConfig(),
           resolvedPluginAccess,
+          developmentCa,
         );
         return;
       }

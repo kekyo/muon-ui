@@ -163,6 +163,8 @@ export const buildMuonAndroidTarget = async (input: {
   development?: {
     directory: string;
     applicationId: string | undefined;
+    startPage: string;
+    certificateAuthority: string | undefined;
   };
 }): Promise<MuonAndroidBuildTargetResult> => {
   const { root, options, config, packageJson } = input;
@@ -174,7 +176,7 @@ export const buildMuonAndroidTarget = async (input: {
   );
   const android = resolved.merged;
   const signing =
-    options.androidRelease === true
+    !input.development && options.androidRelease === true
       ? resolveAndroidSigning(
           android.signing,
           options.android?.signing === undefined ? input.configDirectory : root,
@@ -217,11 +219,24 @@ export const buildMuonAndroidTarget = async (input: {
     "browser.startPage",
   );
   const { startPage, web } = await resolveAndroidWebDeployment(
-    rawStartPage,
-    android.web,
+    input.development?.startPage ?? rawStartPage,
+    input.development?.certificateAuthority
+      ? {
+          ...object(android.web, "android.web"),
+          certificateAuthority: input.development.certificateAuthority,
+        }
+      : android.web,
     options.android?.web === undefined ? input.configDirectory : root,
   );
-  const pageConfig = { ...config, browser: { ...browser, startPage } };
+  // Validate plugin.pages against the project's original trusted origin. The
+  // APK stores only the enabled flag and binds it to the actual startup URL.
+  const pageConfig = {
+    ...config,
+    browser: {
+      ...browser,
+      startPage: input.development ? rawStartPage : startPage,
+    },
+  };
   const { warnings } = validateMuonAndroidConfig(pageConfig);
   for (const warning of warnings) process.stderr.write(`Warning: ${warning}\n`);
   if (
@@ -416,7 +431,10 @@ export const buildMuonAndroidTarget = async (input: {
       return [key, value];
     }),
   );
-  if (!(await stat(input.assets.sourcePath)).isDirectory())
+  if (
+    !input.development &&
+    !(await stat(input.assets.sourcePath)).isDirectory()
+  )
     throw new Error(
       "Android web assets must be a directory; ZIP assets are not supported.",
     );

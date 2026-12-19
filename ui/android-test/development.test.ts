@@ -6,7 +6,10 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createServer, type ViteDevServer } from "vite";
+import { createServer, type ViteDevServer, type InlineConfig } from "vite";
+import { X509Certificate } from "node:crypto";
+import { get } from "node:https";
+import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import muon, { type MuonVitePluginOptions } from "../common/vite.ts";
 import type { MuonAndroidApplicationInput } from "../android/build.ts";
@@ -33,12 +36,16 @@ vi.mock("../android/toolchain.ts", () => ({
 
 let root: string;
 let server: ViteDevServer | undefined;
-const start = async (options: MuonVitePluginOptions) => {
+const start = async (
+  options: MuonVitePluginOptions,
+  config: InlineConfig = {},
+) => {
   server = await createServer({
     root,
     configFile: false,
     logLevel: "silent",
-    server: { host: "127.0.0.1", port: 0, watch: null },
+    ...config,
+    server: { host: "127.0.0.1", port: 0, watch: null, ...config.server },
     plugins: [muon(options)],
   });
   await server.listen();
@@ -47,6 +54,7 @@ const start = async (options: MuonVitePluginOptions) => {
 beforeEach(async () => {
   vi.stubEnv("ANDROID_SERIAL", "pixel");
   root = await mkdtemp(join(tmpdir(), "muon-android-dev-"));
+  vi.stubEnv("XDG_CACHE_HOME", join(root, ".test-cache"));
   await mkdir(join(root, "dist"));
   await writeFile(
     join(root, "package.json"),
@@ -154,4 +162,72 @@ it.each([
   adb.mockResolvedValueOnce("List of devices attached\npixel\t" + state + "\n");
   await expect(start({ dev: { target: "android" } })).rejects.toThrow(message);
   expect(build).not.toHaveBeenCalled();
+});
+
+it("serves Vite over verified localhost TLS at the Vite base without any web build", async () => {
+  await rm(join(root, "dist"), { recursive: true });
+  await writeFile(
+    join(root, "muon.json"),
+    JSON.stringify({ plugin: { pages: ["asset://main/**"] } }),
+  );
+  const vite = await start({ dev: { target: "android" } }, { base: "/app/" });
+  await vi.waitFor(() => expect(build).toHaveBeenCalledOnce());
+  const input = build.mock.calls[0]![0];
+  expect(input.startPage).toBe("https://localhost:5173/app/");
+  expect(input.pluginAccess.enabled).toBe(true);
+  const address = vite.httpServer!.address() as AddressInfo;
+  expect(adb).toHaveBeenCalledWith(
+    expect.anything(),
+    [
+      "-s",
+      "pixel",
+      "reverse",
+      "--no-rebind",
+      "tcp:5173",
+      "tcp:" + address.port,
+    ],
+    root,
+    expect.anything(),
+    undefined,
+  );
+  const html = await new Promise<string>((resolve, reject) => {
+    get(
+      {
+        hostname: "127.0.0.1",
+        port: address.port,
+        path: "/app/",
+        servername: "localhost",
+        ca: new X509Certificate(input.web!.certificate!).toString(),
+      },
+      (response) => {
+        let data = "";
+        response.on("data", (chunk) => {
+          data += chunk;
+        });
+        response.on("end", () => resolve(data));
+      },
+    ).on("error", reject);
+  });
+  expect(html).toContain("/app/@vite/client");
+});
+
+it("keeps disabled RPC disabled and forwards a separate HMR socket", async () => {
+  await writeFile(
+    join(root, "muon.json"),
+    JSON.stringify({ plugin: { pages: [] } }),
+  );
+  await start(
+    { dev: { target: "android" } },
+    { server: { ws: { port: 25965, clientPort: 23960 } } },
+  );
+  await vi.waitFor(() => expect(build).toHaveBeenCalledOnce());
+  expect(build.mock.calls[0]![0].pluginAccess.enabled).toBe(false);
+  expect(adb.mock.calls.map(([, args]) => args)).toContainEqual([
+    "-s",
+    "pixel",
+    "reverse",
+    "--no-rebind",
+    "tcp:23960",
+    "tcp:25965",
+  ]);
 });

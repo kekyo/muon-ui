@@ -393,6 +393,39 @@ it("does not forward a debugger when enableDebugger is false", async () => {
   );
 });
 
+it("finishes deployment when the selected device reconnects after the first build", async () => {
+  const original = adb.getMockImplementation()!;
+  let online = false;
+  let reverse = "";
+  adb.mockImplementation(async (command, args) => {
+    if (args.includes("reverse")) {
+      if (!online) throw new Error("device offline");
+      if (args.includes("--list")) return reverse;
+      if (args.includes("--no-rebind"))
+        reverse = "usb " + args.slice(-2).join(" ");
+    }
+    return await original(command, args);
+  });
+  try {
+    await start({ dev: { target: "android" } });
+    await expect
+      .poll(() =>
+        adb.mock.calls.some(([, args]) => args.includes("--no-rebind")),
+      )
+      .toBe(true);
+    online = true;
+    await expect
+      .poll(() => adb.mock.calls.filter(([, args]) => args.includes("start")), {
+        timeout: 6000,
+      })
+      .toHaveLength(1);
+    expect(reverse).toContain("tcp:5173");
+    expect(build).toHaveBeenCalledOnce();
+  } finally {
+    adb.mockReset();
+  }
+}, 12000);
+
 it("waits across disconnection and reattaches to a new PID without overwriting unrelated forwards", async () => {
   let online = true;
   let pid = "201";

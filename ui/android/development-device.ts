@@ -26,15 +26,18 @@ export const createAndroidDevelopmentDevice = (
 ) => {
   const { adb, serial } = device;
   const debug = createAndroidDebugger(device, logger, origin, debuggerEnabled);
+  // The device may disconnect during the first Gradle build. Remember the
+  // requested routes separately from the ones we actually own and may remove.
+  const routes = new Map<string, string>();
   const owned = new Map<string, string>();
   let closed = false;
   let disconnected = false;
   let active: MuonAndroidApplicationResult | undefined;
   let previousPid: string | undefined;
-  const reverse = async (local: number, remote: number) => {
-    const from = "tcp:" + local;
-    const to = "tcp:" + remote;
-    if (owned.get(from) === to) return;
+  const route = (local: number, remote: number) => {
+    routes.set("tcp:" + local, "tcp:" + remote);
+  };
+  const reverse = async (from: string, to: string) => {
     await adb("reverse", "--no-rebind", from, to);
     owned.set(from, to);
   };
@@ -94,6 +97,8 @@ export const createAndroidDevelopmentDevice = (
     force: boolean,
   ) => {
     active = result;
+    for (const [from, to] of routes)
+      if (owned.get(from) !== to) await reverse(from, to);
     if (!force && (await isInstalled(adb, result)))
       logger.info(`muon already installed ${result.applicationId} (${serial})`);
     else {
@@ -120,9 +125,15 @@ export const createAndroidDevelopmentDevice = (
       return;
     }
     let restored = false;
-    for (const [from, to] of owned) {
-      if (list.some((line) => line.endsWith(` ${from} ${to}`))) continue;
-      await adb("reverse", "--no-rebind", from, to);
+    for (const [from, to] of routes) {
+      const current = list.find((line) => line.includes(` ${from} `));
+      if (current) {
+        // Leave unrelated port bindings alone until their owner releases them.
+        if (owned.get(from) !== to || !current.endsWith(` ${from} ${to}`))
+          return;
+        continue;
+      }
+      await reverse(from, to);
       restored = true;
     }
     if (closed) return;
@@ -133,7 +144,7 @@ export const createAndroidDevelopmentDevice = (
     } else await observe(await pidOf(active.applicationId));
   };
   return {
-    reverse,
+    route,
     deploy,
     restart,
     refresh,

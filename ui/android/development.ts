@@ -202,17 +202,14 @@ export const startAndroidDevelopment = async (
     }
     if (!closed)
       await each(async (session) => {
-        await session.reverse(devicePort, address.port);
+        session.route(devicePort, address.port);
         const ws = server.config.server.ws;
         if (
           ws &&
           server.config.server.hmr !== false &&
           (ws.clientPort || ws.port)
         )
-          await session.reverse(
-            ws.clientPort || ws.port!,
-            ws.port || address.port,
-          );
+          session.route(ws.clientPort || ws.port!, ws.port || address.port);
         await session.deploy(result, force);
       });
   };

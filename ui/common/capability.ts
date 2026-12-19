@@ -1310,11 +1310,12 @@ const createGenericFunctionExport = (
 ): string => `export const ${exportName} = async (...args) =>
   await __muonCall(${JSON.stringify(capabilityId)}, ${JSON.stringify(functionPath)}, args);`;
 
-const createEnvironmentsGetConfigValuesExport = (
+const createEnvironmentsJsonExport = (
+  exportName: "getConfigValues" | "getRuntimeInfo",
   capabilityId: string,
   functionPath: string,
 ): string =>
-  `export const getConfigValues = async () => JSON.parse(await __muonCall(${JSON.stringify(capabilityId)}, ${JSON.stringify(functionPath)}, []));`;
+  `export const ${exportName} = async () => JSON.parse(await __muonCall(${JSON.stringify(capabilityId)}, ${JSON.stringify(functionPath)}, []));`;
 
 // A permission import can span several producer packages, each with its own host capability.
 const createPermissionModuleSource = (
@@ -1406,9 +1407,9 @@ const createModuleSource = (rule: ResolvedRule): string => {
     }
     if (
       rule.namespace === "muon.environments" &&
-      exportName === "getConfigValues"
+      (exportName === "getConfigValues" || exportName === "getRuntimeInfo")
     ) {
-      return createEnvironmentsGetConfigValuesExport(rule.id, functionPath);
+      return createEnvironmentsJsonExport(exportName, rule.id, functionPath);
     }
     if (
       rule.namespace === "muon.environments" &&

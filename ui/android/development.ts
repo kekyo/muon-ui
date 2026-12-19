@@ -234,7 +234,22 @@ export const startAndroidDevelopment = async (
       pending = undefined;
     }
   };
+  // Vite's CLI can relay SIGINT while the first signal is still closing
+  // the server. Keep the listener until both ADB directions are released.
+  let interrupting = false;
+  const interrupt = async () => {
+    if (interrupting || closed) return;
+    interrupting = true;
+    try {
+      await terminal.close();
+    } catch (error) {
+      report(error);
+    } finally {
+      process.off("SIGINT", interrupt);
+    }
+  };
   server.httpServer.once("listening", async () => {
+    process.on("SIGINT", interrupt);
     terminal.bindCLIShortcuts({
       customShortcuts: [
         ...(options.enableDebugger === false
@@ -280,5 +295,6 @@ export const startAndroidDevelopment = async (
     await Promise.allSettled([pending, checking]);
     await watcher?.close();
     await each((session) => session.close());
+    process.off("SIGINT", interrupt);
   };
 };

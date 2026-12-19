@@ -594,3 +594,37 @@ it("overrides simultaneous development from the command line", async () => {
     process.argv.splice(n - 2);
   }
 });
+
+it("closes the Android Vite session and releases both transports on Ctrl+C", async () => {
+  const original = adb.getMockImplementation()!;
+  let reverse = "";
+  adb.mockImplementation(async (command, args) => {
+    if (args.includes("--no-rebind"))
+      reverse = "usb " + args.slice(-2).join(" ");
+    if (args.includes("--list"))
+      return args.includes("reverse")
+        ? reverse
+        : "pixel tcp:38501 localabstract:webview_devtools_remote_3245";
+    return await original(command, args);
+  });
+  const before = process.listeners("SIGINT");
+  try {
+    const vite = await start({ dev: { target: "android" } });
+    await expect
+      .poll(() => adb.mock.calls.some(([, args]) => args.includes("tcp:0")))
+      .toBe(true);
+    // Deliver Ctrl+C only to this server, leaving the Vitest worker running.
+    for (const notify of process.listeners("SIGINT"))
+      if (!before.includes(notify)) await notify("SIGINT");
+    expect(vite.httpServer!.listening).toBe(false);
+    expect(
+      adb.mock.calls
+        .filter(([, args]) => args.includes("--remove"))
+        .map(([, args]) => args.at(-1))
+        .sort(),
+    ).toEqual(["tcp:38501", "tcp:5173"]);
+    expect(process.listeners("SIGINT")).toEqual(before);
+  } finally {
+    adb.mockReset();
+  }
+});

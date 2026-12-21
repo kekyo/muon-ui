@@ -31,6 +31,7 @@ const { build, adb, prepare, desktop, stage, launch } = vi.hoisted(() => ({
   desktop: vi.fn(),
   prepare: vi.fn(async (_options: { prepareGradle: boolean }) => ({
     sdkPath: "/sdk",
+    toolchain: { targetSdk: 37, minSdk: 24 },
   })),
   build: vi.fn(async (input: MuonAndroidApplicationInput) => {
     await mkdir(input.outputDirectory, { recursive: true });
@@ -229,6 +230,42 @@ it("gives the CLI priority and uses the only online device", async () => {
   const n = process.argv.push("--", "--muon-target=android");
   try {
     await start({ dev: { target: "cef" } });
+    await vi.waitFor(() =>
+      expect(
+        adb.mock.calls.find(([, args]) => args.includes("install"))?.[1][1],
+      ).toBe("phone"),
+    );
+  } finally {
+    process.argv.splice(n - 2);
+  }
+});
+
+it("keeps all-target builds on CEF in development until Android is requested", async () => {
+  await start({ build: { allTargets: true } });
+  expect(desktop).toHaveBeenCalledOnce();
+  expect(adb).not.toHaveBeenCalled();
+});
+
+it("selects a named AVD from the CLI ahead of the configured serial", async () => {
+  const n = process.argv.push("--", "--muon-avd=Gone");
+  try {
+    await expect(
+      start({ dev: { target: "cef", android: { serial: "pixel" } } }),
+    ).rejects.toThrow(/Gone/);
+    expect(build).not.toHaveBeenCalled();
+    expect(desktop).not.toHaveBeenCalled();
+  } finally {
+    process.argv.splice(n - 2);
+  }
+});
+
+it("allows the CLI to reselect a device independently of serial settings", async () => {
+  const n = process.argv.push("--", "--muon-select-device");
+  adb.mockResolvedValueOnce(
+    "List of devices attached\nphone device model:Phone\n",
+  );
+  try {
+    await start({ dev: { android: { serial: "pixel" } } });
     await vi.waitFor(() =>
       expect(
         adb.mock.calls.find(([, args]) => args.includes("install"))?.[1][1],

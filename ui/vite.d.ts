@@ -393,6 +393,8 @@ export interface MuonViteDevOptions {
   readonly android?: {
     /** One ADB serial or a list sharing the Android server. Defaults to ANDROID_SERIAL, then automatic or interactive selection. */
     readonly serial?: string | readonly string[];
+    /** Name of an Android Virtual Device to reuse or launch. Mutually exclusive with serial. */
+    readonly avd?: string;
     /** Development application ID. Defaults to the app's ID followed by .dev. */
     readonly applicationId?: string;
     /** DevTools frontend for the Android d shortcut. Defaults to the bundled CEF frontend. */

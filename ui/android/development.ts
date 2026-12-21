@@ -14,7 +14,11 @@ import {
   resolvePackageDirectory,
 } from "../common/build-config.ts";
 import { ensureMuonGitignoreEntry } from "../common/gitignore.ts";
-import { buildMuonAndroidTarget, prepareMuonAndroidTarget } from "./target.ts";
+import {
+  androidDeviceRequirements,
+  buildMuonAndroidTarget,
+  prepareMuonAndroidTarget,
+} from "./target.ts";
 import { selectAndroidDevices } from "./devices.ts";
 import { createAndroidDevelopmentDevice } from "./development-device.ts";
 import { createAndroidDevTools } from "./development-devtools.ts";
@@ -29,6 +33,7 @@ import type { MuonServiceInput } from "../common/service-inputs.ts";
  * @param server Development server owning this session.
  * @param terminal Vite server owning terminal shortcuts for all backends.
  * @param options Plugin configuration.
+ * @param selection Command-line overrides for this session only.
  * @param runtimePluginConfig Policy of the modules served by this Vite instance.
  * @param nativePluginAccess Android native artifacts resolved by Vite.
  * @param certificateAuthority Generated localhost CA, or undefined for user-supplied HTTPS.
@@ -39,6 +44,7 @@ export const startAndroidDevelopment = async (
   server: ViteDevServer,
   terminal: ViteDevServer,
   options: MuonVitePluginOptions,
+  selection: { avd: string | undefined; selectDevice: boolean },
   runtimePluginConfig: MuonRuntimePluginConfig,
   nativePluginAccess: MuonResolvedPluginAccessOptions | undefined,
   certificateAuthority: string | undefined,
@@ -64,11 +70,25 @@ export const startAndroidDevelopment = async (
     process.env,
     false,
   );
-  const devices = await selectAndroidDevices(
-    tools.sdkPath,
+  const { abis, minSdk } = androidDeviceRequirements({
+    ...(config.android as Record<string, unknown>),
+    ...build.android,
+  });
+  const deviceOptions =
+    selection.avd !== undefined || selection.selectDevice
+      ? undefined
+      : options.dev?.android;
+  const devices = await selectAndroidDevices({
+    sdkPath: tools.sdkPath,
     root,
-    options.dev?.android?.serial,
-  );
+    serial: deviceOptions?.serial,
+    avd: selection.avd ?? deviceOptions?.avd,
+    selectDevice: selection.selectDevice,
+    minSdk: minSdk ?? tools.toolchain.minSdk,
+    targetSdk: tools.toolchain.targetSdk,
+    abis,
+    info: (message) => logger.info(message),
+  });
   for (const device of devices)
     logger.info(`muon Android: ${device.model} (${device.serial})`);
   server.ws.on("muon:android:connected", (_data, client) => {

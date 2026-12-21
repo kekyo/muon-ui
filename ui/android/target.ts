@@ -195,6 +195,30 @@ export const prepareMuonAndroidTarget = async (
 };
 
 /**
+ * Resolves installation requirements shared by AVD selection and the APK builder.
+ * @param android Merged configuration with explicit build options applied.
+ * @returns Supported ABIs and the optional minimum SDK override.
+ */
+export const androidDeviceRequirements = (android: RecordValue) => {
+  const abis = strings(
+    android.abis ?? ["arm64-v8a", "x86_64"],
+    "android.abis",
+  ).map((abi) => {
+    if (abi !== "arm64-v8a" && abi !== "x86_64")
+      throw new Error("android.abis supports arm64-v8a and x86_64 only.");
+    return abi;
+  });
+  if (abis.length === 0) throw new Error("android.abis must not be empty.");
+  const minSdk = android.minSdk;
+  if (
+    minSdk !== undefined &&
+    (typeof minSdk !== "number" || !Number.isSafeInteger(minSdk) || minSdk < 1)
+  )
+    throw new Error("android.minSdk must be a positive integer.");
+  return { abis, minSdk };
+};
+
+/**
  * Validates public app inputs before invoking the packaged Android builder.
  * @param input - Project, asset and configuration sources with their base paths.
  * @returns Android APK information without desktop runtime fields.
@@ -352,15 +376,7 @@ export const buildMuonAndroidTarget = async (input: {
     throw new Error(
       "android.versionCode must be an integer from 1 to 2100000000.",
     );
-  const abis = strings(
-    android.abis ?? ["arm64-v8a", "x86_64"],
-    "android.abis",
-  ).map((abi) => {
-    if (abi !== "arm64-v8a" && abi !== "x86_64")
-      throw new Error("android.abis supports arm64-v8a and x86_64 only.");
-    return abi;
-  });
-  if (abis.length === 0) throw new Error("android.abis must not be empty.");
+  const { abis, minSdk } = androidDeviceRequirements(android);
   const libraries = strings(android.libraries ?? [], "android.libraries").map(
     (name) => {
       if (!/\.(jar|aar)$/u.test(name))
@@ -371,12 +387,6 @@ export const buildMuonAndroidTarget = async (input: {
       );
     },
   );
-  const minSdk = android.minSdk;
-  if (
-    minSdk !== undefined &&
-    (typeof minSdk !== "number" || !Number.isSafeInteger(minSdk) || minSdk < 1)
-  )
-    throw new Error("android.minSdk must be a positive integer.");
   const features = Object.fromEntries(
     Object.entries(object(android.features, "android.features")).map(
       ([name, required]) => {

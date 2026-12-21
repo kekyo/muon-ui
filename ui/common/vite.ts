@@ -91,6 +91,18 @@ const developmentArguments = (argv: readonly string[]): readonly string[] => {
   return separatorIndex < 0 ? [] : argv.slice(separatorIndex + 1);
 };
 
+const androidDeviceArguments = (args: readonly string[]) => {
+  const avd = args
+    .find((arg) => arg.startsWith("--muon-avd="))
+    ?.slice("--muon-avd=".length);
+  const selectDevice = args.includes("--muon-select-device");
+  if (avd !== undefined && (!avd.trim() || selectDevice))
+    throw new Error(
+      "Specify either --muon-avd=<name> or --muon-select-device.",
+    );
+  return { avd, selectDevice };
+};
+
 const developmentTarget = (
   options: MuonVitePluginOptions,
   args: readonly string[],
@@ -98,6 +110,12 @@ const developmentTarget = (
   const cli = args
     .find((arg) => arg.startsWith("--muon-target="))
     ?.slice("--muon-target=".length);
+  const { avd, selectDevice } = androidDeviceArguments(args);
+  if (avd !== undefined || selectDevice) {
+    if (cli !== undefined && cli !== "android")
+      throw new Error("Android device options require the Android target.");
+    return "android";
+  }
   if (cli === undefined && options.dev?.targets !== undefined) {
     if (options.dev.target !== undefined)
       throw new Error("Specify either dev.target or dev.targets.");
@@ -405,6 +423,8 @@ export interface MuonViteDevOptions {
   readonly android?: {
     /** One ADB serial or a list sharing the Android server. Defaults to ANDROID_SERIAL, then automatic or interactive selection. */
     readonly serial?: string | readonly string[];
+    /** Name of an Android Virtual Device to reuse or launch. Mutually exclusive with serial. */
+    readonly avd?: string;
     /** Development application ID. Defaults to the app's ID followed by .dev. */
     readonly applicationId?: string;
     /** DevTools frontend for the Android d shortcut. Defaults to the bundled CEF frontend. */
@@ -852,6 +872,7 @@ const createMuonPlugin = (
           server,
           terminal ?? server,
           pluginOptions,
+          androidDeviceArguments(args),
           getRuntimePluginConfig(),
           resolvedPluginAccess,
           developmentCa,

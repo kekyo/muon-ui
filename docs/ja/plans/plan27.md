@@ -347,6 +347,27 @@ CDPのターゲット情報からDevToolsのフロントエンドURLを取得し
 
 なお、foobarの `vite.config.ts` にある `devtools` はVite側の開発ツール設定です。WebViewのChromium DevToolsとは別に扱う必要があります。
 
+### CEF内蔵DevToolsでの接続検証
+
+Linux版のMuon（CEF 147.0.14）で、PCにインストールしたChromeやChromiumを起動せずにAndroidのWebViewを操作できました。検証にはCEF内蔵のDevToolsと、PC上でCDPのメッセージを中継するNode.jsのプログラムを使いました。[現在の `d` キーの動作](../../../ui/android/development-debugger.ts)は変更していません。
+
+| 検証対象 | ADBの転送先への直接接続 | PC上で中継した場合 |
+|---|---|---|
+| Pixel 6（Android 17、WebView 159） | HTTP 403 | ElementsでDOMを確認し、Consoleからページの表示を変更 |
+| エミュレーター（Android 16、WebView 133） | HTTP 403 | 同じ操作に加え、NetworkでWebViewからのリクエストとHTTP 200の応答を確認 |
+
+Muonの `browser.startPage` に[内蔵DevToolsのURL](https://chromium.googlesource.com/devtools/devtools-frontend/+/c9853f7b87633c59a57ae8152be2dee3ae50b7eb/front_end/core/host/InspectorFrontendHostStub.ts#497)を指定しました。`devtools_app.html` と `inspector.html` の両方が開き、後者ではWebViewの画面も表示されました。
+
+```text
+devtools://devtools/bundled/inspector.html?ws=127.0.0.1:<中継ポート>/cdp/<セッションID>
+```
+
+`ws` に `adb forward` の転送先を直接指定すると、WebViewは[接続元の検査](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/content/browser/devtools/devtools_http_handler.cc#920)で `devtools://devtools` からの接続を拒否しました。
+
+検証用の中継プログラムは `127.0.0.1` で待ち受け、接続元が `devtools://devtools` で、ホストとセッションごとに生成したパスが一致する場合だけ接続を受け付けます。中継先は `/json/list` から選んだ開発中のページ1件です。
+
+WebView 133では `Network.emulateNetworkConditionsByRule` などのCDPコマンドが未対応でした。通信の記録は確認できましたが、通信速度の制限は未検証です。
+
 ### Android実機側の操作
 
 将来的には、実機側にも開発用メニューがあると便利です。

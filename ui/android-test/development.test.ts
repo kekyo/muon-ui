@@ -112,10 +112,11 @@ afterEach(async () => {
 });
 
 it("starts the selected device with a separate development APK for an Android-only project", async () => {
-  await start({
+  const vite = await start({
     build: { targets: ["android"] },
     dev: { config: { channel: "development" } },
   });
+  expect(vite.config.server.forwardConsole.enabled).toBe(false);
   await vi.waitFor(() =>
     expect(adb.mock.calls.some(([, args]) => args.includes("start"))).toBe(
       true,
@@ -124,6 +125,7 @@ it("starts the selected device with a separate development APK for an Android-on
   expect(build.mock.calls[0]?.[0]).toMatchObject({
     applicationId: "dev.muon.foobar.dev",
     variant: "debug",
+    web: { developmentConsole: true },
     values: { channel: "development" },
   });
   expect(adb.mock.calls.map(([command, args]) => [command, ...args])).toEqual(
@@ -150,6 +152,13 @@ it("starts the selected device with a separate development APK for an Android-on
       ],
     ]),
   );
+});
+it("keeps explicit Vite console forwarding for Android development", async () => {
+  const vite = await start(
+    { dev: { target: "android" } },
+    { server: { forwardConsole: { logLevels: ["warn"] } } },
+  );
+  expect(vite.config.server.forwardConsole.logLevels).toEqual(["warn"]);
 });
 it("selects Android for development independently of mixed build targets", async () => {
   await start({
@@ -385,6 +394,9 @@ it("does not forward a debugger when enableDebugger is false", async () => {
     ),
   );
   expect(keys.map((k) => k.key).sort()).toEqual(["a", "i", "l"]);
+  expect(build.mock.calls[0]![0].web).toMatchObject({
+    developmentConsole: true,
+  });
   expect(adb.mock.calls.some(([, args]) => args.includes("forward"))).toBe(
     false,
   );

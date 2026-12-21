@@ -396,6 +396,9 @@ describe("public Android builds", () => {
       }),
     ]);
     expect(result.targets[0]).not.toHaveProperty("launcherPath");
+    expect(buildAndroid.mock.calls[0]![0].web).not.toHaveProperty(
+      "developmentConsole",
+    );
     expect(
       (({ environment, ...input }) => input)(buildAndroid.mock.calls[0]![0]),
     ).toEqual(

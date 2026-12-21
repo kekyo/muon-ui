@@ -503,7 +503,7 @@ export const buildMuonAndroidTarget = async (input: {
     assetsDirectory: input.assets.sourcePath,
     assetPath,
     startPage,
-    web,
+    web: input.development ? { ...web, developmentConsole: true } : web,
     applicationId,
     label: string(
       options.android?.label ?? options.appName ?? android.label ?? defaultName,

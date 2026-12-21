@@ -772,6 +772,9 @@ const createMuonPlugin = (
           developmentCa = tls.certificateAuthority;
         }
         if (config.server?.host === undefined) server.host = "127.0.0.1";
+        // Android already forwards the WebView console through logcat.
+        if (config.server?.forwardConsole === undefined)
+          server.forwardConsole = false;
       }
       return { server };
     },

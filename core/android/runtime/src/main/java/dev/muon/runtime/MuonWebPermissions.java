@@ -7,11 +7,14 @@ package dev.muon.runtime;
 
 import android.Manifest;
 import android.os.Build;
+import android.util.Log;
+import android.webkit.ConsoleMessage;
 import android.webkit.GeolocationPermissions;
 import android.webkit.WebChromeClient;
 import android.webkit.WebView;
 
-/** Owns WebView geolocation continuations and retries a hosted page after Android grants LAN access. */
+/** Owns WebView geolocation continuations, retries a hosted page after Android grants LAN access,
+ * and forwards console messages during development. */
 final class MuonWebPermissions extends WebChromeClient {
     private final MuonAndroidPermissions permissions;
     private final WebView view;
@@ -25,6 +28,20 @@ final class MuonWebPermissions extends WebChromeClient {
         this.view = view;
         this.deployment = deployment;
         this.retry = retry;
+    }
+
+    @Override public boolean onConsoleMessage(ConsoleMessage message) {
+        if (!deployment.developmentConsole) return super.onConsoleMessage(message);
+        String source = message.sourceId();
+        if (source == null || source.isEmpty()) source = "<anonymous>";
+        String text = message.message() + " (" + source + ":" + message.lineNumber() + ")";
+        switch (message.messageLevel()) {
+            case ERROR -> Log.e("MuonConsole", text);
+            case WARNING -> Log.w("MuonConsole", text);
+            case TIP, DEBUG -> Log.d("MuonConsole", text);
+            default -> Log.i("MuonConsole", text);
+        }
+        return true;
     }
 
     private boolean hasLocation() {

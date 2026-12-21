@@ -163,11 +163,30 @@ export default function App(){
         expect(events.join("\n")).toContain("HMR connected");
         await expect.poll(() => events.join("\n")).toContain("HMR updated");
         await call("browser_evaluate", {
-          function: '() => console.log("Android development console test")',
+          function: `() => {
+            console.debug("Android development debug");
+            console.log("Android development console test");
+            console.warn("Android development warning");
+            console.error("Android development error");
+          }`,
         });
         await expect
           .poll(() => events.join("\n"), { timeout: 5000 })
-          .toContain("Android development console test");
+          .toMatch(/E MuonConsole\s*: Android development error/u);
+        expect(events.join("\n")).toMatch(
+          /D MuonConsole\s*: Android development debug \(.+:\d+\)/u,
+        );
+        expect(events.join("\n")).toMatch(
+          /I MuonConsole\s*: Android development console test/u,
+        );
+        expect(events.join("\n")).toMatch(
+          /W MuonConsole\s*: Android development warning/u,
+        );
+        expect(
+          events.filter((line) =>
+            line.includes("Android development console test"),
+          ),
+        ).toHaveLength(1);
         await call("browser_evaluate", {
           function: '() => { location.href="/missing-page.html"; }',
         });

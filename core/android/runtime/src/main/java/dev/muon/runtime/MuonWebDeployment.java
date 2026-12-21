@@ -22,6 +22,7 @@ final class MuonWebDeployment {
     final String origin;
     final boolean restricted;
     final boolean hasDocumentScript;
+    final boolean developmentConsole;
     final String[] locationPermissions;
     final boolean localNetworkPermission;
     private final Set<String> resources = new HashSet<>();
@@ -33,6 +34,7 @@ final class MuonWebDeployment {
         JSONArray extra = web == null ? null : web.optJSONArray("resourceOrigins");
         restricted = !BUNDLED_ORIGIN.equals(origin) || extra != null;
         hasDocumentScript = web != null && web.optBoolean("documentStartScript");
+        developmentConsole = web != null && web.optBoolean("developmentConsole");
         localNetworkPermission = web != null && web.optBoolean("localNetworkPermission");
         JSONArray location = web == null ? null : web.optJSONArray("locationPermissions");
         locationPermissions = new String[location == null ? 0 : location.length()];

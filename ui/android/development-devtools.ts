@@ -37,6 +37,21 @@ export const createAndroidDevTools = (
   if (mode !== "cef")
     throw new Error('Expected dev.android.devtools to be "cef" or "external".');
 
+  return createAndroidToolRuntime(root, packageDirectory, options);
+};
+
+/**
+ * Prepares the desktop runtime lazily for one or more Android tool windows.
+ * @param root Project directory.
+ * @param packageDirectory Installed package directory.
+ * @param options CEF and Muon runtime settings.
+ * @returns Memoized runtime preparation, independent of the CDP setting.
+ */
+export const createAndroidToolRuntime = (
+  root: string,
+  packageDirectory: string,
+  options: MuonVitePluginOptions,
+) => {
   const prepare = async () => {
     const target = getDefaultMuonPrepareTarget(process.platform, process.arch);
     const prepared = await runMuonPrepare({
@@ -88,43 +103,79 @@ export const openBundledDevTools = async (
   endpoint: string,
   warn: (error: unknown) => void,
 ) => {
-  const directory = await mkdtemp(join(tmpdir(), "muon-android-devtools-"));
-  let relay: Awaited<ReturnType<typeof startAndroidDevToolsRelay>> | undefined;
+  const relay = await startAndroidDevToolsRelay(
+    endpoint,
+    "devtools://devtools",
+    warn,
+  );
+  return await openAndroidToolWindow(
+    executable,
+    {
+      browser: {
+        startPage:
+          "devtools://devtools/bundled/inspector.html?ws=" +
+          relay.url.slice("ws://".length),
+      },
+      network: {
+        allow: [
+          "devtools://devtools/**",
+          "devtools://theme/**",
+          relay.url,
+          "data:image/**",
+        ],
+        localAccess: {
+          loopbackOrigins: [{ scheme: "devtools", domain: "devtools" }],
+        },
+      },
+    },
+    async () => relay.close(),
+    warn,
+  );
+};
+
+/**
+ * Runs an isolated development tool with no application plugins or persistent profile.
+ * @param executable Prepared desktop executable.
+ * @param options Tool assets, start page and network policy.
+ * @param release Releases the tool endpoint on exit or launch failure.
+ * @param warn Nonfatal diagnostics.
+ * @returns Window lifetime and shutdown hook.
+ */
+export const openAndroidToolWindow = async (
+  executable: string,
+  options: {
+    browser: { startPage: string };
+    network: object;
+    asset?: { sourcePath: string };
+  },
+  release: () => Promise<void>,
+  warn: (error: unknown) => void,
+) => {
+  let directory: string | undefined;
   const cleanup = async () => {
-    relay?.close();
     try {
-      await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+      await release();
     } catch (error) {
       warn(error);
     }
+    if (directory)
+      try {
+        await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+      } catch (error) {
+        warn(error);
+      }
   };
   try {
-    relay = await startAndroidDevToolsRelay(
-      endpoint,
-      "devtools://devtools",
-      warn,
-    );
+    directory = await mkdtemp(join(tmpdir(), "muon-android-tool-"));
     const config = join(directory, "muon.json");
     await writeFile(
       config,
       JSON.stringify({
+        ...options,
         browser: {
+          ...options.browser,
           profilePath: join(directory, "profile"),
           titleBarType: "native",
-          startPage:
-            "devtools://devtools/bundled/inspector.html?ws=" +
-            relay.url.slice("ws://".length),
-        },
-        network: {
-          allow: [
-            "devtools://devtools/**",
-            "devtools://theme/**",
-            relay.url,
-            "data:image/**",
-          ],
-          localAccess: {
-            loopbackOrigins: [{ scheme: "devtools", domain: "devtools" }],
-          },
         },
         plugin: { mode: "simple", pages: [], plugins: [] },
       }),
@@ -148,6 +199,7 @@ export const openBundledDevTools = async (
       });
     });
     return {
+      closed,
       get running() {
         return running;
       },

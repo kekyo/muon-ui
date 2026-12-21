@@ -41,3 +41,28 @@ export interface FileProgress {
   /** Combined file size in bytes. */
   total: number;
 }
+
+/** Identity fixed by the host for the lifetime of one window. */
+export interface FileWindowInfo {
+  /** Initial PC directory. */
+  root: string;
+  /** Connected device model. */
+  model: string;
+  /** ADB transport identifier. */
+  serial: string;
+  /** Application whose data is visible. */
+  applicationId: string;
+}
+
+/** Operations available on the selected Android application. */
+export type AppAction = "status" | "start" | "stop" | "restart";
+
+/** Process state reported to the file window. */
+export type AppState = "stopped" | "running" | "disconnected";
+
+/** Requests never contain a device identifier or a shell command. */
+export type FileRequest =
+  | { action: "info" | "cancel" | AppAction }
+  | { action: "list" | "preview" | "remove"; side: FileSide; path: string }
+  | { action: "mkdir" | "rename"; side: FileSide; path: string; name: string }
+  | { action: "transfer"; transfer: TransferRequest };

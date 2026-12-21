@@ -96,7 +96,15 @@ const assertKeystoreIsNotPackaged = async (
     }
   }
 };
-const settings = (
+/**
+ * Resolves Android settings and paths from the configuration and Vite options.
+ * @param root Project root.
+ * @param config Muon configuration.
+ * @param configDirectory Directory containing the configuration file.
+ * @param options Explicit Android build overrides.
+ * @returns Merged settings with resolved input locations.
+ */
+export const androidSettings = (
   root: string,
   config: RecordValue,
   configDirectory: string,
@@ -136,7 +144,7 @@ export const includeAndroidTarget = async (input: {
   optionalSigning: boolean;
   progress: MuonProgressCallback | undefined;
 }): Promise<boolean> => {
-  const resolved = settings(
+  const resolved = androidSettings(
     input.root,
     input.config,
     input.configDirectory,
@@ -187,7 +195,7 @@ export const prepareMuonAndroidTarget = async (
   environment: NodeJS.ProcessEnv,
   prepareGradle: boolean,
 ) => {
-  const resolved = settings(root, config, configDirectory, options);
+  const resolved = androidSettings(root, config, configDirectory, options);
   return await prepareAndroid({
     componentsDirectory: join(packageDirectory, "android"),
     sdkPath: resolved.sdkPath,
@@ -220,6 +228,47 @@ export const androidDeviceRequirements = (android: RecordValue) => {
   return { abis, minSdk };
 };
 
+const defaultAndroidName = (packageJson: RecordValue) =>
+  typeof packageJson.name === "string" ? packageJson.name : "application";
+
+/**
+ * Applies the same application ID precedence for APK generation and file access.
+ * @param packageJson Application manifest supplying the fallback name.
+ * @param config Muon configuration.
+ * @param options Explicit build settings.
+ * @param development Development ID override, or undefined for regular builds.
+ * @returns Android package name.
+ */
+export const resolveAndroidApplicationId = (
+  packageJson: RecordValue,
+  config: RecordValue,
+  options: MuonBuildOptions,
+  development: { applicationId: string | undefined } | undefined,
+) => {
+  const android = object(config.android, "android");
+  const defaultId = `dev.muon.${defaultAndroidName(packageJson)
+    .replace(/^@[^/]+\//u, "")
+    .replace(/[^A-Za-z0-9_]/gu, "_")
+    .replace(/^[^A-Za-z]/u, "app_")}`;
+  const baseId = string(
+    options.android?.applicationId ??
+      options.appId ??
+      android.applicationId ??
+      defaultId,
+    "android.applicationId",
+  );
+  const applicationId = development
+    ? (development.applicationId ?? baseId + ".dev")
+    : baseId;
+  if (
+    !/^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/u.test(applicationId)
+  )
+    throw new Error(
+      "android.applicationId must contain at least two Java-style identifier segments.",
+    );
+  return applicationId;
+};
+
 /**
  * Validates public app inputs before invoking the packaged Android builder.
  * @param input - Project, asset and configuration sources with their base paths.
@@ -246,7 +295,7 @@ export const buildMuonAndroidTarget = async (input: {
   };
 }): Promise<MuonAndroidBuildTargetResult> => {
   const { root, options, config, packageJson } = input;
-  const resolved = settings(
+  const resolved = androidSettings(
     root,
     config,
     input.configDirectory,
@@ -346,28 +395,12 @@ export const buildMuonAndroidTarget = async (input: {
       "Android browser.contextMenu currently supports standard only.",
     );
 
-  const defaultName =
-    typeof packageJson.name === "string" ? packageJson.name : "application";
-  const defaultId = `dev.muon.${defaultName
-    .replace(/^@[^/]+\//u, "")
-    .replace(/[^A-Za-z0-9_]/gu, "_")
-    .replace(/^[^A-Za-z]/u, "app_")}`;
-  const baseId = string(
-    options.android?.applicationId ??
-      options.appId ??
-      android.applicationId ??
-      defaultId,
-    "android.applicationId",
+  const applicationId = resolveAndroidApplicationId(
+    packageJson,
+    config,
+    options,
+    input.development,
   );
-  const applicationId = input.development
-    ? (input.development.applicationId ?? baseId + ".dev")
-    : baseId;
-  if (
-    !/^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/u.test(applicationId)
-  )
-    throw new Error(
-      "android.applicationId must contain at least two Java-style identifier segments.",
-    );
   const versionCode = android.versionCode ?? 1;
   if (
     !Number.isInteger(versionCode) ||
@@ -562,7 +595,10 @@ export const buildMuonAndroidTarget = async (input: {
     web: input.development ? { ...web, developmentConsole: true } : web,
     applicationId,
     label: string(
-      options.android?.label ?? options.appName ?? android.label ?? defaultName,
+      options.android?.label ??
+        options.appName ??
+        android.label ??
+        defaultAndroidName(packageJson),
       "android.label",
     ),
     versionCode,

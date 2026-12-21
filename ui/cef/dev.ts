@@ -275,7 +275,12 @@ const isMissingVitePackageError = (error: unknown): boolean => {
 const hasViteServerProxyConfiguration = (proxy: unknown): boolean =>
   typeof proxy === "object" && proxy !== null && Object.keys(proxy).length > 0;
 
-const loadViteMuonOptions = async (
+/**
+ * Reads the development options without creating a Vite server or running builds.
+ * @param cwd Project working directory.
+ * @returns Project root and configured Muon options, including non-Vite defaults.
+ */
+export const loadViteMuonOptions = async (
   cwd: string,
 ): Promise<LoadedViteMuonOptions> => {
   let vite: typeof import("vite");

@@ -6,6 +6,7 @@
 
 import { prepareMuonAndroid } from "./build.js";
 import { Command } from "commander";
+import { runFilesCommand } from "../android/file-command.ts";
 
 import {
   getDefaultMuonPrepareTarget,
@@ -802,6 +803,20 @@ const createCliCommand = (): Command => {
     .action(async () => {
       await runInitCommand();
     });
+
+  program
+    .command("files")
+    .description(
+      "Browse and transfer files in an installed Android debug application",
+    )
+    .requiredOption("--target <target>", "android")
+    .option(
+      "--app-id <id>",
+      "installed application ID (defaults to the development app)",
+    )
+    .option("--muon-avd <name>", "open this Android Virtual Device")
+    .option("--muon-select-device", "choose a device or AVD again")
+    .action(runFilesCommand);
 
   program
     .command("prepare")

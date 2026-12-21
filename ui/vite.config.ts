@@ -22,6 +22,29 @@ import muonNodePackageJson from "../node/package.json" with { type: "json" };
 const testFile = "*.{test,spec}.?(c|m)[jt]s?(x)";
 
 export default defineConfig(async ({ mode }): Promise<UserConfig> => {
+  if (mode === "android-files")
+    return {
+      root: resolve("android-files"),
+      base: "./",
+      build: {
+        target: "es2022",
+        outDir: resolve("dist/android-files/main"),
+        emptyOutDir: true,
+        rolldownOptions: {
+          onLog: (level, log, forward) => {
+            // This entire page runs in CEF. MUI's React Server Components
+            // boundary has no effect in a browser-only build.
+            if (
+              log.code === "MODULE_LEVEL_DIRECTIVE" &&
+              log.message.includes('"use client"') &&
+              log.message.includes("@mui/")
+            )
+              return;
+            forward(level, log);
+          },
+        },
+      },
+    };
   const isCjs = mode === "cjs";
   const isAndroidHost = mode === "android-host";
   const isLinuxDependencies = mode === "linux-dependencies";

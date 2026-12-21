@@ -1,0 +1,247 @@
+* {
+  box-sizing: border-box;
+}
+:root {
+  font:
+    13px system-ui,
+    sans-serif;
+  color: #182c42;
+  background: #edf2f6;
+  --line: #dce3ea;
+  --accent: #007968;
+  --muted: #55697e;
+}
+body,
+h1,
+h2,
+p {
+  margin: 0;
+}
+#root {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  min-width: 640px;
+}
+#root .MuiButton-root {
+  min-width: 30px;
+  padding: 5px;
+  border-radius: 6px;
+  text-transform: none;
+  line-height: 1.25;
+  color: var(--muted);
+  font: inherit;
+  font-weight: 550;
+}
+#root .MuiButton-root:hover {
+  color: var(--accent);
+  background: #e4f4f0;
+}
+#root .MuiButton-root:disabled {
+  opacity: 0.35;
+}
+#root .MuiButton-root svg {
+  font-size: 17px;
+}
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid #009883;
+}
+header,
+aside,
+.toolbar,
+.location,
+.name,
+footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+header {
+  padding: 14px 19px;
+  gap: 14px;
+  background: #14283f;
+  color: white;
+}
+.logo {
+  display: grid;
+  place-items: center;
+  background: #5ce3bf;
+  color: #103047;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  font-size: 25px;
+}
+.identity {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.identity span {
+  font-size: 12px;
+  color: #bed0de;
+  font-family: monospace;
+}
+.identity span,
+.identity strong,
+.row span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+h1 {
+  font-size: 18px;
+  font-weight: 640;
+  letter-spacing: -0.35px;
+}
+h2 {
+  font-size: 14px;
+  margin-right: auto;
+}
+.device {
+  text-align: right;
+  margin-left: auto;
+}
+.status {
+  border-radius: 20px;
+  padding: 5px 10px;
+  color: #d3deec;
+  background: #2f465d;
+  text-transform: capitalize;
+  font-size: 12px;
+}
+.status::before {
+  content: "";
+  display: inline-block;
+  border-radius: 50%;
+  width: 7px;
+  height: 7px;
+  background: currentColor;
+  margin-right: 6px;
+}
+.running {
+  color: #78efc4;
+  background: #1d494e;
+}
+.disconnected {
+  color: #ffc8a8;
+}
+main {
+  display: flex;
+  padding: 14px;
+  gap: 12px;
+  flex: 1;
+  min-height: 0;
+}
+section {
+  display: flex;
+  flex-flow: column;
+  min-width: 0;
+  flex: 1;
+  background: #fff;
+  border-radius: 10px;
+  border: 1px solid #d1dce6;
+  box-shadow: 0 1px 2px #1a384708;
+  overflow: hidden;
+}
+.toolbar {
+  padding: 9px 12px 6px 15px;
+  color: var(--accent);
+  font-size: 20px;
+}
+.toolbar h2 {
+  color: #192e42;
+}
+.location {
+  padding: 0 12px 12px;
+  gap: 4px;
+}
+input {
+  min-width: 0;
+  flex: 1;
+  padding: 7px 9px;
+  border: 1px solid #d2dce4;
+  border-radius: 6px;
+  color: inherit;
+  background: #f9fbfd;
+  font: 13px monospace;
+}
+.grid {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  user-select: none;
+}
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 78px 135px;
+  padding: 0 14px;
+  height: 34px;
+  gap: 10px;
+  align-items: center;
+  cursor: default;
+}
+.row span:nth-child(2) {
+  text-align: right;
+}
+.row > span:last-child {
+  text-align: right;
+}
+.heading {
+  height: 31px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #f6f8fb;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  border-block: 1px solid var(--line);
+}
+.entry {
+  border-bottom: 1px solid #f2f5f8;
+}
+.entry:hover {
+  background: #f1f7f9;
+}
+.entry > span:not(.name) {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.name svg {
+  font-size: 17px;
+  color: #778ea2;
+  flex: none;
+}
+.name.directory svg {
+  color: #d3830a;
+  fill: #fff1c6;
+}
+footer {
+  padding: 10px 14px;
+  color: var(--muted);
+  font-size: 12px;
+  border-top: 1px solid var(--line);
+}
+.empty {
+  text-align: center;
+  margin: 40px 0;
+  color: var(--muted);
+}
+aside {
+  background: #fff2ef;
+  color: #9f2b1b;
+  padding: 5px 16px;
+  overflow-wrap: anywhere;
+  justify-content: space-between;
+}
+@media (max-width: 890px) {
+  .row {
+    grid-template-columns: 1fr 70px;
+  }
+  .row > span:last-child {
+    display: none;
+  }
+}

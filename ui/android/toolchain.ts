@@ -66,7 +66,13 @@ const findExecutable = async (
   return undefined;
 };
 
-const sdkDirectory = async (
+/**
+ * Locates an SDK without requiring the Java or Gradle build tools.
+ * @param sdkPath Project override.
+ * @param environment Host environment with SDK or adb path.
+ * @returns Installation directory if configured or found on PATH.
+ */
+export const sdkDirectory = async (
   sdkPath: string | undefined,
   environment: NodeJS.ProcessEnv,
 ) => {

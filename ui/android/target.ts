@@ -15,7 +15,7 @@ import {
   type MuonAndroidApplicationInput,
   type MuonAndroidApplicationResult,
 } from "./build.js";
-import { prepareAndroid } from "./toolchain.js";
+import { hasAndroidSdk, prepareAndroid } from "./toolchain.js";
 import { validateMuonAndroidConfig } from "../../core/android/renderer/android-config.js";
 import { resolveMuonAndroidInitialSystemBars } from "../../core/android/system-bars-config.js";
 import { resolveMuonNotificationConfig } from "../common/notification-config.js";
@@ -119,6 +119,50 @@ const settings = (
     icon: path("icon"),
     pluginsDirectory: options?.plugins === undefined ? configDirectory : root,
   };
+};
+
+/**
+ * Checks Android eligibility before building a distribution or packaging an APK.
+ * @param input Resolved project settings, other eligible targets and signing policy.
+ * @returns Whether to build Android. An Android-only request must produce an APK.
+ */
+export const includeAndroidTarget = async (input: {
+  root: string;
+  config: RecordValue;
+  configDirectory: string;
+  android: MuonAndroidOptions | undefined;
+  environment: NodeJS.ProcessEnv;
+  hasDesktop: boolean;
+  optionalSigning: boolean;
+}): Promise<boolean> => {
+  const resolved = settings(
+    input.root,
+    input.config,
+    input.configDirectory,
+    input.android,
+  );
+  if (!(await hasAndroidSdk(resolved.sdkPath, input.environment))) {
+    if (!input.hasDesktop)
+      throw new Error(
+        "Android SDK not found. Set ANDROID_HOME or android.sdkPath.",
+      );
+    // Keep stdout machine-readable for CLI --json and artifact path consumers.
+    process.stderr.write(
+      "muon info: Android SDK not found. Android was excluded from the build.\n",
+    );
+    return false;
+  }
+  if (
+    input.optionalSigning &&
+    input.hasDesktop &&
+    resolved.merged.signing === undefined
+  ) {
+    process.stderr.write(
+      "muon warning: android.signing is not configured. Skipping the release APK.\n",
+    );
+    return false;
+  }
+  return true;
 };
 
 /**

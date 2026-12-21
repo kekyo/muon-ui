@@ -62,14 +62,13 @@ import {
   attachMuonVitePluginRuntimeState,
 } from "./vite-options.js";
 import {
+  androidViteBundle,
   muonBuildSequenceSuppressViteBuildEnvironmentKey,
   muonBuildSequenceTargetsEnvironmentKey,
 } from "./build-sequence.js";
 import { createVitePackagedAssetOptions } from "./vite-assets.js";
-import {
-  createMuonProgressRenderer,
-  type MuonProgressCallback,
-} from "./progress.js";
+import { createMuonProgressRenderer } from "./progress.js";
+import type { InternalMuonBuildOptions } from "./build-types.ts";
 import type { MuonWindowsCodeSigningOptions } from "../cef/windows-code-signing.js";
 import {
   assertMuonNodeProjectViteBuildIsSafe,
@@ -83,11 +82,6 @@ export type {
 } from "../cef/windows-code-signing.js";
 
 type MuonWatchIgnored = NonNullable<WatchOptions["ignored"]>;
-
-interface InternalMuonBuildOptions extends MuonBuildOptions {
-  progress?: MuonProgressCallback;
-  nativePluginAccess?: MuonResolvedPluginAccessOptions;
-}
 
 const getErrorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
@@ -277,7 +271,7 @@ export interface MuonViteBuildOptions {
   targets?: readonly string[];
 
   /**
-   * Build every supported target from the installed package.
+   * Build all desktop targets and Android when the Android SDK is installed.
    *
    * @remarks Set false to build only the host target when `targets` is omitted.
    * @defaultValue `true` when `targets` is omitted.
@@ -574,7 +568,7 @@ const createMuonPlugin = (
     const targetOverride = process.env[muonBuildSequenceTargetsEnvironmentKey];
     const targets: readonly string[] =
       targetOverride === undefined
-        ? typeof options.build === "object"
+        ? typeof options.build === "object" && !options.build.allTargets
           ? (options.build.targets ?? [])
           : []
         : JSON.parse(targetOverride);
@@ -584,16 +578,18 @@ const createMuonPlugin = (
     const backend =
       config.command === "serve"
         ? launchTarget
-        : normalizedTargets.includes("android")
+        : normalizedTargets.length &&
+            normalizedTargets.every((target) => target === "android")
           ? "android"
           : "cef";
-    if (
-      config.command === "build" &&
-      backend === "android" &&
-      normalizedTargets.some((target) => target !== "android")
-    ) {
-      throw new Error("Build Android and desktop Vite bundles separately.");
-    }
+    // A mixed build starts with CEF. The Android pass uses its own module IDs.
+    const desktopTargets = () =>
+      resolveBuildTargets({
+        ...(typeof options.build === "object" ? options.build : {}),
+        ...(normalizedTargets.length
+          ? { targets: normalizedTargets, allTargets: false }
+          : {}),
+      }).filter((target) => target !== "android");
     let projectConfigIgnored = false;
     developmentInputs = [];
     resolvedPluginAccess = await resolveMuonPluginAccessOptions({
@@ -630,12 +626,7 @@ const createMuonPlugin = (
             )
           : config.command === "serve"
             ? [getDefaultMuonBuildTarget() as MuonPluginTarget]
-            : resolveBuildTargets({
-                ...build,
-                ...(normalizedTargets.length
-                  ? { targets: normalizedTargets }
-                  : {}),
-              }).map((target) => target as MuonPluginTarget);
+            : desktopTargets();
       const sdkPath =
         android.sdkPath === undefined
           ? undefined
@@ -700,15 +691,9 @@ const createMuonPlugin = (
                 resolveMuonConfigPathForViteCommand(config, options),
               )
             ).config.notifications,
-            (config.command === "serve"
+            config.command === "serve"
               ? [getDefaultMuonBuildTarget()]
-              : resolveBuildTargets({
-                  ...(typeof options.build === "object" ? options.build : {}),
-                  ...(normalizedTargets.length
-                    ? { targets: normalizedTargets }
-                    : {}),
-                })
-            ).filter((target) => target !== "android"),
+              : desktopTargets(),
           )
         : [];
     const pluginFunctionPaths =
@@ -928,6 +913,8 @@ const createMuonPlugin = (
         getRuntimePluginConfig(),
       );
       const progressRenderer = createMuonProgressRenderer();
+      (muonBuildOptions as InternalMuonBuildOptions).androidBundle =
+        androidViteBundle(resolvedConfig.inlineConfig);
       (muonBuildOptions as InternalMuonBuildOptions).progress =
         progressRenderer.report;
       if (resolvedPluginAccess !== undefined)

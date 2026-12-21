@@ -187,7 +187,7 @@ export interface MuonViteBuildOptions {
   readonly targets?: readonly string[];
 
   /**
-   * Build every supported target from the installed package.
+   * Build all desktop targets and Android when the Android SDK is installed.
    *
    * @remarks Set false to build only the host target when `targets` is omitted.
    * @defaultValue `true` when `targets` is omitted.

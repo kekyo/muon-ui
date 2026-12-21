@@ -66,6 +66,42 @@ const findExecutable = async (
   return undefined;
 };
 
+const sdkDirectory = async (
+  sdkPath: string | undefined,
+  environment: NodeJS.ProcessEnv,
+) => {
+  const configured =
+    sdkPath ?? environment.ANDROID_HOME ?? environment.ANDROID_SDK_ROOT;
+  if (configured !== undefined) return resolve(configured);
+  const adb = await findExecutable("adb", environment);
+  return adb === undefined ? undefined : dirname(dirname(resolve(adb)));
+};
+
+/**
+ * Checks for an SDK installation without invoking Gradle or requiring a device.
+ * @param sdkPath Project SDK override, resolved against its configuration.
+ * @param environment Environment used to locate the SDK and adb.
+ * @returns Whether the SDK is present, including incomplete installations.
+ */
+export const hasAndroidSdk = async (
+  sdkPath: string | undefined,
+  environment: NodeJS.ProcessEnv,
+): Promise<boolean> => {
+  const directory = await sdkDirectory(sdkPath, environment);
+  if (!directory) return false;
+  // An unrelated adb on PATH does not make its parent (e.g. /usr) an SDK.
+  for (const component of [
+    "platforms",
+    "build-tools",
+    "platform-tools",
+    "cmdline-tools",
+  ]) {
+    if (await accessible(join(directory, component), constants.F_OK))
+      return true;
+  }
+  return false;
+};
+
 /**
  * Diagnoses a Linux x64 SDK/JDK installation and optionally prepares Gradle.
  * @param options - Component location, SDK override and process environment.
@@ -84,17 +120,11 @@ export const prepareAndroid = async (
   ) as MuonAndroidToolchain;
   if (toolchain.schemaVersion !== 1)
     throw new Error("Unsupported Muon Android toolchain schema.");
-  const adb = await findExecutable("adb", options.environment);
-  const candidate =
-    options.sdkPath ??
-    options.environment.ANDROID_HOME ??
-    options.environment.ANDROID_SDK_ROOT ??
-    (adb === undefined ? undefined : dirname(dirname(adb)));
-  if (!candidate)
+  const sdkPath = await sdkDirectory(options.sdkPath, options.environment);
+  if (!sdkPath)
     throw new Error(
       "Android SDK not found. Set ANDROID_HOME or android.sdkPath.",
     );
-  const sdkPath = resolve(candidate);
   for (const [file, packageName] of [
     [
       `platforms/${toolchain.platform}/android.jar`,

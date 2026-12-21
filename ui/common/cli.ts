@@ -677,7 +677,7 @@ const createCliCommand = (): Command => {
       appendTargetValues,
       [],
     )
-    .option("--all", "build all desktop targets")
+    .option("--all", "build all desktop targets and Android when the SDK is installed")
     .option("--assets <path>", "asset root path")
     .option("--config <path>", "muon config path")
     .option("--icon <path>", "static application PNG icon path")

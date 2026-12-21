@@ -89,7 +89,12 @@ npx vite build
 
 APKの出力先は`dist-muon/android/com.example.notes-1-debug.apk`です。同名の`.json`にはvariant、署名状態、ABI、アプリID、バージョンを記録します。CLIの`--json`でも結果を取得できます。`.muon/android`は次のビルドで置き換える生成領域なので、直接編集しないでください。
 
-配布用にAndroidをビルドするには、`--target android`またはVite設定で明示的に選びます。既定ターゲットと`--all`はデスクトップ向けです。
+`muon build --all` は、Android SDKが見つかるとデスクトップ向けのアプリと一緒にdebug APKを生成します。
+Viteで `build.allTargets: true` を指定した場合や、`build.targets` と `build.allTargets` を両方省略した場合も同じです。
+Androidとデスクトップのターゲットを組み合わせて、1回のコマンドでビルドできます。
+
+Android SDKが見つからない場合、muonはAndroidを対象から外したことをinfoで知らせ、残りのターゲットをビルドします。
+Androidしか対象がない場合はエラーです。SDKが見つかっても、必要なBuild ToolsやJDKが不足していればビルドは失敗します。
 
 MuonのViteプラグインを設定していないプロジェクトでは、`--assets`ですでにビルドしたWebアセットを指定できます。
 
@@ -99,15 +104,40 @@ npx muon build --target android --assets ./dist
 
 ## 実機やエミュレーターで開発する
 
-上の例のように `build.targets` に `android` だけを指定し、`package.json` の `dev` スクリプトを `vite` にします。
-実機では[USBデバッグを有効にしてPCの接続を許可](https://developer.android.com/studio/run/device?hl=ja)してください。エミュレーターを使う場合は先に起動しておきます。
+`package.json` の `dev` スクリプトを `vite` にします。全ターゲットをビルドする設定でも、開発時の起動先は既定でデスクトップです。
+今回だけAndroidで起動するには、次のコマンドを実行してください。
 
 ```bash
-npm run dev
+npm run dev -- -- --muon-target=android
 ```
 
-接続にはAndroid SDKの `platform-tools/adb` を使います。端末が1台なら、その端末で開発用アプリが起動します。複数台あるときはターミナルで選んでください。
-この例での開発用アプリIDは `com.example.notes.dev` です。通常版と別にインストールされ、データも別々に保存されます。
+上の設定例のように `build.targets` がAndroidだけの場合や、`dev.target` が `'android'` の場合は `npm run dev` で起動できます。
+実機では[USBデバッグを有効にしてPCの接続を許可](https://developer.android.com/studio/run/device?hl=ja)してください。
+Android SDKの `adb devices -l` で接続中の端末を確認できます。使用できる端末が1台ならその端末で起動し、複数ならターミナルで選びます。
+端末を固定するには、[Viteの設定](./muon-vite-plugin-reference.md#devキー)で `dev.android.serial` を指定するか、環境変数 `ANDROID_SERIAL` を設定してください。
+指定した端末が見つからない場合や、接続した端末が未承認またはオフラインの場合は、接続状態を確認してください。
+
+端末の指定も接続もない場合、muonは[Android Emulator](https://developer.android.com/studio/run/emulator-commandline?hl=ja)で使用できる仮想デバイス（AVD）を探します。
+あらかじめアプリの最低APIレベルと対応ABIを満たすAVDを作成し、システムイメージをインストールしてください。
+
+- 候補が1台なら自動で起動します。複数あるときは、同じプロジェクトで前回選んだAVDが使えれば再び起動します。
+- 複数の候補から初めて選ぶときや前回のAVDが使えないときは、一覧で番号を入力してください。Enterだけで先頭の推奨候補を選べます。
+  安定版のうちアプリのターゲットAPIと一致するものが先頭で、次にほかの安定版がAPIレベルの高い順に並びます。プレビュー版は最後です。
+- 対話入力ができず、候補を1台に絞れない場合は、`dev.android.avd` または `--muon-avd` で名前を指定してください。
+
+AVD名は `emulator -list-avds` で確認できます。次は今回だけ `Pixel_6` を指定する例です。起動中ならそのまま使えます。Viteを終了してもエミュレーターは動き続けます。
+
+```bash
+npm run dev -- -- --muon-avd=Pixel_6
+```
+
+前回の選択や端末の設定にかかわらず、接続中の端末とAVDから選び直すには、次のコマンドを実行します。
+
+```bash
+npm run dev -- -- --muon-select-device
+```
+
+`muon.json` のアプリIDが `com.example.notes` なら、開発用アプリIDは `com.example.notes.dev` です。通常版と別にインストールされ、データも別々に保存されます。
 
 初回に作った開発用APKの保存先は `.muon/development/android/` です。次回からはこのAPKを再利用し、端末に同じAPKがあればインストールも省きます。
 実行中のアプリで変更したモジュールだけを差し替えるのがViteのHMRです。React Fast Refreshに対応したコンポーネントなら、状態を保ったまま画面を更新できます。
@@ -327,6 +357,11 @@ OS設定画面を開く場合は`muon.android.settings.open()`を使います。
 
 ## release APKへ署名する
 
+Android SDKと `android.signing` を設定すると、`muon pack --all` でデスクトップ向けのパッケージと署名付きrelease APKをまとめて生成できます。
+全ターゲットを対象に形式を省略した場合、署名設定がなければ警告を出し、ほかのパッケージを生成します。
+`--target android` や `--type apk` でAPKを明示的に要求した場合は署名設定が必要です。
+SDKが見つからない場合の扱いはビルドと同じです。`--all --type apk` のように、指定した形式に合うターゲットがAndroidだけならエラーになります。
+
 上のVite設定を使う場合、`muon pack`でWebアセットのビルドからrelease APKの生成・署名・検証まで行います。事前に`muon build`や`vite build`を実行する必要はありません。
 
 自分で管理するkeystoreを用意し、WebアセットやViteの`public`ディレクトリの外に保存します。次は新しい鍵を作る例です。`keytool`の対話入力でパスワードと証明書情報を指定してください。
@@ -359,7 +394,7 @@ unset NOTES_STORE_PASSWORD
 
 上の例で`NOTES_KEY_PASSWORD`を指定した場合は、その環境変数も設定してください。CIでは同じ環境変数へCIの秘密情報を渡します。
 
-検証済みのrelease APKの出力先は`artifacts/apk/com.example.notes-1-release.apk`です。同名の`.json`に公開証明書のSHA-256を含めます。秘密情報は成果物情報に記録しません。署名設定の不足や既定debug鍵の使用はエラーです。[Androidのアプリ署名](https://developer.android.com/studio/publish/app-signing)
+検証済みのrelease APKの出力先は`artifacts/apk/com.example.notes-1-release.apk`です。同名の`.json`に公開証明書のSHA-256を含めます。秘密情報は成果物情報に記録しません。署名設定に必要な項目が欠けている場合や既定のdebug鍵を使った場合はエラーです。[Androidのアプリ署名](https://developer.android.com/studio/publish/app-signing)
 
 更新版では`applicationId`と署名鍵を維持し、`versionCode`を増やして再度packします。debug APKとrelease APKの署名鍵は通常異なるため、debug版からの切り替えにはアンインストールが必要です。その操作では保存データも削除されます。
 

@@ -1,6 +1,6 @@
 # muon Viteプラグインリファレンス
 
-Androidでは`build.targets: ['android']`を指定します。simpleモードでは`pluginAccess: false`を使い、validateモードでは許可するimport元と関数を設定してください。開発環境の準備、`build.android`とvirtual moduleの対応範囲は[Androidアプリのビルド・配布](./android.md)を参照してください。
+Androidだけをビルドするには `build.targets: ['android']` を指定します。simpleモードでは`pluginAccess: false`を使い、validateモードでは許可するimport元と関数を設定してください。開発環境の準備、`build.android`とvirtual moduleの対応範囲は[Androidアプリのビルド・配布](./android.md)を参照してください。
 
 muon Viteプラグインの引数 `options` は省略可能で、省略時は開発起動と配布用ビルドのどちらも既定動作を使用します。
 
@@ -84,9 +84,19 @@ muon({
 
 デスクトップとAndroidでは別々のViteサーバーを使います。既定のポートは順に5173と5174です。
 複数のAndroid端末は同じサーバーから更新を受け取り、画面の状態は端末ごとに保持します。デスクトップを閉じてもAndroidの開発は続きます。
-配布用の `vite build` はデスクトップとAndroidに分けて実行してください。
+配布用の `vite build` ではデスクトップとAndroidを一度にビルドできます。
 
-`dev.android.serial` は `adb devices -l` で確認した端末のシリアル番号を文字列または配列で指定します。省略すると環境変数 `ANDROID_SERIAL` を使い、未設定なら接続中の端末から選びます。
+`dev.android.serial` には `adb devices -l` で確認した端末のシリアル番号を文字列または配列で指定します。
+仮想デバイス（AVD）を名前で指定するときは `dev.android.avd` を使います。`serial` と `avd` は併用できません。
+
+```ts
+muon({ dev: { target: 'android', android: { avd: 'Pixel_6' } } })
+```
+
+どちらも省略した場合は環境変数 `ANDROID_SERIAL` を使い、未設定なら接続中の端末から選びます。
+接続中の端末もなければ、アプリに対応するAVDが起動します。
+今回だけ名前を指定する `--muon-avd` と、前回の選択を変更する `--muon-select-device` の使い方は[実機やエミュレーターで開発する](./android.md#実機やエミュレーターで開発する)を参照してください。
+
 開発用アプリIDの既定値は通常版のIDに `.dev` を付けたものです。外部サービスへの登録などで別のIDが必要なら `dev.android.applicationId` を指定してください。
 
 ターミナルで `d` を実行したときに開く[WebViewのDevTools](muon-devtools.md#android)は、`dev.android.devtools` で選べます。
@@ -224,8 +234,8 @@ Node.jsサービスを定義すると、`muon build`と`muon pack`はサービ�
 
 | キー               | 型                  | 既定値                         | 概要                                                                            |
 | :----------------- | :------------------ | :----------------------------- | :------------------------------------------------------------------------------ |
-| `targets`          | `readonly string[]` | 全desktopターゲット               | ビルド対象の公開ターゲットIDのリストです。                                      |
-| `allTargets`       | `boolean`           | `targets` 省略時は `true` 相当 | インストール済みパッケージが対応する全desktopターゲットをビルドするかどうかです。      |
+| `targets`          | `readonly string[]` | 全ターゲット                   | ビルド対象の公開ターゲットIDのリストです。                                      |
+| `allTargets`       | `boolean`           | `targets` 省略時は `true` 相当 | すべてのデスクトップ向けにビルドし、Android SDKがあればAndroidも含めます。 |
 | `appName`          | `string`            | `package.json` の `name`      | アプリケーションランチャーのファイル名です。                                    |
 | `appId`            | `string`            | `package.json` の `name`      | ランタイムアプリ識別子のbase IDです。Windowsターゲットでは `<appId>.<arch>` が埋め込まれます。 |
 | `outputRoot`       | `string`            | `"."`                          | `dist-muon/linux-amd64/` のようなターゲット別出力ディレクトリを作成する親ディレクトリです。 |
@@ -237,8 +247,8 @@ Node.jsサービスを定義すると、`muon build`と`muon pack`はサービ�
 | `linuxDesktop`     | `object`            | `linux.desktop`                | Linux desktop entryとicon用metadataです。                                      |
 | `packageDirectory` | `string`            | インストール済みmuonパッケージ | `runtime/` と `native/` を含むmuonパッケージディレクトリです。                  |
 
-- `targets` と `allTargets` をどちらも省略した場合は、インストール済みmuonパッケージが対応する全desktopターゲットを生成します。
-  `allTargets` が `true` の場合、 `targets` よりも優先されます。
+- `targets` と `allTargets` を両方省略すると、すべてのデスクトップ向けにビルドし、Android SDKが見つかればAndroidも含めます。
+  `allTargets: true` は `targets` よりも優先されます。`targets` を省略して `allTargets: false` を設定すると、ビルドを実行するPCだけが対象です。
   `targets` には `linux-amd64`, `linux-armhf`, `linux-arm64`, `windows-i686`, `windows-amd64`, `android` のいずれかを指定出来ます。
 - `appName` を省略した場合は、 `package.json` にある `name` から生成します。
   `name` が存在しない場合は `muon-app` を使用します。

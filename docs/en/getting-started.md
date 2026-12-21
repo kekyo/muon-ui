@@ -152,6 +152,7 @@ npm run build
 The files output to Vite's `build.outDir` are collected into `assets.zip`.
 When the app defines Node.js services, the distribution includes their code and runtime dependencies. On first launch, the muon launcher prepares a Node.js version that meets the services’ requirements.
 By default, muon builds all desktop targets and writes the output under `dist-muon/`.
+If muon finds the Android SDK, it also generates a debug APK under `dist-muon/android/`.
 
 ```text
 dist-muon/
@@ -235,6 +236,7 @@ It then outputs the final distribution artifacts for each requested format to `a
 Working files generated during package creation, such as the `deb` package tree and `nsis` `.nsi` scripts, are placed under `.muon/pack/`.
 
 With the default configuration, `muon pack` generates packages for all desktop targets.
+With the Android SDK and [signing](./android.md#sign-a-release-apk) configured, it also generates a release APK.
 Examples:
 
 ```bash
@@ -249,10 +251,10 @@ npx muon pack --target windows-amd64 --type nsis
 
 - Targets can be specified with `--target` or `--all`.
   When omitted, the Vite plugin `build` setting is used.
-  If there is no muon Vite plugin or the targets are omitted, all desktop targets become package candidates.
+  Without a muon Vite plugin or explicit target selection, all targets are candidates.
   In addition to complete target names, platform names `linux` and `windows`, and architecture names `amd64`, `arm64`, `armhf`, and `i686`, can also be specified.
-- `--type` can specify `zip`, `tgz`, `tar.gz`, `deb`, `appimage`, and `nsis`, either comma-separated or as multiple options.
-  When omitted, all of `zip`, `tgz`, `deb`, `appimage`, and `nsis` are targeted.
+- `--type` accepts `zip`, `tgz`, `tar.gz`, `deb`, `appimage`, `nsis`, and `apk`, either comma-separated or as multiple options.
+  Omitting it selects all eligible formats for each target.
 - `zip` is only available for Windows targets and creates a portable ZIP containing each `<packageName>/<target>` directory.
 - `tgz` or `tar.gz` is only available for Linux targets and creates a portable gzip-compressed tar archive containing each `<packageName>/<target>` directory.
   `tgz` is an alias for `tar.gz`, and the output filename is always `*.tar.gz`.

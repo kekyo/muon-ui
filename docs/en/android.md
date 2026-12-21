@@ -89,13 +89,55 @@ npx vite build
 
 The APK is written to `dist-muon/android/com.example.notes-1-debug.apk`. Its adjacent `.json` file records the variant, signing state, ABIs, application ID, and version. CLI results are also available with `--json`. `.muon/android` contains generated files; the next build replaces manual edits there.
 
-Select Android explicitly with `--target android` or the Vite configuration. Default targets and `--all` remain desktop targets. Automatic Android launch from the Vite development server and HMR are outside this release's scope.
+`muon build --all` generates a debug APK alongside the desktop applications when it finds the Android SDK.
+The same applies to Vite when you set `build.allTargets: true` or omit both `build.targets` and `build.allTargets`.
+You can also select Android and specific desktop targets in one build.
+
+If muon cannot find the Android SDK, it logs an informational message about excluding Android and builds the remaining targets.
+The command fails when Android is the only target. A detected SDK with missing prerequisites such as Build Tools or the JDK still results in a build error.
 
 In a project without the Muon Vite plugin configured, use `--assets` to supply prebuilt web assets:
 
 ```bash
 npx muon build --target android --assets ./dist
 ```
+
+## Develop on a device or emulator
+
+Set the `dev` script in `package.json` to `vite`. Development defaults to the desktop even when you build for all targets.
+To launch on Android for this session, run the following command.
+
+```bash
+npm run dev -- -- --muon-target=android
+```
+
+If `build.targets` contains only Android as in the example above, or `dev.target` is `'android'`, you can use `npm run dev`.
+For a physical device, [enable USB debugging and authorize the computer](https://developer.android.com/studio/run/device).
+Use `adb devices -l` to list connected devices. Muon uses the only available device or prompts you to choose among several.
+To select specific devices, set [`dev.android.serial` in Vite](./muon-vite-plugin-reference.md#dev-key) or use the `ANDROID_SERIAL` environment variable.
+If a requested device is missing, unauthorized or offline, check the connection.
+
+With no device specified or connected, muon looks for Android Virtual Devices (AVDs) available to the [Android Emulator](https://developer.android.com/studio/run/emulator-commandline).
+Create an AVD with an installed system image that meets the application's minimum API level and uses a supported ABI.
+
+- Muon starts the only compatible AVD automatically. If several are available, it reuses the last choice for this project when possible.
+- When choosing among several AVDs for the first time or when the previous choice is unavailable, enter a number or press Enter to accept the recommendation.
+  Stable images matching the target API come first, followed by other stable images in descending API order, then previews.
+- If several candidates remain in a non-interactive session, specify a name with `dev.android.avd` or `--muon-avd`.
+
+Run `emulator -list-avds` to see the names. This example selects `Pixel_6` for one session and reuses it if it is already running. The emulator stays open when Vite exits.
+
+```bash
+npm run dev -- -- --muon-avd=Pixel_6
+```
+
+To choose again from connected devices and AVDs regardless of the previous selection or configured device, run the following command.
+
+```bash
+npm run dev -- -- --muon-select-device
+```
+
+An application ID of `com.example.notes` in `muon.json` produces the development ID `com.example.notes.dev`. The development app has its own installation and data.
 
 ## Configuration and Muon APIs
 
@@ -302,6 +344,11 @@ Scheduled notifications, FCM, and notification actions that complete work direct
 
 ## Sign a release APK
 
+With the Android SDK and `android.signing` configured, `muon pack --all` generates a signed release APK alongside desktop packages.
+If you request all targets without specifying formats and signing is unconfigured, muon warns and continues with the other packages.
+Explicit APK requests using `--target android` or `--type apk` require signing.
+The same SDK detection rules apply as for builds. The command fails if the SDK is missing and Android is the only eligible target, as with `--all --type apk`.
+
 With the Vite configuration above, `muon pack` builds the web assets, generates a release APK, signs it, and verifies the signature. You do not need to run `muon build` or `vite build` first.
 
 Keep your keystore outside web assets and Vite's `public` directory. To create a new key, run the following and enter its password and certificate details interactively:
@@ -334,7 +381,7 @@ unset NOTES_STORE_PASSWORD
 
 If you configured `NOTES_KEY_PASSWORD`, set that variable too. In CI, populate these variables from your secret store.
 
-The verified release APK is written to `artifacts/apk/com.example.notes-1-release.apk`. Its adjacent `.json` includes the public certificate's SHA-256 digest, without credentials. Missing signing configuration and the default Android debug certificate are rejected. See [Android app signing](https://developer.android.com/studio/publish/app-signing).
+The verified release APK is written to `artifacts/apk/com.example.notes-1-release.apk`. Its adjacent `.json` includes the public certificate's SHA-256 digest, without credentials. Incomplete signing settings and the default Android debug certificate are rejected. See [Android app signing](https://developer.android.com/studio/publish/app-signing).
 
 For updates, preserve `applicationId` and the signing key, increase `versionCode`, and run pack again. Debug and release APKs normally use different keys, so switching from debug to release requires uninstalling the debug app, which also removes its data.
 

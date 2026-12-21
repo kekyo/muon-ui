@@ -149,7 +149,8 @@ npm run build
 
 Viteの `build.outDir` に出力されたファイル群は `assets.zip` にまとめられます。
 Node.jsサービスを定義した場合は、サービスのコードと依存パッケージが配布ディレクトリに入ります。配布先での初回起動時に、muon launcherが各サービスのバージョン条件を満たすNode.jsを準備します。
-既定では、すべてのデスクトップターゲットをビルドし、`dist-muon/` ディレクトリ配下に出力します。
+既定ではすべてのデスクトップ向けにビルドし、`dist-muon/` に出力します。
+Android SDKが見つかると、`dist-muon/android/` にdebug APKも生成します。
 
 ```text
 dist-muon/
@@ -230,7 +231,8 @@ npx muon pack
 その後、指定した形式ごとに `artifacts/` へ最終配布物を出力します。
 `deb` のパッケージツリーや `nsis` の `.nsi` スクリプトなど、パッケージ生成中の作業ファイルは `.muon/pack/` 配下に生成されます。
 
-既定の構成で `muon pack` を実行すると、すべてのデスクトップターゲット向けにパッケージを生成します。
+既定の構成で `muon pack` を実行すると、すべてのデスクトップ向けにパッケージを生成します。
+Android SDKと[署名設定](./android.md#release-apkへ署名する)があれば、release APKも生成します。
 以下にオプション指定の例を示します:
 
 ```bash
@@ -244,10 +246,10 @@ npx muon pack --target windows-amd64 --type nsis
 ```
 
 - ターゲットは `--target` または `--all` で指定でき、未指定時はViteプラグインの `build` 設定を使用します。
-  muon Viteプラグインがない場合やターゲットを省略した場合は、すべてのデスクトップターゲットをパッケージ候補にします。
+  muon Viteプラグインもターゲットの指定もない場合は、すべてのターゲットが候補です。
   完全なターゲット名に加えて、プラットフォーム名の `linux`, `windows`、アーキテクチャ名の `amd64`, `arm64`, `armhf`, `i686` も指定出来ます。
-- `--type` は `zip`, `tgz`, `tar.gz`, `deb`, `appimage`, `nsis` をカンマ区切りまたは複数指定出来ます。
-  省略時は `zip`, `tgz`, `deb`, `appimage`, `nsis` のすべてを対象にします。
+- `--type` には `zip`, `tgz`, `tar.gz`, `deb`, `appimage`, `nsis`, `apk` をカンマ区切りで指定できます。`--type` を複数回指定することもできます。
+  省略すると、各ターゲットで生成できるすべての形式が対象です。
 - `zip` はWindowsターゲットだけで使用でき、各 `<packageName>/<target>` ディレクトリを含むポータブルZIPです。
 - `tgz` または `tar.gz` はLinuxターゲットだけで使用でき、各 `<packageName>/<target>` ディレクトリを含むポータブルgzip圧縮tarです。
   `tgz` は `tar.gz` の別名で、出力ファイル名は常に `*.tar.gz` です。

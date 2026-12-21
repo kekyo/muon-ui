@@ -1,6 +1,6 @@
 # muon Vite plugin reference
 
-Set `build.targets: ['android']` for Android. Use `pluginAccess: false` for simple mode, or configure allowed importers and functions for validate mode. See [building and distributing Android apps](./android.md) for `build.android` options and virtual-module support. Development server and CEF behavior below applies to desktop applications.
+Set `build.targets: ['android']` for an Android-only build. Use `pluginAccess: false` for simple mode, or configure allowed importers and functions for validate mode. See [building and distributing Android apps](./android.md) for `build.android` options and virtual-module support.
 
 The muon Vite plugin argument `options` is optional.
 When omitted, both development launch and distribution builds use their default behavior.
@@ -60,6 +60,20 @@ export default defineConfig({
   Stopping Vite also stops muon and is treated as a normal shutdown.
 
 ## dev key
+
+`dev.target` selects `'cef'` for desktop development or `'android'` for Android. If you omit it, development defaults to the desktop unless `build.targets` contains only Android.
+For a single session use `npm run dev -- -- --muon-target=android` or `--muon-target=cef` with a `vite` dev script.
+Use `dev.targets: ['cef', 'android']` to run both with separate Vite servers. A single `vite build` can produce both distributions.
+
+Set `dev.android.serial` to a serial number from `adb devices -l` or an array of serial numbers.
+To select an Android Virtual Device (AVD) by name, use `dev.android.avd`. The `serial` and `avd` settings are mutually exclusive.
+
+```ts
+muon({ dev: { target: 'android', android: { avd: 'Pixel_6' } } })
+```
+
+If you omit both, muon uses `ANDROID_SERIAL`, then connected devices, then compatible AVDs.
+See [Develop on a device or emulator](./android.md#develop-on-a-device-or-emulator) for the one-time `--muon-avd` override and the `--muon-select-device` picker.
 
 `dev.android.devtools` selects the [Android WebView DevTools](muon-devtools.md#android) frontend for the `d` shortcut.
 The default, `"cef"`, uses the frontend bundled with CEF. Set it to `"external"` to open the version specified by WebView in an external browser.
@@ -197,8 +211,8 @@ When an app defines Node.js services, `muon build` and `muon pack` include the s
 
 | Key | Type | Default | Summary |
 | :-- | :--- | :------ | :------ |
-| `targets` | `readonly string[]` | all supported desktop targets | List of public target IDs to build. |
-| `allTargets` | `boolean` | equivalent to `true` when `targets` is omitted | Whether to build all desktop targets supported by the installed package. |
+| `targets` | `readonly string[]` | all targets | List of public target IDs to build. |
+| `allTargets` | `boolean` | equivalent to `true` when `targets` is omitted | Build all desktop targets and include Android when the SDK is installed. |
 | `appName` | `string` | `name` from `package.json` | Filename of the application launcher. |
 | `appId` | `string` | `name` from `package.json` | Base ID of the runtime application identifier. Windows targets embed `<appId>.<arch>`. |
 | `outputRoot` | `string` | `"."` | Parent directory where target-specific output directories such as `dist-muon/linux-amd64/` are created. |
@@ -210,8 +224,8 @@ When an app defines Node.js services, `muon build` and `muon pack` include the s
 | `linuxDesktop` | `object` | `linux.desktop` | Metadata for Linux desktop entries and icons. |
 | `packageDirectory` | `string` | installed muon package | muon package directory containing `runtime/` and `native/`. |
 
-- When both `targets` and `allTargets` are omitted, all desktop targets supported by the installed muon package are generated.
-  If `allTargets` is `true`, it takes precedence over `targets`.
+- Omitting both `targets` and `allTargets` builds all desktop targets and includes Android when the SDK is available.
+  Setting `allTargets: true` takes precedence over `targets`. Setting `allTargets: false` without `targets` selects the host only.
   `targets` can specify one of `linux-amd64`, `linux-armhf`, `linux-arm64`, `windows-i686`, `windows-amd64`, or `android`.
 - When `appName` is omitted, it is generated from `name` in `package.json`.
   If `name` does not exist, `muon-app` is used.

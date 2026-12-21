@@ -4,6 +4,7 @@
 // https://github.com/kekyo/muon-ui
 
 import { EventEmitter, once } from "node:events";
+import { PassThrough } from "node:stream";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -29,6 +30,7 @@ const openFiles = vi.hoisted(() =>
   vi.fn<typeof import("../android/file-window.ts").openAndroidFiles>(),
 );
 vi.mock("../android/file-window.ts", () => ({ openAndroidFiles: openFiles }));
+const logcat = vi.hoisted(() => vi.fn());
 
 const { build, adb, prepare, desktop, stage, launch } = vi.hoisted(() => ({
   stage: vi.fn(),
@@ -81,7 +83,7 @@ vi.mock("node:child_process", async () => {
       options: import("node:child_process").SpawnOptions,
     ) =>
       args.includes("logcat")
-        ? api.spawn(file, args, options)
+        ? (logcat() ?? api.spawn(file, args, options))
         : launch(file, args, options),
   };
 });
@@ -927,6 +929,35 @@ it("does not stop a replacement process that was never attached to this session"
   } finally {
     adb.mockReset();
   }
+});
+
+it("signals only successfully started logcat processes when closing immediately after a restart", async () => {
+  const failed = vi.fn();
+  const started = vi.fn();
+  const stream = (success: boolean) => {
+    const child = Object.assign(new EventEmitter(), {
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      kill: success ? started : failed,
+    });
+    process.nextTick(() => {
+      if (success) child.emit("spawn");
+      else child.emit("error", new Error("Cannot start adb"));
+    });
+    return child;
+  };
+  logcat
+    .mockImplementationOnce(() => stream(true))
+    .mockImplementationOnce(() => stream(false));
+  const vite = await start({
+    dev: { target: "android" },
+    enableDebugger: false,
+  });
+  await vi.waitFor(() => expect(logcat).toHaveBeenCalledOnce());
+  await keys.find((k) => k.key === "a")!.action!(vite);
+  await vite.close();
+  expect(started).toHaveBeenCalledOnce();
+  expect(failed).not.toHaveBeenCalled();
 });
 
 it("keeps Files bound to the installed app and defers deployment only on a stopped device", async () => {

@@ -119,15 +119,21 @@ export const createAndroidDebugger = (
     pid = undefined;
     port = undefined;
   };
-  const logs = () => {
-    log?.kill();
-    log = undefined;
+  const logs = async () => {
     if (!pid) return;
     const child = spawn(
       device.executable,
       ["-s", serial, "logcat", "--pid=" + pid, "-T", "80"],
       { stdio: ["ignore", "pipe", "pipe"] },
     );
+    // An immediate app stop can race a failed spawn. Never send a termination
+    // signal until Node confirms that this child actually exists.
+    try {
+      await once(child, "spawn");
+    } catch (error) {
+      logger.warn("muon logcat: " + String(error));
+      return;
+    }
     createInterface({ input: child.stdout }).on("line", (line) => {
       if (
         verbose ||
@@ -148,7 +154,7 @@ export const createAndroidDebugger = (
     await stop();
     if (!/^\d+$/u.test(id)) return;
     pid = id;
-    logs();
+    await logs();
     if (!devtools) return;
     const assigned = (await adb("forward", "tcp:0", socket(pid))).trim();
     if (!/^\d+$/u.test(assigned))

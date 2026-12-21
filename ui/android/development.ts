@@ -17,6 +17,7 @@ import { ensureMuonGitignoreEntry } from "../common/gitignore.ts";
 import { buildMuonAndroidTarget, prepareMuonAndroidTarget } from "./target.ts";
 import { selectAndroidDevices } from "./devices.ts";
 import { createAndroidDevelopmentDevice } from "./development-device.ts";
+import { createAndroidDevTools } from "./development-devtools.ts";
 import {
   createMuonDevelopmentServiceWatcher,
   type MuonDevelopmentServiceWatcher,
@@ -49,6 +50,7 @@ export const startAndroidDevelopment = async (
   const build = typeof options.build === "object" ? options.build : {};
   const directory = join(root, ".muon/development/android");
   const packageDirectory = resolvePackageDirectory(build.packageDirectory);
+  const devtools = createAndroidDevTools(root, packageDirectory, options);
   const { config, directory: configDirectory } = await readBuildConfig(
     root,
     build.configPath,
@@ -82,12 +84,7 @@ export const startAndroidDevelopment = async (
   const startPage = new URL(`https://localhost:${devicePort}`);
   startPage.pathname = server.config.base;
   const sessions = devices.map((device) =>
-    createAndroidDevelopmentDevice(
-      device,
-      logger,
-      startPage.origin,
-      options.enableDebugger !== false,
-    ),
+    createAndroidDevelopmentDevice(device, logger, startPage.origin, devtools),
   );
   const each = async (
     action: (session: (typeof sessions)[number]) => Promise<void>,
@@ -249,7 +246,7 @@ export const startAndroidDevelopment = async (
     process.on("SIGINT", interrupt);
     terminal.bindCLIShortcuts({
       customShortcuts: [
-        ...(options.enableDebugger === false
+        ...(devtools === undefined
           ? []
           : [
               {

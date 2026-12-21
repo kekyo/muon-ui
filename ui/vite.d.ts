@@ -395,6 +395,8 @@ export interface MuonViteDevOptions {
     readonly serial?: string | readonly string[];
     /** Development application ID. Defaults to the app's ID followed by .dev. */
     readonly applicationId?: string;
+    /** DevTools frontend for the Android d shortcut. Defaults to the bundled CEF frontend. */
+    readonly devtools?: "cef" | "external";
   };
   /**
    * Application config values appended to the generated Vite development config.

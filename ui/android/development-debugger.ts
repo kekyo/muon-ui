@@ -8,6 +8,10 @@ import { once } from "node:events";
 import { createInterface } from "node:readline";
 import type { Logger } from "vite";
 import type { AndroidDevelopmentDevice } from "./devices.ts";
+import {
+  openBundledDevTools,
+  type AndroidDevTools,
+} from "./development-devtools.ts";
 
 const inspect = "chrome://inspect/#devices";
 const openBrowser = async (url: string) => {
@@ -21,7 +25,7 @@ const openBrowser = async (url: string) => {
 
 // Only open the Chromium frontend for this exact local target. WebView target
 // descriptions and page URLs can include application-controlled data.
-const frontend = async (port: string, origin: string) => {
+const findTarget = async (port: string, origin: string) => {
   const host = "127.0.0.1:" + port;
   const response = await fetch("http://" + host + "/json/list", {
     redirect: "error",
@@ -31,13 +35,25 @@ const frontend = async (port: string, origin: string) => {
     type: string;
     id: string;
     url: string;
-    devtoolsFrontendUrl: string;
+    devtoolsFrontendUrl?: string;
   }[];
   const target = targets.find(
-    (t) => t.type === "page" && t.url.startsWith(origin + "/"),
+    (t) =>
+      t.type === "page" &&
+      typeof t.url === "string" &&
+      t.url.startsWith(origin + "/"),
   );
-  if (!target || !/^[a-zA-Z0-9-]+$/u.test(target.id)) return;
-  const url = new URL(target.devtoolsFrontendUrl);
+  if (typeof target?.id !== "string" || !/^[a-zA-Z0-9-]+$/u.test(target.id))
+    return;
+  return {
+    socket: host + "/devtools/page/" + target.id,
+    frontend: target.devtoolsFrontendUrl,
+  };
+};
+
+const externalFrontend = (frontend: string | undefined, socket: string) => {
+  if (!frontend) return;
+  const url = new URL(frontend);
   if (
     url.origin !== "https://chrome-devtools-frontend.appspot.com" ||
     url.username ||
@@ -47,9 +63,7 @@ const frontend = async (port: string, origin: string) => {
     )
   )
     return;
-  return (
-    url.origin + url.pathname + "?ws=" + host + "/devtools/page/" + target.id
-  );
+  return url.origin + url.pathname + "?ws=" + socket;
 };
 
 /**
@@ -57,24 +71,34 @@ const frontend = async (port: string, origin: string) => {
  * @param device Selected ADB transport.
  * @param logger Development terminal.
  * @param origin Expected Android startup origin.
- * @param enabled Whether to expose CDP to the development PC.
+ * @param devtools Frontend to use when CDP is enabled.
  * @returns PID-aware debugger controls and shutdown hook.
  */
 export const createAndroidDebugger = (
   device: AndroidDevelopmentDevice,
   logger: Logger,
   origin: string,
-  enabled: boolean,
+  devtools: AndroidDevTools,
 ) => {
   const { adb, serial } = device;
   let pid: string | undefined;
   let port: string | undefined;
   let verbose = false;
   let log: ChildProcess | undefined;
+  let inspector: Awaited<ReturnType<typeof openBundledDevTools>> | undefined;
+  const warn = (error: unknown) => {
+    const hint =
+      devtools === "external"
+        ? "Open " + inspect
+        : 'To use a browser, set dev.android.devtools to "external".';
+    logger.warn(`muon DevTools (${serial}): ${String(error)} ${hint}`);
+  };
   const socket = (id: string) => "localabstract:webview_devtools_remote_" + id;
   const stop = async () => {
     log?.kill();
     log = undefined;
+    await inspector?.close();
+    inspector = undefined;
     if (port && pid) {
       try {
         const forwards = (await adb("forward", "--list"))
@@ -114,12 +138,12 @@ export const createAndroidDebugger = (
     log = child;
   };
   const attach = async (id: string) => {
-    if (pid === id && (port || !enabled)) return;
+    if (pid === id && (port || !devtools)) return;
     await stop();
     if (!/^\d+$/u.test(id)) return;
     pid = id;
     logs();
-    if (!enabled) return;
+    if (!devtools) return;
     const assigned = (await adb("forward", "tcp:0", socket(pid))).trim();
     if (!/^\d+$/u.test(assigned))
       throw new Error("Unable to allocate CDP port.");
@@ -134,16 +158,25 @@ export const createAndroidDebugger = (
       logger.info("muon logcat " + (verbose ? "on" : "off"));
     },
     open: async () => {
+      if (!devtools || inspector?.running) return;
       try {
-        const url = port && (await frontend(port, origin));
-        if (!url)
-          throw new Error(
-            "The WebView is not ready or has no supported DevTools frontend.",
+        const target = port && (await findTarget(port, origin));
+        if (!target) throw new Error("The WebView is not ready.");
+        if (devtools === "external") {
+          const url = externalFrontend(target.frontend, target.socket);
+          if (!url) throw new Error("Unsupported WebView DevTools frontend.");
+          await openBrowser(url);
+          logger.info("muon DevTools opened. Alternative: " + inspect);
+        } else {
+          inspector = await openBundledDevTools(
+            await devtools(),
+            "ws://" + target.socket,
+            warn,
           );
-        await openBrowser(url);
-        logger.info("muon DevTools opened. Alternative: " + inspect);
+          logger.info(`muon CEF DevTools opened (${serial}).`);
+        }
       } catch (error) {
-        logger.warn("muon DevTools: " + String(error) + " Open " + inspect);
+        warn(error);
       }
     },
   };

@@ -8,6 +8,7 @@ import type { Logger } from "vite";
 import type { MuonAndroidApplicationResult } from "./build.ts";
 import { isInstalled } from "./development-cache.ts";
 import { createAndroidDebugger } from "./development-debugger.ts";
+import type { AndroidDevTools } from "./development-devtools.ts";
 import type { AndroidDevelopmentDevice } from "./devices.ts";
 
 /**
@@ -15,17 +16,17 @@ import type { AndroidDevelopmentDevice } from "./devices.ts";
  * @param device Selected ADB device.
  * @param logger Development terminal.
  * @param origin Trusted WebView origin.
- * @param debuggerEnabled Whether to expose CDP.
+ * @param devtools Frontend to use when CDP is enabled.
  * @returns Operations for this device only.
  */
 export const createAndroidDevelopmentDevice = (
   device: AndroidDevelopmentDevice,
   logger: Logger,
   origin: string,
-  debuggerEnabled: boolean,
+  devtools: AndroidDevTools,
 ) => {
   const { adb, serial } = device;
-  const debug = createAndroidDebugger(device, logger, origin, debuggerEnabled);
+  const debug = createAndroidDebugger(device, logger, origin, devtools);
   // The device may disconnect during the first Gradle build. Remember the
   // requested routes separately from the ones we actually own and may remove.
   const routes = new Map<string, string>();

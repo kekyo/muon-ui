@@ -3,7 +3,8 @@
 // Under MIT.
 // https://github.com/kekyo/muon-ui
 
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { EventEmitter } from "node:events";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -20,7 +21,9 @@ import muon, { type MuonVitePluginOptions } from "../common/vite.ts";
 import type { MuonAndroidApplicationInput } from "../android/build.ts";
 import { getMuonVitePluginRuntimeState } from "../common/vite-options.ts";
 
-const { build, adb, prepare, desktop } = vi.hoisted(() => ({
+const { build, adb, prepare, desktop, stage, launch } = vi.hoisted(() => ({
+  stage: vi.fn(),
+  launch: vi.fn(),
   desktop: vi.fn(),
   prepare: vi.fn(async (_options: { prepareGradle: boolean }) => ({
     sdkPath: "/sdk",
@@ -43,9 +46,35 @@ const { build, adb, prepare, desktop } = vi.hoisted(() => ({
   ),
 }));
 vi.mock("../android/build.ts", () => ({ buildAndroidApplication: build }));
-vi.mock("../cef/vite-internals.ts", () => ({
+vi.mock("../cef/vite-internals.ts", async () => ({
+  ...(await vi.importActual<typeof import("../cef/vite-internals.ts")>(
+    "../cef/vite-internals.ts",
+  )),
   startMuonViteBrowserBridge: desktop,
 }));
+vi.mock("../cef/prepare.ts", async () => ({
+  ...(await vi.importActual<typeof import("../cef/prepare.ts")>(
+    "../cef/prepare.ts",
+  )),
+  runMuonPrepare: stage,
+}));
+vi.mock("node:child_process", async () => {
+  const api =
+    await vi.importActual<typeof import("node:child_process")>(
+      "node:child_process",
+    );
+  return {
+    ...api,
+    spawn: (
+      file: string,
+      args: string[],
+      options: import("node:child_process").SpawnOptions,
+    ) =>
+      args.includes("logcat")
+        ? api.spawn(file, args, options)
+        : launch(file, args, options),
+  };
+});
 vi.mock("../android/command.ts", () => ({ runAndroidCommand: adb }));
 vi.mock("../android/toolchain.ts", () => ({
   prepareAndroid: prepare,
@@ -107,6 +136,7 @@ afterEach(async () => {
   await server?.close();
   server = undefined;
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   vi.clearAllMocks();
   await rm(root, { force: true, recursive: true });
 });
@@ -384,6 +414,120 @@ it("binds the terminal to the selected WebView and rebuilds only for i", async (
   expect(
     adb.mock.calls.filter(([, args]) => args.includes("install")),
   ).toHaveLength(2);
+});
+
+const startDevTools = async (
+  android: NonNullable<MuonVitePluginOptions["dev"]>["android"] & object,
+) => {
+  vi.stubEnv("BROWSER", "custom-browser");
+  stage.mockResolvedValue({ stagePath: join(root, "cef") });
+  launch.mockImplementation(() => {
+    const child = Object.assign(new EventEmitter(), {
+      unref: vi.fn(),
+      kill: vi.fn(() => child.emit("close", null, "SIGTERM")),
+    });
+    queueMicrotask(() => child.emit("spawn"));
+    return child;
+  });
+  const vite = await start({ dev: { target: "android", android } });
+  await vi.waitFor(() =>
+    expect(
+      adb.mock.calls.filter(([, args]) => args.includes("tcp:0")),
+    ).toHaveLength(Array.isArray(android.serial) ? android.serial.length : 1),
+  );
+  const target = {
+    type: "page",
+    id: "WebView-1",
+    url: build.mock.calls[0]![0].startPage,
+    devtoolsFrontendUrl: "https://untrusted.example/inspector.html",
+    webSocketDebuggerUrl: "ws://untrusted.example/page",
+  };
+  vi.stubGlobal("fetch", async () => Response.json([target]));
+  const press = async (key: string) =>
+    await keys.find((k) => k.key === key)!.action!(vite);
+  return { target, press };
+};
+
+it("opens an isolated bundled frontend per WebView on demand and closes it on restart", async () => {
+  const { press } = await startDevTools({ serial: ["pixel", "emulator-5554"] });
+  expect(stage).not.toHaveBeenCalled();
+  await press("d");
+  expect(stage).toHaveBeenCalledOnce();
+  expect(launch).toHaveBeenCalledTimes(2);
+  const profiles = new Set<string>();
+  const pages = new Set<string>();
+  for (const [file, [flag, path]] of launch.mock.calls) {
+    expect(file).toBe(
+      join(
+        root,
+        "cef",
+        process.platform === "win32" ? "muon-core.exe" : "muon-core",
+      ),
+    );
+    expect(flag).toBe("-c");
+    const config = JSON.parse(await readFile(path, "utf8"));
+    const page = config.browser.startPage;
+    expect(page).toMatch(
+      /^devtools:\/\/devtools\/bundled\/inspector\.html\?ws=127\.0\.0\.1:\d+\/cdp\/[a-f0-9-]+$/u,
+    );
+    expect(config.network.allow).toContain(
+      "ws://" + new URL(page).searchParams.get("ws"),
+    );
+    expect(config.cdp?.enable).toBeFalsy();
+    expect(config.plugin.plugins).toEqual([]);
+    profiles.add(config.browser.profilePath);
+    pages.add(page);
+  }
+  expect(profiles.size).toBe(2);
+  expect(pages.size).toBe(2);
+  await press("d");
+  expect(launch).toHaveBeenCalledTimes(2);
+  await press("a");
+  for (const { value } of launch.mock.results)
+    expect(value.kill).toHaveBeenCalledOnce();
+  for (const [, [, path]] of launch.mock.calls)
+    await expect(readFile(path)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("retries CEF preparation without falling back to the browser and permits reopening", async () => {
+  const { press } = await startDevTools({ devtools: "cef" });
+  stage.mockRejectedValueOnce(new Error("unavailable"));
+  await press("d");
+  expect(launch).not.toHaveBeenCalled();
+  await press("d");
+  expect(launch).toHaveBeenCalledOnce();
+  launch.mock.results[0]!.value.emit("close", 0, null);
+  await press("d");
+  expect(launch).toHaveBeenCalledTimes(2);
+  expect(stage).toHaveBeenCalledTimes(2);
+});
+
+it("uses the selected browser and the WebView revision only in external mode", async () => {
+  const { target, press } = await startDevTools({ devtools: "external" });
+  await press("d");
+  expect(launch).not.toHaveBeenCalled();
+  const frontend =
+    "https://chrome-devtools-frontend.appspot.com/serve_rev/@abcdef/inspector.html";
+  target.devtoolsFrontendUrl = frontend + "?ws=untrusted.example";
+  await press("d");
+  expect(launch).toHaveBeenCalledWith(
+    "custom-browser",
+    [frontend + "?ws=127.0.0.1:38501/devtools/page/WebView-1"],
+    expect.objectContaining({ detached: true }),
+  );
+  expect(stage).not.toHaveBeenCalled();
+});
+
+it("ignores unrelated pages and invalid page IDs before preparing CEF", async () => {
+  const { target, press } = await startDevTools({});
+  const url = target.url;
+  target.url = "https://untrusted.example/";
+  await press("d");
+  target.url = url;
+  target.id = "page?ws=other";
+  await press("d");
+  expect(stage).not.toHaveBeenCalled();
+  expect(launch).not.toHaveBeenCalled();
 });
 
 it("does not forward a debugger when enableDebugger is false", async () => {

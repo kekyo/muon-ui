@@ -4,7 +4,14 @@
 // https://github.com/kekyo/muon-ui
 
 import { once } from "node:events";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { WebSocket } from "ws";
@@ -129,6 +136,79 @@ it("selects a configured development app or a named debug app without Gradle or 
       resolveFileLaunch(project, { ...options, target: "cef" }),
     ).rejects.toThrow(/android/i);
   } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("keeps reporting status while offline and cleans up a partial upload on reconnect", async () => {
+  const root = await mkdtemp(join(tmpdir(), "muon-files-disconnect-"));
+  const remote = join(root, "phone");
+  const adb = join(root, "adb");
+  const offline = join(root, "offline");
+  await mkdir(remote);
+  await writeFile(join(root, "empty"), "");
+  await writeFile(join(remote, "empty"), "original");
+  // Simulate losing the device after creating the temporary file.
+  await writeFile(
+    adb,
+    `#!/bin/sh
+set -eu
+[ ! -f "${offline}" ] || exit 1
+cd "${remote}"
+shift 4
+run_as() { shift; "$@"; }
+eval "run_as \${*#run-as }"
+case "$*" in
+  *'set -C; cat'*) touch "${offline}"; exit 1;;
+esac
+`,
+    { mode: 0o700 },
+  );
+  let connected = false;
+  const server = await startFileServer({
+    root,
+    model: "emu",
+    target: {
+      executable: adb,
+      user: 0,
+      serial: "phone",
+      applicationId: "example.app",
+    },
+    control: async () => (connected ? "stopped" : "disconnected"),
+    warn: vi.fn(),
+  });
+  try {
+    const ws = new WebSocket(server.url, { origin: "asset://main" });
+    await once(ws, "open");
+    const request = async (message: object) => {
+      ws.send(JSON.stringify({ id: 1, ...message }));
+      return JSON.parse(String((await once(ws, "message"))[0]));
+    };
+    const result = await request({
+      action: "transfer",
+      transfer: {
+        from: "local",
+        source: root,
+        destination: "/",
+        names: ["empty"],
+        overwrite: true,
+      },
+    });
+    expect(result.error).toBeTruthy();
+    expect(await readdir(remote)).toHaveLength(2);
+    expect(await request({ action: "status" })).toMatchObject({
+      value: "disconnected",
+    });
+    await rm(offline);
+    connected = true;
+    expect(await request({ action: "status" })).toMatchObject({
+      value: "stopped",
+    });
+    expect(await readdir(remote)).toEqual(["empty"]);
+    expect(await readFile(join(remote, "empty"), "utf8")).toBe("original");
+    ws.close();
+  } finally {
+    await server.close();
     await rm(root, { recursive: true, force: true });
   }
 });

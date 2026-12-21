@@ -78,9 +78,18 @@ export const startFileServer = async (session: FileSession) => {
       switch (req.action) {
         case "info":
           return info;
-        case "status":
-          if (!writing) await files.cleanup();
-          return await control("status");
+        case "status": {
+          // A failed cleanup must not stop the page polling for a reconnect.
+          const state = await control("status");
+          if (state !== "disconnected" && !writing) {
+            try {
+              await files.cleanup();
+            } catch (error) {
+              warn(error);
+            }
+          }
+          return state;
+        }
         case "cancel":
           transfer?.abort();
           return;

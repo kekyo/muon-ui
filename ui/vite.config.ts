@@ -112,6 +112,7 @@ export default defineConfig(async ({ mode }): Promise<UserConfig> => {
           "tar-vern",
           "tar-vern/node",
           "vite",
+          "ws",
         ],
         output: {
           preserveModules: false,

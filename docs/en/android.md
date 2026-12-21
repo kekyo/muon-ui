@@ -165,8 +165,13 @@ File access uses ADB from the Android SDK and [Android's run-as](https://android
 
 ### Browse and transfer files
 
-The left pane shows your computer. The right pane starts at the app's private data directory, shown as `/`.
-For example, look in `files/` for files saved by the app and `files/services/` for each service's data.
+The left pane (This computer) shows a folder on your computer. In the right pane (Android storage), `/` is the app's private data directory.
+In the example below, `cache` and `code_cache` are visible under `/` even though the app is stopped.
+
+![Android Files showing the computer on the left, the stopped app's folders on the right, and transfer arrows in the middle](../../images/android-files-standalone.png)
+
+To copy `cache` to your computer, open the destination folder on the left, select the checkbox next to `cache` on the right, and click the left arrow between the panes.
+You can do the same with other folders the app creates. For example, look in `files/` for files saved by the app and `files/services/` for each service's data.
 
 - Click the arrow next to a folder to expand its tree. Double-click to enter it, or type a path and press Enter. Click a column heading to change the sort order.
 - Select items in the same folder and click the center arrow pointing toward the destination. The right arrow uploads to the device and the left arrow downloads to your computer. You can also drag items between panes.

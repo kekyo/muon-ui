@@ -89,6 +89,7 @@ export const packMuonApp = async (
         android: { ...plugin.android, ...options.android },
         environment: options.environment ?? process.env,
         hasDesktop: plan.length > 0,
+        progress: undefined,
         optionalSigning:
           !types &&
           (selection.allTargets === true || !selection.targets?.length),

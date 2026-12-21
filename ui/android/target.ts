@@ -134,6 +134,7 @@ export const includeAndroidTarget = async (input: {
   environment: NodeJS.ProcessEnv;
   hasDesktop: boolean;
   optionalSigning: boolean;
+  progress: MuonProgressCallback | undefined;
 }): Promise<boolean> => {
   const resolved = settings(
     input.root,
@@ -143,9 +144,10 @@ export const includeAndroidTarget = async (input: {
   );
   if (!(await hasAndroidSdk(resolved.sdkPath, input.environment))) {
     // Keep stdout machine-readable for CLI --json and artifact path consumers.
-    process.stderr.write(
-      "muon info: Android SDK not found. Android was excluded from the build.\n",
-    );
+    const status =
+      "muon info: Android SDK not found. Android was excluded from the build.";
+    if (input.progress) input.progress({ phase: "info", status });
+    else process.stderr.write(status + "\n");
     if (!input.hasDesktop)
       throw new Error(
         "Android SDK not found. Set ANDROID_HOME or android.sdkPath.",

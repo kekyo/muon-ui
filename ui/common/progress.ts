@@ -152,6 +152,11 @@ const createSpinnerProgressRenderer = (): MuonProgressRenderer => {
 
   return {
     report: (event): void => {
+      if (event.phase === "info") {
+        finishLine();
+        writeRaw(event.status + "\n");
+        return;
+      }
       const nextLine = {
         key: getProgressLineKey(event),
         text: formatProgressEvent(event),

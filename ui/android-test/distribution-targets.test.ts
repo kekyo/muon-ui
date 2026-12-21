@@ -11,7 +11,11 @@ import { buildMuonApp } from "../common/build.ts";
 import { build as viteBuild } from "vite";
 import muon from "../common/vite.ts";
 import { allMuonTargets } from "../cef/targets.ts";
-import type { MuonBuildOptions } from "../common/build-types.ts";
+import type {
+  InternalMuonBuildOptions,
+  MuonBuildOptions,
+} from "../common/build-types.ts";
+import { createMuonProgressRenderer } from "../common/progress.ts";
 import type { MuonAndroidApplicationInput } from "../android/build.ts";
 
 const { desktop, android } = vi.hoisted(() => ({
@@ -93,6 +97,25 @@ it("fails instead of producing an empty Android-only build", async () => {
   );
   expect(android).not.toHaveBeenCalled();
   expect(desktop).not.toHaveBeenCalled();
+});
+
+it("prints the SDK notice on its own line after Vite progress", async () => {
+  const output = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  const renderer = createMuonProgressRenderer();
+  try {
+    renderer.report({ phase: "build", status: "Running Vite build" });
+    const options: InternalMuonBuildOptions = {
+      root,
+      browserProfilePathOverride: undefined,
+      progress: renderer.report,
+    };
+    await buildMuonApp(options);
+  } finally {
+    renderer.flush();
+  }
+  const log = output.mock.calls.map(([chunk]) => String(chunk)).join("");
+  expect(log).toMatch(/\nmuon info: Android SDK not found.*\n/u);
+  expect(log.match(/muon info:/gu)).toHaveLength(1);
 });
 
 it("does not infer Android for a desktop selection", async () => {

@@ -103,6 +103,7 @@ export async function buildMuonApp(
       environment,
       hasDesktop: desktop.length > 0,
       optionalSigning: false,
+      progress: internal.progress,
     }))
   )
     return await buildDesktop();

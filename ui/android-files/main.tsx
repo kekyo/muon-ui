@@ -7,136 +7,61 @@ import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import Button from "@mui/material/Button";
 import type {
+  AppAction,
   AppState,
   FileEntry,
+  FileProgress,
   FileSide,
   FileWindowInfo,
 } from "../android/file-protocol.ts";
 import { connect } from "./client.ts";
 import { Icon } from "./icons.tsx";
+import { join, Pane, size, type Directory, type Selection } from "./pane.tsx";
+import { FilePrompt, type Prompt } from "./prompt.tsx";
 import "./style.css";
 
-const join = (dir: string, name: string) =>
-  (dir === "/" ? "" : dir) + "/" + name;
-const parent = (path: string) => path.slice(0, path.lastIndexOf("/")) || "/";
-const size = (bytes: number) => {
-  const unit = Math.min(
-    Math.floor(Math.log(Math.max(1, bytes)) / Math.log(1024)),
-    4,
-  );
-  return (
-    (bytes / 1024 ** unit).toFixed(unit ? 1 : 0) +
-    " " +
-    ["B", "KB", "MB", "GB", "TB"][unit]
-  );
-};
-const modified = new Intl.DateTimeFormat(undefined, {
-  dateStyle: "short",
-  timeStyle: "short",
-});
-const order = (a: FileEntry, b: FileEntry) =>
-  Number(b.kind === "directory") - Number(a.kind === "directory") ||
-  a.name.localeCompare(b.name, undefined, { numeric: true });
+type Channel = ReturnType<typeof connect>;
 const message = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
-const blank = { path: "/", entries: [] as FileEntry[] };
-
-const Pane = ({
-  side,
-  data,
-  navigate,
-}: {
-  side: FileSide;
-  data: typeof blank;
-  navigate: (path: string) => Promise<void>;
-}) => {
-  const { path, entries } = data;
-  const label = side === "local" ? "This computer" : "Android storage";
-  return (
-    <section aria-label={label}>
-      <div className="toolbar">
-        <Icon name={side === "local" ? "desktop" : "phone"} />
-        <h2>{label}</h2>
-        <Button
-          title="Refresh"
-          aria-label="Refresh"
-          onClick={async () => await navigate(path)}
-        >
-          <Icon name="refresh" />
-        </Button>
-      </div>
-      <div className="location">
-        <Button
-          title="Up one level"
-          aria-label="Up one level"
-          disabled={path === "/"}
-          onClick={async () => await navigate(parent(path))}
-        >
-          <Icon name="up" />
-        </Button>
-        <input
-          key={path}
-          aria-label="Path"
-          defaultValue={path}
-          onKeyDown={async (event) => {
-            if (event.key === "Enter")
-              await navigate(event.currentTarget.value);
-            if (event.key === "Escape") event.currentTarget.value = path;
-          }}
-        />
-      </div>
-      <div className="grid">
-        <div className="row heading">
-          <span>Name</span>
-          <span>Size</span>
-          <span>Modified</span>
-        </div>
-        {[...entries].sort(order).map((entry) => (
-          <div
-            className="row entry"
-            key={entry.name}
-            onDoubleClick={async () => {
-              if (entry.kind === "directory")
-                await navigate(join(path, entry.name));
-            }}
-          >
-            <span className={"name " + entry.kind} title={entry.name}>
-              <Icon name={entry.kind} />
-              <span>{entry.name}</span>
-            </span>
-            <span>{entry.kind === "file" && size(entry.size)}</span>
-            <span>{modified.format(entry.modified)}</span>
-          </div>
-        ))}
-        {entries.length === 0 && <p className="empty">This folder is empty</p>}
-      </div>
-      <footer>{entries.length} items</footer>
-    </section>
-  );
+const label = { local: "This computer", android: "Android storage" };
+const blank: Directory = {
+  path: "/",
+  tree: {},
+  selected: { path: "/", names: [] },
 };
+const opposite = (side: FileSide) => (side === "local" ? "android" : "local");
+const list = async (channel: Channel, side: FileSide, path: string) =>
+  await channel.request<FileEntry[]>({ action: "list", side, path });
 
 const App = () => {
   const [info, setInfo] = useState<FileWindowInfo>();
   const [state, setState] = useState<AppState>("disconnected");
   const [error, setError] = useState("");
   const [dirs, setDirs] = useState({ local: blank, android: blank });
-  const [client, setClient] = useState<ReturnType<typeof connect>>();
-  const read = async (
-    channel: ReturnType<typeof connect>,
-    side: FileSide,
-    path: string,
-  ) => {
-    const entries = await channel.request<FileEntry[]>({
-      action: "list",
-      side,
-      path,
-    });
-    setDirs((current) => ({ ...current, [side]: { path, entries } }));
+  const [client, setClient] = useState<Channel>();
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<FileProgress>();
+  const [prompt, setPrompt] = useState<Prompt>();
+  const [notice, setNotice] = useState("");
+  const [dragging, setDragging] = useState<{
+    side: FileSide;
+    selection: Selection;
+  }>();
+  const read = async (channel: Channel, side: FileSide, path: string) => {
+    const entries = await list(channel, side, path);
+    setDirs((current) => ({
+      ...current,
+      [side]: {
+        path,
+        tree: { [path]: entries },
+        selected: { path, names: [] },
+      },
+    }));
   };
+
   useEffect(() => {
-    const channel = connect(
-      () => {},
-      () => setError("File server disconnected. Reopen Android Files."),
+    const channel = connect(setProgress, () =>
+      setError("File server disconnected. Reopen Android Files."),
     );
     let timer: number | undefined;
     let active = true;
@@ -155,7 +80,6 @@ const App = () => {
         document.title =
           "Android Files · " + data.applicationId + " · " + data.serial;
         setInfo(data);
-        setClient(channel);
         await poll();
         await Promise.all([
           read(channel, "local", data.root),
@@ -163,6 +87,8 @@ const App = () => {
         ]);
       } catch (e) {
         setError(message(e));
+      } finally {
+        setClient(channel);
       }
     };
     void initialize();
@@ -172,21 +98,187 @@ const App = () => {
       channel.close();
     };
   }, []);
-  const pane = (side: FileSide) => (
-    <Pane
-      side={side}
-      data={dirs[side]}
-      navigate={async (path) => {
-        if (!client) return;
-        setError("");
+
+  const run = async (perform: (channel: Channel) => Promise<void>) => {
+    if (!client || busy) return;
+    setBusy(true);
+    setNotice("");
+    setError("");
+    try {
+      await perform(client);
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const transfer = async (from: FileSide, selection: Selection) => {
+    setDragging(undefined);
+    const to = opposite(from);
+    const destination = dirs[to].path;
+    const { path: source, names } = selection;
+    if (!names.length) return;
+    const copy = async (overwrite: boolean) =>
+      await run(async (channel) => {
+        setProgress({ name: "Preparing transfer…", bytes: 0, total: 0 });
         try {
-          await read(client, side, path);
-        } catch (e) {
-          setError(message(e));
+          await channel.request({
+            action: "transfer",
+            transfer: { from, source, destination, names, overwrite },
+          });
+          setNotice(
+            (from === "local" ? "Uploaded " : "Downloaded ") +
+              names.length +
+              (names.length === 1 ? " item" : " items") +
+              " to " +
+              destination,
+          );
+        } finally {
+          setProgress(undefined);
+          await read(channel, to, destination);
         }
-      }}
-    />
-  );
+      });
+    const existing = new Set(
+      dirs[to].tree[destination]?.map((entry) => entry.name),
+    );
+    const duplicates = names.filter((name) => existing.has(name));
+    if (!duplicates.length) return await copy(false);
+    setPrompt({
+      title: "Replace existing files?",
+      text: duplicates.map((name) => join(destination, name)).join("\n"),
+      detail:
+        label[to] +
+        ". Folders will be merged and matching files inside them will be replaced. This cannot be undone.",
+      action: "Replace",
+      accept: async () => await copy(true),
+    });
+  };
+  const control = async (action: Exclude<AppAction, "status">) => {
+    const perform = async () =>
+      await run(async (channel) => {
+        setState(await channel.request<AppState>({ action }));
+        await read(channel, "android", dirs.android.path);
+      });
+    if (action === "start") return await perform();
+    const verb = action === "stop" ? "Stop" : "Restart";
+    setPrompt({
+      title: verb + " application?",
+      text: info!.applicationId + "\n" + info!.model + " · " + info!.serial,
+      detail:
+        "This will force-stop the app and its background services. Unsaved changes may be lost.",
+      action: verb,
+      accept: perform,
+    });
+  };
+  const pane = (side: FileSide) => {
+    const data = dirs[side];
+    const { path, selected, tree } = data;
+    const update = (changes: Partial<Directory>) =>
+      setDirs((current) => ({
+        ...current,
+        [side]: { ...current[side], ...changes },
+      }));
+    return (
+      <Pane
+        side={side}
+        data={data}
+        busy={busy || !client}
+        dropTarget={dragging?.side === opposite(side)}
+        navigate={async (next) =>
+          await run(async (channel) => await read(channel, side, next))
+        }
+        select={(selection) => update({ selected: selection })}
+        expand={async (dir) =>
+          await run(async (channel) => {
+            const next = { ...tree };
+            if (next[dir]) {
+              for (const key of Object.keys(next))
+                if (key === dir || key.startsWith(dir + "/")) delete next[key];
+            } else next[dir] = await list(channel, side, dir);
+            update({
+              tree: next,
+              selected: next[selected.path] ? selected : { path, names: [] },
+            });
+          })
+        }
+        drag={(selection) =>
+          setDragging(selection ? { side, selection } : undefined)
+        }
+        drop={async () => {
+          if (dragging) await transfer(dragging.side, dragging.selection);
+        }}
+        preview={async (file) =>
+          await run(async (channel) => {
+            const text = await channel.request<string>({
+              action: "preview",
+              side,
+              path: file,
+            });
+            setPrompt({
+              title: "Text preview",
+              detail: label[side] + " · " + file + " · UTF-8, up to 64 KiB",
+              text,
+            });
+          })
+        }
+        edit={(action) => {
+          const targets = selected.names.map((name) =>
+            join(selected.path, name),
+          );
+          if (action === "remove") {
+            setPrompt({
+              title: "Delete selected items?",
+              detail:
+                label[side] +
+                ". Files and all contents of selected folders will be permanently deleted.",
+              text: targets.join("\n"),
+              action: "Delete",
+              accept: async () =>
+                await run(async (channel) => {
+                  try {
+                    for (const file of targets)
+                      await channel.request({ action, side, path: file });
+                  } finally {
+                    await read(channel, side, path);
+                  }
+                }),
+            });
+          } else {
+            const creating = action === "mkdir";
+            const target = creating ? path : targets[0]!;
+            setPrompt({
+              title: creating ? "New folder" : "Rename item",
+              detail: label[side],
+              text: target,
+              initial: creating ? "" : selected.names[0]!,
+              action: creating ? "Create" : "Rename",
+              accept: async (name) =>
+                await run(async (channel) => {
+                  await channel.request({ action, side, path: target, name });
+                  await read(channel, side, path);
+                }),
+            });
+          }
+        }}
+      />
+    );
+  };
+  const arrow = (side: FileSide) => {
+    const upload = side === "local";
+    const action = upload ? "Upload" : "Download";
+    const { selected } = dirs[side];
+    return (
+      <Button
+        title={action + " to " + label[opposite(side)]}
+        aria-label={action}
+        disabled={busy || !selected.names.length || state === "disconnected"}
+        onClick={async () => await transfer(side, selected)}
+      >
+        <Icon name={upload ? "upload" : "download"} />
+      </Button>
+    );
+  };
+  const running = state === "running";
   return (
     <>
       <header>
@@ -195,13 +287,29 @@ const App = () => {
         </div>
         <div className="identity">
           <h1>Android Files</h1>
-          <span>{info?.applicationId}</span>
+          <span title={info?.applicationId}>{info?.applicationId}</span>
         </div>
         <div className="identity device">
           <strong>{info?.model}</strong>
           <span>{info?.serial}</span>
         </div>
         <div className={"status " + state}>{state}</div>
+        <div className="controls">
+          <Button
+            disabled={busy || !client || state === "disconnected"}
+            onClick={async () => await control(running ? "stop" : "start")}
+          >
+            <Icon name={running ? "stop" : "start"} />
+            {running ? "Stop" : "Start"}
+          </Button>
+          <Button
+            disabled={busy || !running}
+            onClick={async () => await control("restart")}
+          >
+            <Icon name="restart" />
+            Restart
+          </Button>
+        </div>
       </header>
       {error && (
         <aside role="alert">
@@ -211,10 +319,46 @@ const App = () => {
       )}
       <main>
         {pane("local")}
+        <nav>
+          {arrow("local")}
+          {arrow("android")}
+        </nav>
         {pane("android")}
       </main>
+      <div className="activity" role="status">
+        {progress ? (
+          <>
+            <span title={progress.name}>{progress.name}</span>
+            <progress
+              max={progress.total || 1}
+              value={progress.total ? progress.bytes : undefined}
+            />
+            {size(progress.bytes)} / {size(progress.total)}
+            <Button
+              onClick={async () => {
+                try {
+                  await client?.request({ action: "cancel" });
+                } catch (e) {
+                  setError(message(e));
+                }
+              }}
+            >
+              Cancel
+            </Button>
+          </>
+        ) : (
+          <span>
+            {notice ||
+              (busy
+                ? "Working…"
+                : "Select items and use the arrows, or drag between panes. Double-click a file for a text preview.")}
+          </span>
+        )}
+      </div>
+      {prompt && (
+        <FilePrompt prompt={prompt} close={() => setPrompt(undefined)} />
+      )}
     </>
   );
 };
-
 createRoot(document.getElementById("root")!).render(<App />);

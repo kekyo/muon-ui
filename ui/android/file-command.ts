@@ -22,10 +22,15 @@ import {
 } from "./target.ts";
 import { sdkDirectory, type MuonAndroidToolchain } from "./toolchain.ts";
 
-interface Options {
+/** Options accepted by the standalone file browser command. */
+export interface FileCommandOptions {
+  /** Required platform, currently android. */
   target: string;
+  /** Explicit installed package instead of the configured development ID. */
   appId: string | undefined;
+  /** Virtual device selected for this invocation. */
   muonAvd: string | undefined;
+  /** Prompt even if a device choice was remembered. */
   muonSelectDevice: boolean | undefined;
 }
 
@@ -37,7 +42,7 @@ interface Options {
  */
 export const resolveFileLaunch = async (
   project: { root: string; pluginOptions: MuonVitePluginOptions | undefined },
-  options: Options,
+  options: FileCommandOptions,
 ) => {
   if (options.target !== "android")
     throw new Error("Expected --target android.");
@@ -94,7 +99,7 @@ export const resolveFileLaunch = async (
  * @param options Parsed muon files options.
  * @returns Completion of window and transfer cleanup.
  */
-export const runFilesCommand = async (options: Options) => {
+export const runFilesCommand = async (options: FileCommandOptions) => {
   const project = await loadViteMuonOptions(process.cwd());
   const launch = await resolveFileLaunch(project, options);
   const devices = await selectAndroidDevices(launch.selection);

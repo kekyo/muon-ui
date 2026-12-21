@@ -6,7 +6,7 @@
 
 import { prepareMuonAndroid } from "./build.js";
 import { Command } from "commander";
-import { runFilesCommand } from "../android/file-command.ts";
+import type { FileCommandOptions } from "../android/file-command.ts";
 
 import {
   getDefaultMuonPrepareTarget,
@@ -816,7 +816,11 @@ const createCliCommand = (): Command => {
     )
     .option("--muon-avd <name>", "open this Android Virtual Device")
     .option("--muon-select-device", "choose a device or AVD again")
-    .action(runFilesCommand);
+    .action(async (options: FileCommandOptions) => {
+      // Desktop packaging does not need the Android window or WebSocket server.
+      const { runFilesCommand } = await import("../android/file-command.ts");
+      await runFilesCommand(options);
+    });
 
   program
     .command("prepare")

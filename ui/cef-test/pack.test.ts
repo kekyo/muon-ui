@@ -22,7 +22,8 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { inflateRawSync } from "node:zlib";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as android from "../android/target.ts";
 import { createTarExtractor } from "tar-vern";
 
 import {
@@ -613,12 +614,84 @@ const getArtifactSummary = (
     .sort();
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const directory of cleanupDirectories.splice(0)) {
     await rm(directory, { recursive: true, force: true });
   }
 });
 
 describe("muon pack", () => {
+  it.each(["missing", "unsigned", "signed"])(
+    "selects the APK alongside desktop packages for all targets (%s)",
+    async (mode) => {
+      const root = await createTemporaryDirectory("muon-pack-android-all-");
+      const packageDirectory = await createFakeMuonPackageDist(
+        root,
+        allFakePackageTargets,
+      );
+      await writeViteProject(
+        root,
+        packageDirectory,
+        ["windows-amd64"],
+        undefined,
+        {
+          muonConfig: {
+            android: {
+              sdkPath: "sdk",
+              ...(mode === "signed" ? { signing: {} } : {}),
+            },
+          },
+        },
+      );
+      if (mode !== "missing")
+        await mkdir(join(root, "sdk/platforms"), { recursive: true });
+      const output = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+      const release = vi
+        .spyOn(android, "buildMuonAndroidTarget")
+        .mockImplementation(async ({ assets, options }) => {
+          expect(options.androidRelease).toBe(true);
+          expect(
+            await readFile(join(assets.sourcePath, "index.html"), "utf8"),
+          ).toContain("packed");
+          const packagePath = join(root, "release.apk");
+          await writeFile(packagePath, "release");
+          return {
+            target: "android",
+            packagePath,
+            projectDirectory: root,
+            outputPath: root,
+            distributionDirectoryName: "dist-muon/android",
+            abis: ["x86_64"],
+            variant: "release",
+            applicationId: "org.example.app",
+            versionCode: 1,
+            versionName: "1.2.3",
+            signing: "release",
+          };
+        });
+      const result = await packMuonApp({
+        root,
+        allTargets: true,
+        ...(mode === "unsigned" ? {} : { types: ["zip", "apk"] }),
+        ...(mode === "unsigned"
+          ? { environment: await createFakePackagingToolEnvironment(root) }
+          : {}),
+      });
+      expect(release).toHaveBeenCalledTimes(mode === "signed" ? 1 : 0);
+      expect(result.artifacts.filter((a) => a.type === "zip")).toHaveLength(2);
+      expect(result.artifacts.filter((a) => a.type === "apk")).toHaveLength(
+        mode === "signed" ? 1 : 0,
+      );
+      expect(result.targets).toEqual(result.build.targets);
+      const diagnostics = output.mock.calls
+        .map(([message]) => message)
+        .join("");
+      if (mode === "missing")
+        expect(diagnostics).toMatch(/info.*Android SDK.*excluded/i);
+      if (mode === "unsigned") expect(diagnostics).toMatch(/warning.*signing/i);
+    },
+  );
+
   it("packages a Linux AppImage that forwards arguments through AppRun", async () => {
     const root = await createTemporaryDirectory("muon-pack-appimage-");
     const packageDirectory = await createFakeMuonPackageDist(root, [

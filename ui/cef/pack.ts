@@ -27,7 +27,6 @@ import {
 
 import {
   buildMuonApp,
-  getDefaultMuonBuildTarget,
   type MuonBuildOptions,
   type MuonBuildResult,
   type MuonDesktopBuildTargetResult as MuonBuildTargetResult,
@@ -38,12 +37,10 @@ import {
   type MuonBuildSequenceProject,
   type MuonBuildSequenceOptions,
 } from "../common/build-sequence.js";
-import type { MuonViteBuildOptions } from "../common/vite.js";
 import {
   type MuonDesktopTarget as MuonBuildTarget,
   allMuonTargets,
   getMuonTargetDescriptor,
-  normalizeMuonTarget,
 } from "../common/targets.js";
 import {
   mergeMuonWindowsResourceOptions,
@@ -240,49 +237,6 @@ export const normalizePackTargetSelectors = (
   return [...new Set(targets)];
 };
 
-const normalizePluginBuildTargets = (
-  targets: readonly string[],
-): MuonBuildTarget[] => {
-  return [
-    ...new Set(
-      targets.map((target) => {
-        const normalized = normalizeMuonTarget(target, "muon pack target");
-        if (normalized === "android")
-          throw new Error("Use --type apk to package Android.");
-        return normalized;
-      }),
-    ),
-  ];
-};
-
-const resolvePackTargetCandidates = (
-  options: MuonPackOptions,
-  pluginBuildOptions: MuonViteBuildOptions,
-): MuonBuildTarget[] => {
-  if (options.allTargets === true) {
-    return [...allMuonTargets];
-  }
-  if (options.targets !== undefined && options.targets.length > 0) {
-    return normalizePackTargetSelectors(options.targets);
-  }
-  if (options.allTargets === false) {
-    return [getDefaultMuonBuildTarget()];
-  }
-  if (pluginBuildOptions.allTargets === true) {
-    return [...allMuonTargets];
-  }
-  if (
-    pluginBuildOptions.targets !== undefined &&
-    pluginBuildOptions.targets.length > 0
-  ) {
-    return normalizePluginBuildTargets(pluginBuildOptions.targets);
-  }
-  if (pluginBuildOptions.allTargets === false) {
-    return [getDefaultMuonBuildTarget()];
-  }
-  return [...allMuonTargets];
-};
-
 const packTypeSupportsTarget = (
   type: MuonPackType,
   target: MuonBuildTarget,
@@ -300,20 +254,23 @@ const packTypeSupportsTarget = (
 const isPortablePackType = (type: MuonPackType): boolean =>
   type === "zip" || type === "tar.gz";
 
-const createPackTargetPlan = (
-  types: readonly MuonPackType[],
+/**
+ * Filters desktop targets by the requested package formats before considering APKs.
+ * @param requested Desktop formats or undefined for all compatible formats.
+ * @param targets Desktop candidates in build order.
+ * @returns Only targets that will produce at least one artifact.
+ */
+export const desktopPackPlan = (
+  requested: readonly string[] | undefined,
   targets: readonly MuonBuildTarget[],
 ): MuonPackTargetPlan[] => {
-  const plan = targets
+  const types = normalizePackTypes(requested);
+  return targets
     .map((target) => ({
       target,
       types: types.filter((type) => packTypeSupportsTarget(type, target)),
     }))
     .filter((entry) => entry.types.length > 0);
-  if (plan.length === 0) {
-    throw new Error("No valid muon pack target and type combinations.");
-  }
-  return plan;
 };
 
 const validateLinuxSandboxModeForPlan = (
@@ -1393,11 +1350,14 @@ const buildPortableTargets = async (input: {
  * Runs the muon build sequence and creates redistributable packages.
  *
  * @param options Pack options.
+ * @param project Project settings loaded from Vite.
+ * @param targetPlan Selected desktop targets and their formats.
  * @returns Generated package artifacts.
  */
 export const packDesktopMuonApp = async (
   options: MuonPackOptions,
   project: MuonBuildSequenceProject,
+  targetPlan: readonly MuonPackTargetPlan[],
 ): Promise<MuonPackResult> => {
   const progress = (options as InternalMuonPackOptions).progress;
   const cwd = resolve(options.root ?? process.cwd());
@@ -1410,13 +1370,8 @@ export const packDesktopMuonApp = async (
     options.artifactsDir ?? defaultArtifactsDirectory,
   );
   const packageBuildRoot = resolve(root, defaultPackageBuildDirectory);
-  const types = normalizePackTypes(options.types);
   const linuxSandbox = normalizeLinuxSandboxMode(options.linuxSandbox);
   const pluginBuildOptions = resolveMuonViteBuildOptions(project.pluginOptions);
-  const targetPlan = createPackTargetPlan(
-    types,
-    resolvePackTargetCandidates(options, pluginBuildOptions),
-  );
   validateLinuxSandboxModeForPlan(linuxSandbox, targetPlan);
   const buildOptions: MuonBuildSequenceOptions = {
     root: cwd,

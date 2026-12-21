@@ -12,20 +12,23 @@ import {
 } from "./build-sequence.js";
 
 import { allMuonTargets } from "./targets.js";
+import { readBuildConfig, resolveBuildTargets } from "./build-config.ts";
 
 import type { MuonPackOptions, MuonPackResult } from "./pack-types.js";
 import {
+  desktopPackPlan,
   normalizePackTargetSelectors,
   packDesktopMuonApp,
 } from "../cef/pack.js";
 import { packAndroidMuonApp } from "../android/pack.js";
+import { includeAndroidTarget } from "../android/target.ts";
 export type * from "./pack-types.js";
 
 export const muonPackSuppressViteBuildEnvironmentKey =
   muonBuildSequenceSuppressViteBuildEnvironmentKey;
 
 /**
- * Builds redistributable desktop packages or a verified, signed Android APK.
+ * Builds redistributable desktop packages and/or a verified, signed Android APK.
  * @param options - Target, artifact, project and signing options.
  * @returns Built distributions and the package files to distribute.
  */
@@ -49,20 +52,63 @@ export const packMuonApp = async (
         );
   const project = await loadMuonBuildSequenceProject(cwd, viteTargets);
   const plugin = resolveMuonViteBuildOptions(project.pluginOptions);
-  const targets = [
-    ...new Set(
-      (options.allTargets === true
-        ? [...allMuonTargets]
-        : (options.targets ?? plugin.targets ?? [])
-      )
-        .flatMap((target) => target.split(","))
-        .map((target) => target.trim().toLowerCase()),
-    ),
-  ];
+  const selection =
+    options.allTargets !== undefined || viteTargets?.length
+      ? {
+          ...(viteTargets ? { targets: viteTargets } : {}),
+          ...(options.allTargets === undefined
+            ? {}
+            : { allTargets: options.allTargets }),
+        }
+      : plugin;
+  const targets = resolveBuildTargets(selection);
   const types = options.types
     ?.flatMap((type) => type.split(","))
-    .map((type) => type.trim().toLowerCase());
-  if (!targets.includes("android") && !types?.includes("apk"))
-    return await packDesktopMuonApp(options, project);
-  return await packAndroidMuonApp(options, project, targets, types);
+    .map((type) => type.trim().toLowerCase())
+    .filter(Boolean);
+  if (types?.length === 0)
+    throw new Error("Specify at least one package type with --type.");
+  if (types?.includes("apk") && !targets.includes("android"))
+    throw new Error("APK packaging requires an Android target.");
+  const desktop = targets.filter((target) => target !== "android");
+  const formats = types?.filter((type) => type !== "apk");
+  if (desktop.length === 0 && formats?.length)
+    throw new Error("Android supports --type apk only.");
+  const plan = formats?.length === 0 ? [] : desktopPackPlan(formats, desktop);
+  let apk: MuonPackResult | undefined;
+  if (targets.includes("android") && (!types || types.includes("apk"))) {
+    const config = await readBuildConfig(
+      project.root,
+      options.configPath ?? plugin.configPath,
+    );
+    if (
+      await includeAndroidTarget({
+        root: project.root,
+        config: config.config,
+        configDirectory: config.directory,
+        android: { ...plugin.android, ...options.android },
+        environment: options.environment ?? process.env,
+        hasDesktop: plan.length > 0,
+        optionalSigning:
+          !types &&
+          (selection.allTargets === true || !selection.targets?.length),
+      })
+    ) {
+      // Complete the APK before generating the desktop bundle in Vite's output directory.
+      apk = await packAndroidMuonApp(options, project);
+    }
+  }
+  if (plan.length === 0) {
+    if (apk) return apk;
+    throw new Error("No valid muon pack target and type combinations.");
+  }
+  const result = await packDesktopMuonApp(options, project, plan);
+  if (!apk) return result;
+  const combined = [...result.targets, ...apk.targets];
+  return {
+    ...result,
+    build: { ...result.build, targets: combined },
+    targets: combined,
+    artifacts: [...result.artifacts, ...apk.artifacts],
+  };
 };

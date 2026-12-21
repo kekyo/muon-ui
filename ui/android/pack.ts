@@ -18,31 +18,16 @@ import {
   resolveMetadata,
 } from "../common/pack-metadata.js";
 /**
- * Packages a verified release APK for an explicitly selected Android target.
+ * Packages a verified release APK for the selected Android target.
  * @param options - Project metadata, signing and artifact output options.
  * @param project - Resolved project and Vite build settings.
- * @param targets - Normalized targets requested by the caller.
- * @param types - Requested artifact types, or undefined for APK output.
  * @returns The signed application and its distributable APK artifact.
  */
 export const packAndroidMuonApp = async (
   options: MuonPackOptions,
   project: MuonBuildSequenceProject,
-  targets: readonly string[],
-  types: readonly string[] | undefined,
 ): Promise<MuonPackResult> => {
   const cwd = resolve(options.root ?? process.cwd());
-  if (
-    options.allTargets === true ||
-    targets.length !== 1 ||
-    targets[0] !== "android"
-  )
-    throw new Error("APK packaging requires only --target android.");
-  if (
-    types !== undefined &&
-    (types.length === 0 || types.some((type) => type !== "apk"))
-  )
-    throw new Error("Android supports --type apk only.");
   const root = project.root;
   const packageJson = await readPackageJson(root);
   const metadata = resolveMetadata(packageJson, options);

@@ -139,6 +139,58 @@ npm run dev -- -- --muon-select-device
 
 An application ID of `com.example.notes` in `muon.json` produces the development ID `com.example.notes.dev`. The development app has its own installation and data.
 
+## Transfer app files
+
+While developing an Android app, press `f` and Enter in the Vite terminal to open Android Files on your computer.
+It uses the device and application ID from your development session. If you selected multiple devices, each gets its own window.
+
+To keep working after you quit Vite, run the following command in the project directory.
+It works while the app is stopped. It does not start a Vite server, build or reinstall an APK, or start the app.
+
+```bash
+npx muon files --target android
+```
+
+The command opens the installed development app's storage, using `dev.android.applicationId` if configured.
+To inspect a different debug APK, specify its installed application ID.
+
+```bash
+npx muon files --target android --app-id com.example.notes
+```
+
+Device selection and automatic AVD startup work [as in development](#develop-on-a-device-or-emulator).
+You can use `dev.android.serial`, `ANDROID_SERIAL`, or `dev.android.avd`. Add `--muon-avd Pixel_6` to select an AVD for this session or `--muon-select-device` to choose again.
+If the connection fails, check the displayed device and application ID, USB debugging authorization, and the installed APK.
+File access uses ADB from the Android SDK and [Android's run-as](https://android.googlesource.com/platform/system/core/+/refs/heads/main/run-as/run-as.cpp). It is unavailable for normal release APKs or on devices that disable run-as.
+
+### Browse and transfer files
+
+The left pane shows your computer. The right pane starts at the app's private data directory, shown as `/`.
+For example, look in `files/` for files saved by the app and `files/services/` for each service's data.
+
+- Click the arrow next to a folder to expand its tree. Double-click to enter it, or type a path and press Enter. Click a column heading to change the sort order.
+- Select items in the same folder and click the center arrow pointing toward the destination. The right arrow uploads to the device and the left arrow downloads to your computer. You can also drag items between panes.
+- Transfer folders and files of any format. Android Files does not follow symbolic links. The text preview shows up to the first 64 KiB of UTF-8 text.
+- Create folders, rename items, or delete them in either pane. Check the paths before confirming replacement or deletion. Deleting a folder also removes its contents.
+- Click Cancel to discard the file currently being written. Completed transfers remain in place.
+
+### Work with the app stopped
+
+File transfers do not stop the app automatically. If the app is writing to a file, use Stop first when needed.
+[Force-stopping the app](https://developer.android.com/tools/adb) also stops services in separate processes and may discard unsaved changes.
+SQLite can [store changes in a separate file](https://www.sqlite.org/wal.html). Select any related files you need together.
+
+Using Stop in a window opened from Vite suspends automatic app launches and APK deployment on that device across reconnections and configuration changes.
+Click Start to resume just that device and apply pending updates. Press `a` and Enter in the terminal to restart the app on all selected devices.
+
+| Action | Opened from Vite | Standalone |
+| --- | --- | --- |
+| Stop or restart the app | Window stays open | Window stays open |
+| Close a window | Vite and the app keep running | Closing the last window ends the command |
+| Quit or restart Vite | Transfers stop and the window closes | Window stays open |
+
+Keep Vite running to display the development APK's web page.
+
 ## Configuration and Muon APIs
 
 You can also provide Android settings through Vite's `build.android`. Precedence is explicit Vite/API settings, `muon.json`, then defaults. CLI `--app-id` and `--name` override the configured application ID and label; explicitly supplied `build.android.applicationId` and `label` take precedence over those common options.

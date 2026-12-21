@@ -1,6 +1,7 @@
 # muon CLI (Advanced topics)
 
-For Android `prepare`, `build`, and `pack --type apk`, see [building and distributing Android apps](./android.md). The instructions below describe desktop builds.
+For Android `prepare`, `build`, and `pack --type apk`, see [building and distributing Android apps](./android.md).
+Use `npx muon files --target android` to [transfer files to and from an installed app](./android.md#transfer-app-files). The instructions below describe desktop builds.
 
 muon is basically intended to be used with the Vite plugin, but it can also be developed without the Vite plugin.
 In that case, use the `muon` CLI command.

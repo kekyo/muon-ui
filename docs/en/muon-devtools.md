@@ -7,6 +7,10 @@ By default, muon opens the DevTools frontend bundled with CEF (Chromium Embedded
 
 Each selected device gets its own window. Restarting the app closes its window. Press `d` and Enter again to reconnect.
 
+Press `f` and Enter to [browse and transfer app files](android.md#transfer-app-files).
+When you use Stop in Android Files, Vite defers installation of any APK rebuilt with `i` on that device until you click Start or press `a` and Enter.
+To keep working with files after Vite exits, run `npx muon files --target android` in a separate terminal.
+
 ### Use an external browser
 
 If a feature fails because the CEF and WebView versions differ, set `dev.android.devtools` to `"external"` in `vite.config.ts`.

@@ -349,7 +349,7 @@ CDPのターゲット情報からDevToolsのフロントエンドURLを取得し
 
 ### CEF内蔵DevToolsでの接続検証
 
-Linux版のMuon（CEF 147.0.14）で、PCにインストールしたChromeやChromiumを起動せずにAndroidのWebViewを操作できました。検証にはCEF内蔵のDevToolsと、PC上でCDPのメッセージを中継するNode.jsのプログラムを使いました。[現在の `d` キーの動作](../../../ui/android/development-debugger.ts)は変更していません。
+Linux版のMuon（CEF 147.0.14）で、PCにインストールしたChromeやChromiumを起動せずにAndroidのWebViewを操作できました。検証にはCEF内蔵のDevToolsと、PC上でCDPのメッセージを中継するNode.jsのプログラムを使いました。現在は[`d` キー](../../../ui/android/development-debugger.ts)で既定のCEF内蔵DevToolsを開けます。
 
 | 検証対象 | ADBの転送先への直接接続 | PC上で中継した場合 |
 |---|---|---|

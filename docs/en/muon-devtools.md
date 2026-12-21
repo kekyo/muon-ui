@@ -1,7 +1,38 @@
 # muon DevTools
 
+## Android
+
+While developing an Android app with Vite, press `d` and then Enter in the terminal to inspect the WebView.
+By default, muon opens the DevTools frontend bundled with CEF (Chromium Embedded Framework). You can use it without installing Chrome or Chromium. Preparing CEF may take a while the first time.
+
+Each selected device gets its own window. Restarting the app closes its window. Press `d` and Enter again to reconnect.
+
+### Use an external browser
+
+If a feature fails because the CEF and WebView versions differ, set `dev.android.devtools` to `"external"` in `vite.config.ts`.
+The next time you press `d` and Enter, muon opens the DevTools version specified by WebView in an external browser.
+
+```ts
+muon({
+  dev: {
+    target: "android",
+    android: { devtools: "external" },
+  },
+})
+```
+
+Set the `BROWSER` environment variable to the browser executable. The default is `google-chrome`.
+If Chrome [requests permission to connect to this computer](https://developer.chrome.com/release-notes/147), check that the request comes from `chrome-devtools-frontend.appspot.com` before selecting Allow.
+
+To switch back, set `dev.android.devtools` to `"cef"` or omit it. A launch failure does not switch frontends automatically.
+
+You can also open `chrome://inspect/#devices` in Chrome and select the WebView. See [Remote debugging WebViews](https://developer.chrome.com/docs/devtools/remote-debugging/webviews).
+Other Chrome DevTools Protocol (CDP) clients can use the URL printed next to `muon CDP` in the terminal. Use the new URL after restarting the app.
+Setting `enableDebugger: false` disables CDP forwarding and the `d` shortcut.
+
+## Desktop
+
 On desktop, you can open muon DevTools as described below to debug and profile your app as you would in Chromium or Chrome.
-To inspect a debuggable Android WebView, connect the device with ADB and open `chrome://inspect/` in Chrome. See [Remote debugging WebViews](https://developer.chrome.com/docs/devtools/remote-debugging/webviews).
 
 When launched by Vite with `vite dev`, the `F12` muon DevTools keybind and the `Ctrl+F12` recycle keybind are automatically enabled.
 After a distribution build, muon apps cannot open muon DevTools by default.

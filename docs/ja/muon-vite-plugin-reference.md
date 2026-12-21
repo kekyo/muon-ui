@@ -89,6 +89,10 @@ muon({
 `dev.android.serial` は `adb devices -l` で確認した端末のシリアル番号を文字列または配列で指定します。省略すると環境変数 `ANDROID_SERIAL` を使い、未設定なら接続中の端末から選びます。
 開発用アプリIDの既定値は通常版のIDに `.dev` を付けたものです。外部サービスへの登録などで別のIDが必要なら `dev.android.applicationId` を指定してください。
 
+ターミナルで `d` を実行したときに開く[WebViewのDevTools](muon-devtools.md#android)は、`dev.android.devtools` で選べます。
+既定値はCEF内蔵のDevToolsを使う `"cef"` です。
+`"external"` を選ぶと、WebViewが指定したDevToolsを外部ブラウザーで開きます。ブラウザーの実行ファイルは環境変数 `BROWSER` で指定でき、既定値は `google-chrome` です。
+
 `dev.config` は、`vite dev` で起動するmuonプロセスだけにアプリケーション `config` の値を渡します。
 `muon.json` に同じキーがあれば値を上書きし、なければ追加します。Androidでは開発用APKにこの設定を含めます。
 

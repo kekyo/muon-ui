@@ -61,6 +61,10 @@ export default defineConfig({
 
 ## dev key
 
+`dev.android.devtools` selects the [Android WebView DevTools](muon-devtools.md#android) frontend for the `d` shortcut.
+The default, `"cef"`, uses the frontend bundled with CEF. Set it to `"external"` to open the version specified by WebView in an external browser.
+The `BROWSER` environment variable selects the browser executable and defaults to `google-chrome`.
+
 `dev.config` supplies application `config` values only to the muon process launched with `vite dev`.
 These values are written to the generated development configuration, which is loaded after the project `muon.json`.
 Matching keys therefore override the project values, and other keys are added.

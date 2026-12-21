@@ -6,7 +6,7 @@
 
 | キー | 操作 |
 | --- | --- |
-| `d` | PCのChromeでWebViewのDevToolsを開く |
+| `d` | PCでWebViewのDevToolsを開く |
 | `a` | インストール済みのアプリを再起動する |
 | `l` | 対象アプリの詳細なlogcat出力を切り替える |
 | `i` | 開発用APKを作り直して再インストールする |
@@ -16,7 +16,35 @@
 
 通常表示でもアプリのコンソール出力や読み込みエラーを確認できます。複数の端末を選択しているときは、各端末に同じ操作を実行します。
 
-`d` で開けないときは、Chromeの `chrome://inspect/#devices` から対象のWebViewを選んでください。[WebViewのリモートデバッグ](https://developer.chrome.com/docs/devtools/remote-debugging/webviews)
+### DevToolsを開く
+
+`d` を実行すると、既定ではCEF（Chromium Embedded Framework）内蔵のDevToolsが開きます。ChromeやChromiumを別途インストールする必要はありません。
+初回はCEFの準備に時間がかかることがあります。
+
+複数の端末を選んだ場合は、端末ごとにウィンドウが開きます。アプリを再起動するとウィンドウが閉じるので、もう一度 `d` を実行してください。
+
+### 外部ブラウザーを使う
+
+CEFとWebViewのバージョンの違いで一部の機能が使えないときは、`vite.config.ts` で `dev.android.devtools` を `"external"` に設定してください。
+次に `d` を実行すると、WebViewが指定したバージョンのDevToolsが外部ブラウザーで開きます。
+
+```ts
+muon({
+  dev: {
+    target: "android",
+    android: { devtools: "external" },
+  },
+})
+```
+
+起動するブラウザーは環境変数 `BROWSER` で指定します。既定の実行ファイルは `google-chrome` です。
+Chromeで[このPCへのアクセス許可](https://developer.chrome.com/release-notes/147?hl=ja)を求められたら、要求元が `chrome-devtools-frontend.appspot.com` であることを確認して「許可する」を選びます。
+
+内蔵のDevToolsに戻すには、`dev.android.devtools` を `"cef"` に設定するか、この設定を削除します。起動に失敗しても自動では切り替わりません。
+
+### ほかのツールから接続する
+
+Chromeの `chrome://inspect/#devices` から対象のWebViewを選ぶこともできます。[WebViewのリモートデバッグ](https://developer.chrome.com/docs/devtools/remote-debugging/webviews)
 Chrome DevTools Protocol（CDP）に対応したツールからは、ターミナルの `muon CDP` に表示されたURLで接続できます。アプリを再起動したときは新しいURLを使ってください。
 `enableDebugger: false` にすると、muonはCDPのポートを転送せず、`d` も無効になります。
 

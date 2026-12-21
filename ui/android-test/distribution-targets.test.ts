@@ -84,8 +84,12 @@ it.each([{}, { targets: ["linux-amd64", "android"] }])(
 );
 
 it("fails instead of producing an empty Android-only build", async () => {
+  const output = vi.spyOn(process.stderr, "write").mockReturnValue(true);
   await expect(buildMuonApp({ root, targets: ["android"] })).rejects.toThrow(
     /Android SDK not found/,
+  );
+  expect(output).toHaveBeenCalledWith(
+    expect.stringMatching(/info.*Android SDK.*not found.*exclud/i),
   );
   expect(android).not.toHaveBeenCalled();
   expect(desktop).not.toHaveBeenCalled();

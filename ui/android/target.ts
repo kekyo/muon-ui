@@ -142,14 +142,14 @@ export const includeAndroidTarget = async (input: {
     input.android,
   );
   if (!(await hasAndroidSdk(resolved.sdkPath, input.environment))) {
-    if (!input.hasDesktop)
-      throw new Error(
-        "Android SDK not found. Set ANDROID_HOME or android.sdkPath.",
-      );
     // Keep stdout machine-readable for CLI --json and artifact path consumers.
     process.stderr.write(
       "muon info: Android SDK not found. Android was excluded from the build.\n",
     );
+    if (!input.hasDesktop)
+      throw new Error(
+        "Android SDK not found. Set ANDROID_HOME or android.sdkPath.",
+      );
     return false;
   }
   if (

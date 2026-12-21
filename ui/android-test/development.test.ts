@@ -25,6 +25,11 @@ import muon, {
 import type { MuonAndroidApplicationInput } from "../android/build.ts";
 import { getMuonVitePluginRuntimeState } from "../common/vite-options.ts";
 
+const openFiles = vi.hoisted(() =>
+  vi.fn<typeof import("../android/file-window.ts").openAndroidFiles>(),
+);
+vi.mock("../android/file-window.ts", () => ({ openAndroidFiles: openFiles }));
+
 const { build, adb, prepare, desktop, stage, launch } = vi.hoisted(() => ({
   stage: vi.fn(),
   launch: vi.fn(),
@@ -434,7 +439,7 @@ it("binds the terminal to the selected WebView and rebuilds only for i", async (
       true,
     ),
   );
-  expect(keys.map((k) => k.key).sort()).toEqual(["a", "d", "i", "l"]);
+  expect(keys.map((k) => k.key).sort()).toEqual(["a", "d", "f", "i", "l"]);
   expect(adb.mock.calls.map(([, args]) => args)).toContainEqual([
     "-s",
     "pixel",
@@ -617,7 +622,7 @@ it("does not forward a debugger when enableDebugger is false", async () => {
       true,
     ),
   );
-  expect(keys.map((k) => k.key).sort()).toEqual(["a", "i", "l"]);
+  expect(keys.map((k) => k.key).sort()).toEqual(["a", "f", "i", "l"]);
   expect(build.mock.calls[0]![0].web).toMatchObject({
     developmentConsole: true,
   });
@@ -923,3 +928,102 @@ it("does not stop a replacement process that was never attached to this session"
     adb.mockReset();
   }
 });
+
+it("keeps Files bound to the installed app and defers deployment only on a stopped device", async () => {
+  const close = vi.fn(async () => {});
+  openFiles.mockImplementation(async () => ({
+    running: true,
+    closed: Promise.resolve(),
+    close,
+  }));
+  const android = {
+    serial: ["pixel", "emulator-5554"],
+    applicationId: "custom.test.dev",
+  };
+  const vite = await start({
+    dev: { target: "android", android },
+    enableDebugger: false,
+  });
+  const calls = (command: string, serial: string) =>
+    adb.mock.calls.filter(
+      ([, args]) => args[1] === serial && args.includes(command),
+    );
+  const press = async (key: string) =>
+    await keys.find((k) => k.key === key)!.action!(vite);
+  await vi.waitFor(() => expect(calls("start", "pixel")).toHaveLength(1));
+  await press("f");
+  await press("f");
+  expect(openFiles).toHaveBeenCalledTimes(2);
+  const pixel = openFiles.mock.calls.find(
+    ([window]) => window.device.serial === "pixel",
+  )![0];
+  expect(pixel.applicationId).toBe(android.applicationId);
+  await pixel.onAction!("stop", 10);
+  expect(calls("force-stop", "pixel")[0]?.[1]).toEqual([
+    "-s",
+    "pixel",
+    "shell",
+    "am",
+    "force-stop",
+    "--user",
+    "10",
+    android.applicationId,
+  ]);
+  expect(close).not.toHaveBeenCalled();
+  adb.mockClear();
+  await press("i");
+  expect(calls("install", "pixel")).toHaveLength(0);
+  expect(calls("start", "pixel")).toHaveLength(0);
+  expect(calls("install", "emulator-5554")).toHaveLength(1);
+  await pixel.onAction!("start", 10);
+  expect(calls("install", "pixel")).toHaveLength(1);
+  expect(calls("start", "pixel")).toHaveLength(1);
+  await pixel.onAction!("stop", 10);
+  await press("a");
+  expect(calls("start", "pixel")).toHaveLength(2);
+  await vite.close();
+  expect(close).toHaveBeenCalledTimes(2);
+});
+
+it("preserves a Files stop across route recovery and a Vite restart until an explicit restart", async () => {
+  const original = adb.getMockImplementation()!;
+  let stopped = false;
+  adb.mockImplementation(async (command, args) => {
+    if (args.includes("force-stop")) stopped = true;
+    if (args.includes("start")) stopped = false;
+    if (args.includes("pidof") && stopped)
+      throw new Error("application stopped");
+    return await original(command, args);
+  });
+  openFiles.mockImplementation(async () => ({
+    running: true,
+    closed: Promise.resolve(),
+    close: async () => {},
+  }));
+  try {
+    const vite = await start({
+      dev: { target: "android", android: { devtools: "external" } },
+    });
+    const calls = (command: string) =>
+      adb.mock.calls.filter(([, args]) => args.includes(command));
+    await vi.waitFor(() => expect(calls("start")).toHaveLength(1));
+    await keys.find((k) => k.key === "f")!.action!(vite);
+    await openFiles.mock.calls[0]![0].onAction!("stop", 0);
+    adb.mockClear();
+    await expect
+      .poll(() => calls("--no-rebind").length, { timeout: 6000 })
+      .toBeGreaterThan(0);
+    expect(calls("start")).toHaveLength(0);
+    await vite.restart();
+    await expect
+      .poll(() => calls("--no-rebind").length, { timeout: 6000 })
+      .toBeGreaterThan(1);
+    await keys.find((k) => k.key === "f")!.action!(vite);
+    expect(calls("install")).toHaveLength(0);
+    expect(calls("start")).toHaveLength(0);
+    await openFiles.mock.calls[1]![0].onAction!("restart", 0);
+    expect(calls("start")).toHaveLength(1);
+  } finally {
+    adb.mockReset();
+  }
+}, 18000);

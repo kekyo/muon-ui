@@ -21,12 +21,20 @@ import {
 } from "./target.ts";
 import { selectAndroidDevices } from "./devices.ts";
 import { createAndroidDevelopmentDevice } from "./development-device.ts";
-import { createAndroidDevTools } from "./development-devtools.ts";
+import {
+  createAndroidDevTools,
+  createAndroidToolRuntime,
+} from "./development-devtools.ts";
+import { openAndroidFiles } from "./file-window.ts";
 import {
   createMuonDevelopmentServiceWatcher,
   type MuonDevelopmentServiceWatcher,
 } from "../cef/development-service-watch.ts";
 import type { MuonServiceInput } from "../common/service-inputs.ts";
+
+// A Vite config reload replaces its server, but reuses the terminal's inline
+// config. A new project session must not inherit an earlier session's stops.
+const pausedApplications = new WeakMap<object, Map<string, boolean>>();
 
 /**
  * Starts the Android application when Vite starts listening.
@@ -56,7 +64,16 @@ export const startAndroidDevelopment = async (
   const build = typeof options.build === "object" ? options.build : {};
   const directory = join(root, ".muon/development/android");
   const packageDirectory = resolvePackageDirectory(build.packageDirectory);
-  const devtools = createAndroidDevTools(root, packageDirectory, options);
+  const runtime = createAndroidToolRuntime(root, packageDirectory, options);
+  const devtools = createAndroidDevTools(options, runtime);
+  const windows = new Map<
+    string,
+    Awaited<ReturnType<typeof openAndroidFiles>>
+  >();
+  const sessionConfig = terminal.config.inlineConfig;
+  const pauses =
+    pausedApplications.get(sessionConfig) ?? new Map<string, boolean>();
+  pausedApplications.set(sessionConfig, pauses);
   const { config, directory: configDirectory } = await readBuildConfig(
     root,
     build.configPath,
@@ -104,7 +121,13 @@ export const startAndroidDevelopment = async (
   const startPage = new URL(`https://localhost:${devicePort}`);
   startPage.pathname = server.config.base;
   const sessions = devices.map((device) =>
-    createAndroidDevelopmentDevice(device, logger, startPage.origin, devtools),
+    createAndroidDevelopmentDevice(
+      device,
+      logger,
+      startPage.origin,
+      devtools,
+      pauses,
+    ),
   );
   const each = async (
     action: (session: (typeof sessions)[number]) => Promise<void>,
@@ -230,6 +253,20 @@ export const startAndroidDevelopment = async (
         await session.deploy(result, force);
       });
   };
+  const exclusive = async (action: () => Promise<void>) => {
+    if (closed) throw new Error("Android development has ended.");
+    if (pending) throw new Error("muon Android deployment is in progress.");
+    try {
+      pending = (async () => {
+        if (checking) await Promise.allSettled([checking]);
+        if (closed) throw new Error("Android development has ended.");
+        await action();
+      })();
+      await pending;
+    } finally {
+      pending = undefined;
+    }
+  };
   const run = async (action: () => Promise<void>) => {
     if (closed) return;
     if (pending) {
@@ -237,16 +274,36 @@ export const startAndroidDevelopment = async (
       return;
     }
     try {
-      pending = (async () => {
-        if (checking) await Promise.allSettled([checking]);
-        if (!closed) await action();
-      })();
-      await pending;
+      await exclusive(action);
     } catch (error) {
       report(error);
-    } finally {
-      pending = undefined;
     }
+  };
+  const files = async (session: (typeof sessions)[number]) => {
+    const { device, applicationId } = session;
+    if (!applicationId) throw new Error("No development APK installed yet.");
+    if (windows.get(device.serial)?.running) {
+      logger.info(`muon Android Files already open (${device.serial}).`);
+      return;
+    }
+    const window = await openAndroidFiles({
+      root,
+      packageDirectory,
+      device,
+      applicationId,
+      runtime,
+      warn: (error) =>
+        logger.warn(`muon Android Files (${device.serial}): ${String(error)}`),
+      onAction: async (action, user) =>
+        await exclusive(async () => {
+          if (applicationId !== session.applicationId)
+            throw new Error("Android application changed. Reopen Files.");
+          if (action === "stop") await session.stop(user);
+          else await session.restart();
+        }),
+    });
+    windows.set(device.serial, window);
+    logger.info(`muon Android Files: ${applicationId} (${device.serial})`);
   };
   // Vite's CLI can relay SIGINT while the first signal is still closing
   // the server. Keep the listener until both ADB directions are released.
@@ -279,6 +336,11 @@ export const startAndroidDevelopment = async (
               },
             ]),
         {
+          key: "f",
+          description: "open Android application files",
+          action: async () => await run(async () => await each(files)),
+        },
+        {
           key: "a",
           description: "restart the Android application",
           action: async () =>
@@ -307,6 +369,9 @@ export const startAndroidDevelopment = async (
     clearTimeout(timer);
     clearTimeout(reloadTimer);
     await Promise.allSettled([pending, checking]);
+    await Promise.all(
+      [...windows.values()].map(async (window) => await window.close()),
+    );
     await watcher?.close();
     await each((session) => session.close());
     process.off("SIGINT", interrupt);

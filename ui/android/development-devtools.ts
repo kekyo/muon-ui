@@ -21,15 +21,13 @@ export type AndroidDevTools = undefined | "external" | (() => Promise<string>);
 
 /**
  * Shares the staged CEF runtime across devices in one Vite session.
- * @param root Vite project directory.
- * @param packageDirectory Installed Muon distribution.
  * @param options Development and desktop runtime settings.
+ * @param runtime Lazy CEF preparation shared with the file window.
  * @returns Frontend selected for the d shortcut.
  */
 export const createAndroidDevTools = (
-  root: string,
-  packageDirectory: string,
   options: MuonVitePluginOptions,
+  runtime: () => Promise<string>,
 ): AndroidDevTools => {
   if (options.enableDebugger === false) return undefined;
   const mode = options.dev?.android?.devtools ?? "cef";
@@ -37,7 +35,7 @@ export const createAndroidDevTools = (
   if (mode !== "cef")
     throw new Error('Expected dev.android.devtools to be "cef" or "external".');
 
-  return createAndroidToolRuntime(root, packageDirectory, options);
+  return runtime;
 };
 
 /**

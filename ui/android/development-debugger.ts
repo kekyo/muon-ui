@@ -12,6 +12,10 @@ import {
   openBundledDevTools,
   type AndroidDevTools,
 } from "./development-devtools.ts";
+import {
+  externalDevToolsOrigin,
+  startAndroidDevToolsRelay,
+} from "./development-devtools-relay.ts";
 
 const inspect = "chrome://inspect/#devices";
 const openBrowser = async (url: string) => {
@@ -51,11 +55,11 @@ const findTarget = async (port: string, origin: string) => {
   };
 };
 
-const externalFrontend = (frontend: string | undefined, socket: string) => {
+const externalFrontend = (frontend: string | undefined) => {
   if (!frontend) return;
   const url = new URL(frontend);
   if (
-    url.origin !== "https://chrome-devtools-frontend.appspot.com" ||
+    url.origin !== externalDevToolsOrigin ||
     url.username ||
     url.password ||
     !/^\/serve_rev\/@[0-9a-f]+\/(inspector|devtools_app)\.html$/u.test(
@@ -63,7 +67,7 @@ const externalFrontend = (frontend: string | undefined, socket: string) => {
     )
   )
     return;
-  return url.origin + url.pathname + "?ws=" + socket;
+  return url.origin + url.pathname;
 };
 
 /**
@@ -85,7 +89,9 @@ export const createAndroidDebugger = (
   let port: string | undefined;
   let verbose = false;
   let log: ChildProcess | undefined;
-  let inspector: Awaited<ReturnType<typeof openBundledDevTools>> | undefined;
+  let inspector:
+    | { readonly running: boolean; close: () => void | Promise<void> }
+    | undefined;
   const warn = (error: unknown) => {
     const hint =
       devtools === "external"
@@ -162,15 +168,34 @@ export const createAndroidDebugger = (
       try {
         const target = port && (await findTarget(port, origin));
         if (!target) throw new Error("The WebView is not ready.");
+        await inspector?.close();
+        const endpoint = "ws://" + target.socket;
         if (devtools === "external") {
-          const url = externalFrontend(target.frontend, target.socket);
+          const url = externalFrontend(target.frontend);
           if (!url) throw new Error("Unsupported WebView DevTools frontend.");
-          await openBrowser(url);
+          const relay = await startAndroidDevToolsRelay(
+            endpoint,
+            externalDevToolsOrigin,
+            warn,
+          );
+          try {
+            await openBrowser(url + "?ws=" + relay.url.slice("ws://".length));
+          } catch (error) {
+            relay.close();
+            throw error;
+          }
+          // The browser may reuse a running process, so track its connection.
+          inspector = {
+            get running() {
+              return relay.connected;
+            },
+            close: relay.close,
+          };
           logger.info("muon DevTools opened. Alternative: " + inspect);
         } else {
           inspector = await openBundledDevTools(
             await devtools(),
-            "ws://" + target.socket,
+            endpoint,
             warn,
           );
           logger.info(`muon CEF DevTools opened (${serial}).`);

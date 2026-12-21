@@ -99,7 +99,11 @@ export const openBundledDevTools = async (
     }
   };
   try {
-    relay = await startAndroidDevToolsRelay(endpoint, warn);
+    relay = await startAndroidDevToolsRelay(
+      endpoint,
+      "devtools://devtools",
+      warn,
+    );
     const config = join(directory, "muon.json");
     await writeFile(
       config,

@@ -3,7 +3,7 @@
 // Under MIT.
 // https://github.com/kekyo/muon-ui
 
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,7 +17,11 @@ import { createHash, X509Certificate } from "node:crypto";
 import { get } from "node:https";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import muon, { type MuonVitePluginOptions } from "../common/vite.ts";
+import { WebSocket, WebSocketServer } from "ws";
+import muon, {
+  type MuonViteDevOptions,
+  type MuonVitePluginOptions,
+} from "../common/vite.ts";
 import type { MuonAndroidApplicationInput } from "../android/build.ts";
 import { getMuonVitePluginRuntimeState } from "../common/vite-options.ts";
 
@@ -417,7 +421,7 @@ it("binds the terminal to the selected WebView and rebuilds only for i", async (
 });
 
 const startDevTools = async (
-  android: NonNullable<MuonVitePluginOptions["dev"]>["android"] & object,
+  android: NonNullable<MuonViteDevOptions["android"]>,
 ) => {
   vi.stubEnv("BROWSER", "custom-browser");
   stage.mockResolvedValue({ stagePath: join(root, "cef") });
@@ -503,19 +507,58 @@ it("retries CEF preparation without falling back to the browser and permits reop
 });
 
 it("uses the selected browser and the WebView revision only in external mode", async () => {
-  const { target, press } = await startDevTools({ devtools: "external" });
-  await press("d");
-  expect(launch).not.toHaveBeenCalled();
-  const frontend =
-    "https://chrome-devtools-frontend.appspot.com/serve_rev/@abcdef/inspector.html";
-  target.devtoolsFrontendUrl = frontend + "?ws=untrusted.example";
-  await press("d");
-  expect(launch).toHaveBeenCalledWith(
-    "custom-browser",
-    [frontend + "?ws=127.0.0.1:38501/devtools/page/WebView-1"],
-    expect.objectContaining({ detached: true }),
+  const webview = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await once(webview, "listening");
+  const address = webview.address();
+  if (!address || typeof address === "string") throw new Error("Expected TCP");
+  const original = adb.getMockImplementation()!;
+  adb.mockImplementation(async (command, args) =>
+    args.includes("tcp:0")
+      ? String(address.port)
+      : await original(command, args),
   );
-  expect(stage).not.toHaveBeenCalled();
+  try {
+    const { target, press } = await startDevTools({ devtools: "external" });
+    await press("d");
+    expect(launch).not.toHaveBeenCalled();
+    const origin = "https://chrome-devtools-frontend.appspot.com";
+    const frontend = origin + "/serve_rev/@abcdef/inspector.html";
+    target.devtoolsFrontendUrl = frontend + "?ws=untrusted.example";
+    await press("d");
+    expect(stage).not.toHaveBeenCalled();
+    expect(launch).toHaveBeenCalledWith(
+      "custom-browser",
+      [
+        expect.stringMatching(
+          /^https:\/\/chrome-devtools-frontend\.appspot\.com\/serve_rev\/@abcdef\/inspector\.html\?ws=127\.0\.0\.1:\d+\/cdp\/[a-f0-9-]+$/u,
+        ),
+      ],
+      expect.objectContaining({ detached: true }),
+    );
+    const socket =
+      "ws://" + new URL(launch.mock.calls[0]![1][0]).searchParams.get("ws");
+    await expect(
+      once(new WebSocket(socket, { origin: "devtools://devtools" }), "open"),
+    ).rejects.toThrow();
+    webview.on("connection", (peer, request) => {
+      peer.send(JSON.stringify([request.url, request.headers.origin]));
+    });
+    const client = new WebSocket(socket, { origin });
+    const [data] = await once(client, "message");
+    expect(JSON.parse(data.toString())).toEqual([
+      "/devtools/page/WebView-1",
+      null,
+    ]);
+    const closed = once(client, "close");
+    await press("a");
+    await closed;
+    await expect(
+      once(new WebSocket(socket, { origin }), "open"),
+    ).rejects.toThrow();
+  } finally {
+    adb.mockReset();
+    webview.close();
+  }
 });
 
 it("ignores unrelated pages and invalid page IDs before preparing CEF", async () => {

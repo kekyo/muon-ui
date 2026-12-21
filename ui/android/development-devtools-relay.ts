@@ -8,14 +8,20 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
 
+/** Origin hosting the revision-specific frontend advertised by Android WebView. */
+export const externalDevToolsOrigin =
+  "https://chrome-devtools-frontend.appspot.com";
+
 /**
- * Connects one bundled DevTools frontend to a fixed, ADB-forwarded WebView.
+ * Connects one DevTools frontend to a fixed, ADB-forwarded WebView.
  * @param endpoint Local WebSocket URL constructed from the selected page ID.
+ * @param origin Only the selected frontend may connect to this session.
  * @param onError Reports connection failures to the development terminal.
  * @returns A private loopback URL and the session's shutdown hook.
  */
 export const startAndroidDevToolsRelay = async (
   endpoint: string,
+  origin: "devtools://devtools" | typeof externalDevToolsOrigin,
   onError: (error: Error) => void,
 ) => {
   const server = createServer((_, response) => response.writeHead(404).end());
@@ -34,14 +40,14 @@ export const startAndroidDevToolsRelay = async (
     if (
       disconnect ||
       request.headers.host !== host ||
-      request.headers.origin !== "devtools://devtools" ||
+      request.headers.origin !== origin ||
       request.url !== path
     ) {
       socket.destroy();
       return;
     }
     sockets.handleUpgrade(request, socket, head, (frontend) => {
-      // WebView rejects the devtools:// origin. Use a separate CDP client
+      // WebView rejects both frontend origins. Use a separate CDP client
       // and hold the first frontend commands until its handshake completes.
       frontend.pause();
       const webview = new WebSocket(endpoint, {
@@ -72,6 +78,9 @@ export const startAndroidDevToolsRelay = async (
   });
   return {
     url: "ws://" + host + path,
+    get connected() {
+      return disconnect !== undefined;
+    },
     close: () => {
       if (!server.listening) return;
       server.close();

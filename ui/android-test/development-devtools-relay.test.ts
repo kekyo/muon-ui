@@ -18,7 +18,7 @@ it("relays the first CDP command and subsequent replies to a single WebView and 
   const upstream =
     "ws://127.0.0.1:" + address.port + "/devtools/page/Android-1";
   const onError = vi.fn();
-  const relay = await startAndroidDevToolsRelay(upstream, onError);
+  const relay = await startAndroidDevToolsRelay(upstream, origin, onError);
   try {
     const received = vi.fn();
     target.on("connection", (peer, request) => {
@@ -62,12 +62,16 @@ it("rejects other origins, hosts and paths before contacting the WebView", async
   const onError = vi.fn();
   const relay = await startAndroidDevToolsRelay(
     "ws://127.0.0.1:1/devtools/page/1",
+    origin,
     onError,
   );
   try {
     const attempts = [
       new WebSocket(relay.url),
       new WebSocket(relay.url, { origin: "https://localhost" }),
+      new WebSocket(relay.url, {
+        origin: "https://chrome-devtools-frontend.appspot.com",
+      }),
       new WebSocket(relay.url, { origin, headers: { host: "example.com" } }),
       new WebSocket(relay.url + "/other", { origin }),
     ];
@@ -88,6 +92,7 @@ it("accepts a new frontend after the WebView drops the first connection", async 
   if (!address || typeof address === "string") throw new Error("Expected TCP");
   const relay = await startAndroidDevToolsRelay(
     "ws://127.0.0.1:" + address.port + "/devtools/page/1",
+    origin,
     vi.fn(),
   );
   try {

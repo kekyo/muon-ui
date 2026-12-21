@@ -16,6 +16,11 @@ import { readBuildConfig, resolveBuildTargets } from "./build-config.ts";
 
 import type { MuonPackOptions, MuonPackResult } from "./pack-types.js";
 import {
+  readPackageJson,
+  resolveMetadata,
+  type MuonPackProject,
+} from "./pack-metadata.ts";
+import {
   desktopPackPlan,
   normalizePackTargetSelectors,
   packDesktopMuonApp,
@@ -50,7 +55,13 @@ export const packMuonApp = async (
                 : normalizePackTargetSelectors([target]),
             ),
         );
-  const project = await loadMuonBuildSequenceProject(cwd, viteTargets);
+  const buildProject = await loadMuonBuildSequenceProject(cwd, viteTargets);
+  const packageJson = await readPackageJson(buildProject.root);
+  const project: MuonPackProject = {
+    ...buildProject,
+    packageJson,
+    metadata: resolveMetadata(packageJson, options),
+  };
   const plugin = resolveMuonViteBuildOptions(project.pluginOptions);
   const selection =
     options.allTargets !== undefined || viteTargets?.length

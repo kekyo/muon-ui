@@ -6,31 +6,26 @@
 import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 
-import {
-  runMuonBuildSequence,
-  type MuonBuildSequenceProject,
-} from "../common/build-sequence.js";
+import { runMuonBuildSequence } from "../common/build-sequence.js";
 
 import type { MuonPackOptions, MuonPackResult } from "../common/pack-types.js";
 import {
   defaultArtifactsDirectory,
-  readPackageJson,
-  resolveMetadata,
+  type MuonPackProject,
 } from "../common/pack-metadata.js";
+
 /**
  * Packages a verified release APK for the selected Android target.
  * @param options - Project metadata, signing and artifact output options.
- * @param project - Resolved project and Vite build settings.
+ * @param project - Resolved project, package metadata and Vite build settings.
  * @returns The signed application and its distributable APK artifact.
  */
 export const packAndroidMuonApp = async (
   options: MuonPackOptions,
-  project: MuonBuildSequenceProject,
+  project: MuonPackProject,
 ): Promise<MuonPackResult> => {
   const cwd = resolve(options.root ?? process.cwd());
-  const root = project.root;
-  const packageJson = await readPackageJson(root);
-  const metadata = resolveMetadata(packageJson, options);
+  const { root, metadata } = project;
   const build = await runMuonBuildSequence(
     {
       ...options,

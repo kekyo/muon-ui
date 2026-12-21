@@ -34,7 +34,6 @@ import {
 import {
   resolveMuonViteBuildOptions,
   resolveMuonBuildSequenceOptions,
-  type MuonBuildSequenceProject,
   type MuonBuildSequenceOptions,
 } from "../common/build-sequence.js";
 import {
@@ -88,8 +87,7 @@ import {
   defaultArtifactsDirectory,
   JsonObject,
   PackageMetadata,
-  readPackageJson,
-  resolveMetadata,
+  type MuonPackProject,
 } from "../common/pack-metadata.js";
 import {
   collectLinuxElfFiles,
@@ -1350,21 +1348,19 @@ const buildPortableTargets = async (input: {
  * Runs the muon build sequence and creates redistributable packages.
  *
  * @param options Pack options.
- * @param project Project settings loaded from Vite.
+ * @param project Validated package metadata and project settings loaded from Vite.
  * @param targetPlan Selected desktop targets and their formats.
  * @returns Generated package artifacts.
  */
 export const packDesktopMuonApp = async (
   options: MuonPackOptions,
-  project: MuonBuildSequenceProject,
+  project: MuonPackProject,
   targetPlan: readonly MuonPackTargetPlan[],
 ): Promise<MuonPackResult> => {
   const progress = (options as InternalMuonPackOptions).progress;
   const cwd = resolve(options.root ?? process.cwd());
   const environment = options.environment ?? process.env;
-  const root = project.root;
-  const packageJson = await readPackageJson(root);
-  const metadata = resolveMetadata(packageJson, options);
+  const { root, packageJson, metadata } = project;
   const artifactsRoot = resolve(
     root,
     options.artifactsDir ?? defaultArtifactsDirectory,

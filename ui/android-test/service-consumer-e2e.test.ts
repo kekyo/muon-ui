@@ -258,12 +258,16 @@ it.skipIf(
           for(const id of managed){await api.setAutostart(id,true);await api.setAutostart(id,true)}
           enabled=await Promise.all(managed.map(async id=>await waitState(id,'running')));
         }
-        const script=await api.acquire('script');let native:Awaited<ReturnType<typeof api.acquire>>|undefined;
+        interface ScriptService extends MuonServiceHandle {
+          notify(message:string):Promise<void>;
+          base64(bytes:Uint8Array):Promise<string>;
+        }
+        const script=await api.acquire<ScriptService>('script');let native:Awaited<ReturnType<typeof api.acquire>>|undefined;
         let extension:Awaited<ReturnType<typeof api.acquire>>|undefined;let result:Record<string,unknown>;
         try{native=await api.acquire('native');extension=await api.acquire('extension');
           let received!:(value:unknown)=>void;const event=new Promise(resolve=>received=resolve);
           const subscription=await script.subscribe('progress',value=>received(value));
-          await script.call('notify',['event😀']);const notification=await event;await subscription.close();
+          await script.notify('event😀');const notification=await event;await subscription.close();
           if(session===2)for(const id of managed){await api.setAutostart(id,false);await api.setAutostart(id,false)}
           const io=[];
           for(const [index,name] of ['native','quick'].entries()){
@@ -280,7 +284,7 @@ it.skipIf(
               io.push({previous,bytes:Array.from(bytes),status:reply.status,owned:reply.text===listener.generation && reply.headers['x-service-generation']===listener.generation});
             }finally{await client.release();await listener.release()}
           }
-          result={session,initial,enabled,io,encoded:await script.call('base64',[new Uint8Array([0,128,255])]),
+          result={session,initial,enabled,io,encoded:await script.base64(new Uint8Array([0,128,255])),
             native:await native.call('echo',['native\\0日本語😀']),script:await script.call('echo',['script\\0日本語😀']),
             extension:await extension.call('next',[41]),event:notification,
             generations:[native.generation,script.generation,extension.generation],
@@ -403,6 +407,7 @@ it.skipIf(
           runtime: "quickjs",
           project: "quickjs",
           entry: "resident.ts",
+          bytecode: true,
           autostart: true,
           config: { nonce },
           android,
@@ -410,6 +415,7 @@ it.skipIf(
         extension: {
           runtime: "quickjs",
           entry: "quickjs-native.ts",
+          bytecode: true,
           autostart: true,
           android,
           plugins: {

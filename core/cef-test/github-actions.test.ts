@@ -109,6 +109,17 @@ describe("GitHub Actions CI", () => {
     const setupNode = findStep(buildTestSteps, "Set up Node.js");
     expect(setupNode.with).toEqual({ cache: "npm", "node-version": 24 });
 
+    const setupJava = findStep(buildTestSteps, "Set up Java");
+    expect(setupJava.if).toBe("matrix.suite == 'packages'");
+    const javaOptions = requireMapping(setupJava.with, "Java setup options");
+    expect(javaOptions.cache).toBe("gradle");
+    expect(javaOptions["cache-path"]).toBe(
+      [
+        "~/.gradle/caches/modules-2/files-*",
+        "~/.gradle/caches/modules-2/metadata-*",
+      ].join("\n"),
+    );
+
     const dependencies = requireString(
       findStep(buildTestSteps, "Install build dependencies").run,
       "Dependency installation command",

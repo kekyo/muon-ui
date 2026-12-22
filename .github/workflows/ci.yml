@@ -43,6 +43,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '25.0.3'
+          cache: gradle
+          cache-jdk: false
+          # Share downloaded dependencies and metadata, without Gradle's locks or build outputs.
+          cache-path: |-
+            ~/.gradle/caches/modules-2/files-*
+            ~/.gradle/caches/modules-2/metadata-*
 
       - name: Prepare Android manufacturer toolchain
         if: matrix.suite == 'packages'

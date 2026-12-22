@@ -69,6 +69,10 @@ export const runServiceConsumerDevelopment = async (
       if (connection.status !== "connected") throw new Error(connection.reason);
       agent = connection.agent;
       node = environment.nodePath;
+      // Resolve the default node.exe on the test machine before locating npm
+      // relative to it. The consumer itself has no node_modules yet.
+      if (!win32.isAbsolute(node))
+        node = await remoteNode("process.stdout.write(process.execPath)");
       directory = win32.join(
         environment.workDir,
         "service-dev-consumers",

@@ -97,12 +97,15 @@ export type MuonServiceStateListener = (state: MuonServiceState) => void | Promi
 export interface MuonServicesApi {
   /**
    * Reserves a reference and starts the service when necessary.
+   * @typeParam T - Handle with public methods declared by the caller.
    * @param id - Logical service identity declared by the application.
    * @returns A handle after startup succeeds; rejects on startup failure.
    * @remarks Every successful call owns a distinct reference. Reopening a page
    * can acquire an existing generation retained by the host or another page.
+   * The caller is responsible for matching T to the service. Use call() for
+   * existing properties, then, toJSON, or calls requiring cancellation.
    */
-  readonly acquire: (id: string) => Promise<MuonServiceHandle>;
+  readonly acquire: <T extends MuonServiceHandle = MuonServiceHandle>(id: string) => Promise<T>;
   /**
    * Reads current runtime and desired lifetime without creating a reference.
    * @param id - Logical service identity declared by the application.
@@ -196,7 +199,7 @@ const checkedState = (value: unknown, serviceId: string): MuonServiceState => {
 export const createMuonServicesApi = (
   call: (name: MuonServiceOperation, json: string) => Promise<unknown>
 ): MuonServicesApi => ({
-  acquire: async (id) => {
+  acquire: async <T extends MuonServiceHandle = MuonServiceHandle>(id: string): Promise<T> => {
     const serviceId = checkedId(id);
     const value = readObject(await call('acquire', JSON.stringify({ serviceId })));
     if (
@@ -228,7 +231,7 @@ export const createMuonServicesApi = (
     }
     const connection = createServiceConnection(definition, rpc);
     let releasing: Promise<void> | undefined;
-    return Object.freeze({
+    const handle: MuonServiceHandle = {
       id: serviceId,
       generation,
       interface: definition,
@@ -243,7 +246,15 @@ export const createMuonServicesApi = (
         })();
         return releasing;
       },
-    });
+    };
+    for (const method of Object.keys(definition.methods)) {
+      // Promise resolution and JSON serialization can invoke these names implicitly.
+      if (method in handle || method === 'then' || method === 'toJSON') continue;
+      Object.defineProperty(handle, method, {
+        value: (...args: unknown[]) => connection.call(method, args),
+      });
+    }
+    return Object.freeze(handle) as T;
   },
   getState: async (id) => {
     const serviceId = checkedId(id);

@@ -1373,6 +1373,33 @@ exit 1
     expect(missingTargets).toEqual([]);
   });
 
+  it("supports typed and untyped service references through both page APIs", async () => {
+    await runTypeScriptConsumer(`import type {} from "muon-ui";
+import { acquire } from "muon:services";
+
+interface Counter extends MuonServiceHandle {
+  add(value: number): Promise<bigint>;
+}
+if (!window.muon.services) throw new Error("Missing services");
+for (const get of [window.muon.services.acquire, acquire]) {
+  const plain = await get("counter");
+  const result: unknown = await plain.call("add", [1]);
+  // @ts-expect-error No service-specific methods are inferred from the ID.
+  await plain.add(1);
+  await plain.release();
+  const typed = await get<Counter>("counter");
+  const value: bigint = await typed.add(1);
+  // @ts-expect-error The caller's interface specifies a number.
+  await typed.add("1");
+  // @ts-expect-error The caller's return type is preserved.
+  const invalid: string = await typed.add(1);
+  await typed.release();
+  // @ts-expect-error A service type must include the handle operations.
+  await get<{ add(value: number): Promise<bigint> }>("counter");
+}
+`);
+  });
+
   it("provides CEF HTTP server globals and capability module types", async () => {
     await expect(
       runTypeScriptConsumer(`import type {} from "muon-ui";

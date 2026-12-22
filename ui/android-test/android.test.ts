@@ -28,6 +28,9 @@ const buildAndroid = vi.hoisted(() =>
 vi.mock("../android/build.js", () => ({
   buildAndroidApplication: buildAndroid,
 }));
+vi.mock("../android/toolchain.ts", () => ({
+  hasAndroidSdk: async () => true,
+}));
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -367,7 +370,7 @@ describe("public Android builds", () => {
       expect(buildAndroid).not.toHaveBeenCalled();
     },
   );
-  it("accepts an explicit Android target without changing desktop defaults", () => {
+  it("recognizes Android separately from the CEF target list", () => {
     expect(normalizeMuonBuildTarget("android")).toBe("android");
     expect(allMuonTargets).not.toContain("android");
   });
@@ -396,6 +399,9 @@ describe("public Android builds", () => {
       }),
     ]);
     expect(result.targets[0]).not.toHaveProperty("launcherPath");
+    expect(buildAndroid.mock.calls[0]![0].web).not.toHaveProperty(
+      "developmentConsole",
+    );
     expect(
       (({ environment, ...input }) => input)(buildAndroid.mock.calls[0]![0]),
     ).toEqual(

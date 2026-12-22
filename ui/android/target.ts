@@ -4,6 +4,7 @@
 // https://github.com/kekyo/muon-ui
 
 import { resolveAndroidWebDeployment } from "./web.ts";
+import { developmentApk } from "./development-cache.ts";
 import { readFile, readdir, realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { resolveMuonPluginAccessOptions } from "../common/plugin-access.js";
@@ -11,9 +12,10 @@ import { resolveMuonNativePlugins } from "../common/native-plugins.js";
 import type { InternalMuonBuildOptions } from "../common/build-types.js";
 import {
   buildAndroidApplication,
+  type MuonAndroidApplicationInput,
   type MuonAndroidApplicationResult,
 } from "./build.js";
-import { prepareAndroid } from "./toolchain.js";
+import { hasAndroidSdk, prepareAndroid } from "./toolchain.js";
 import { validateMuonAndroidConfig } from "../../core/android/renderer/android-config.js";
 import { resolveMuonAndroidInitialSystemBars } from "../../core/android/system-bars-config.js";
 import { resolveMuonNotificationConfig } from "../common/notification-config.js";
@@ -31,6 +33,7 @@ import {
 import { assertAndroidArtifactApi, resolveAndroidPlugins } from "./plugins.js";
 import { muonPluginAndroidApi } from "muon-plugin-sdk/artifact";
 import { resolveMuonServices } from "../common/service-config.ts";
+import type { MuonServiceInputObserver } from "../common/service-inputs.ts";
 import {
   getAndroidServicePermissions,
   resolveAndroidServices,
@@ -93,7 +96,15 @@ const assertKeystoreIsNotPackaged = async (
     }
   }
 };
-const settings = (
+/**
+ * Resolves Android settings and paths from the configuration and Vite options.
+ * @param root Project root.
+ * @param config Muon configuration.
+ * @param configDirectory Directory containing the configuration file.
+ * @param options Explicit Android build overrides.
+ * @returns Merged settings with resolved input locations.
+ */
+export const androidSettings = (
   root: string,
   config: RecordValue,
   configDirectory: string,
@@ -119,6 +130,52 @@ const settings = (
 };
 
 /**
+ * Checks Android eligibility before building a distribution or packaging an APK.
+ * @param input Resolved project settings, other eligible targets and signing policy.
+ * @returns Whether to build Android. An Android-only request must produce an APK.
+ */
+export const includeAndroidTarget = async (input: {
+  root: string;
+  config: RecordValue;
+  configDirectory: string;
+  android: MuonAndroidOptions | undefined;
+  environment: NodeJS.ProcessEnv;
+  hasDesktop: boolean;
+  optionalSigning: boolean;
+  progress: MuonProgressCallback | undefined;
+}): Promise<boolean> => {
+  const resolved = androidSettings(
+    input.root,
+    input.config,
+    input.configDirectory,
+    input.android,
+  );
+  if (!(await hasAndroidSdk(resolved.sdkPath, input.environment))) {
+    // Keep stdout machine-readable for CLI --json and artifact path consumers.
+    const status =
+      "muon info: Android SDK not found. Android was excluded from the build.";
+    if (input.progress) input.progress({ phase: "info", status });
+    else process.stderr.write(status + "\n");
+    if (!input.hasDesktop)
+      throw new Error(
+        "Android SDK not found. Set ANDROID_HOME or android.sdkPath.",
+      );
+    return false;
+  }
+  if (
+    input.optionalSigning &&
+    input.hasDesktop &&
+    resolved.merged.signing === undefined
+  ) {
+    process.stderr.write(
+      "muon warning: android.signing is not configured. Skipping the release APK.\n",
+    );
+    return false;
+  }
+  return true;
+};
+
+/**
  * Resolves the SDK override with the same precedence as a build.
  * @param root - Project root for explicit option paths.
  * @param packageDirectory - Installed Muon distribution.
@@ -126,7 +183,8 @@ const settings = (
  * @param configDirectory - Base directory for configuration paths.
  * @param options - Explicit Android options, or undefined.
  * @param environment - Child process environment.
- * @returns Validated tools after preparing the Gradle Wrapper.
+ * @param prepareGradle - Check the wrapper during explicit preparation only.
+ * @returns Validated Android tools.
  */
 export const prepareMuonAndroidTarget = async (
   root: string,
@@ -135,14 +193,80 @@ export const prepareMuonAndroidTarget = async (
   configDirectory: string,
   options: MuonAndroidOptions | undefined,
   environment: NodeJS.ProcessEnv,
+  prepareGradle: boolean,
 ) => {
-  const resolved = settings(root, config, configDirectory, options);
+  const resolved = androidSettings(root, config, configDirectory, options);
   return await prepareAndroid({
     componentsDirectory: join(packageDirectory, "android"),
     sdkPath: resolved.sdkPath,
     environment,
-    prepareGradle: true,
+    prepareGradle,
   });
+};
+
+/**
+ * Resolves installation requirements shared by AVD selection and the APK builder.
+ * @param android Merged configuration with explicit build options applied.
+ * @returns Supported ABIs and the optional minimum SDK override.
+ */
+export const androidDeviceRequirements = (android: RecordValue) => {
+  const abis = strings(
+    android.abis ?? ["arm64-v8a", "x86_64"],
+    "android.abis",
+  ).map((abi) => {
+    if (abi !== "arm64-v8a" && abi !== "x86_64")
+      throw new Error("android.abis supports arm64-v8a and x86_64 only.");
+    return abi;
+  });
+  if (abis.length === 0) throw new Error("android.abis must not be empty.");
+  const minSdk = android.minSdk;
+  if (
+    minSdk !== undefined &&
+    (typeof minSdk !== "number" || !Number.isSafeInteger(minSdk) || minSdk < 1)
+  )
+    throw new Error("android.minSdk must be a positive integer.");
+  return { abis, minSdk };
+};
+
+const defaultAndroidName = (packageJson: RecordValue) =>
+  typeof packageJson.name === "string" ? packageJson.name : "application";
+
+/**
+ * Applies the same application ID precedence for APK generation and file access.
+ * @param packageJson Application manifest supplying the fallback name.
+ * @param config Muon configuration.
+ * @param options Explicit build settings.
+ * @param development Development ID override, or undefined for regular builds.
+ * @returns Android package name.
+ */
+export const resolveAndroidApplicationId = (
+  packageJson: RecordValue,
+  config: RecordValue,
+  options: MuonBuildOptions,
+  development: { applicationId: string | undefined } | undefined,
+) => {
+  const android = object(config.android, "android");
+  const defaultId = `dev.muon.${defaultAndroidName(packageJson)
+    .replace(/^@[^/]+\//u, "")
+    .replace(/[^A-Za-z0-9_]/gu, "_")
+    .replace(/^[^A-Za-z]/u, "app_")}`;
+  const baseId = string(
+    options.android?.applicationId ??
+      options.appId ??
+      android.applicationId ??
+      defaultId,
+    "android.applicationId",
+  );
+  const applicationId = development
+    ? (development.applicationId ?? baseId + ".dev")
+    : baseId;
+  if (
+    !/^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/u.test(applicationId)
+  )
+    throw new Error(
+      "android.applicationId must contain at least two Java-style identifier segments.",
+    );
+  return applicationId;
 };
 
 /**
@@ -160,9 +284,18 @@ export const buildMuonAndroidTarget = async (input: {
   assets: { sourcePath: string; prefix: string };
   environment: NodeJS.ProcessEnv;
   progress: MuonProgressCallback | undefined;
+  development?: {
+    onInput: MuonServiceInputObserver;
+    beforeBuild: () => Promise<void>;
+    force: boolean;
+    directory: string;
+    applicationId: string | undefined;
+    startPage: string;
+    certificateAuthority: string | undefined;
+  };
 }): Promise<MuonAndroidBuildTargetResult> => {
   const { root, options, config, packageJson } = input;
-  const resolved = settings(
+  const resolved = androidSettings(
     root,
     config,
     input.configDirectory,
@@ -170,7 +303,7 @@ export const buildMuonAndroidTarget = async (input: {
   );
   const android = resolved.merged;
   const signing =
-    options.androidRelease === true
+    !input.development && options.androidRelease === true
       ? resolveAndroidSigning(
           android.signing,
           options.android?.signing === undefined ? input.configDirectory : root,
@@ -213,11 +346,24 @@ export const buildMuonAndroidTarget = async (input: {
     "browser.startPage",
   );
   const { startPage, web } = await resolveAndroidWebDeployment(
-    rawStartPage,
-    android.web,
+    input.development?.startPage ?? rawStartPage,
+    input.development?.certificateAuthority
+      ? {
+          ...object(android.web, "android.web"),
+          certificateAuthority: input.development.certificateAuthority,
+        }
+      : android.web,
     options.android?.web === undefined ? input.configDirectory : root,
   );
-  const pageConfig = { ...config, browser: { ...browser, startPage } };
+  // Validate plugin.pages against the project's original trusted origin. The
+  // APK stores only the enabled flag and binds it to the actual startup URL.
+  const pageConfig = {
+    ...config,
+    browser: {
+      ...browser,
+      startPage: input.development ? rawStartPage : startPage,
+    },
+  };
   const { warnings } = validateMuonAndroidConfig(pageConfig);
   for (const warning of warnings) process.stderr.write(`Warning: ${warning}\n`);
   if (
@@ -249,25 +395,12 @@ export const buildMuonAndroidTarget = async (input: {
       "Android browser.contextMenu currently supports standard only.",
     );
 
-  const defaultName =
-    typeof packageJson.name === "string" ? packageJson.name : "application";
-  const defaultId = `dev.muon.${defaultName
-    .replace(/^@[^/]+\//u, "")
-    .replace(/[^A-Za-z0-9_]/gu, "_")
-    .replace(/^[^A-Za-z]/u, "app_")}`;
-  const applicationId = string(
-    options.android?.applicationId ??
-      options.appId ??
-      android.applicationId ??
-      defaultId,
-    "android.applicationId",
+  const applicationId = resolveAndroidApplicationId(
+    packageJson,
+    config,
+    options,
+    input.development,
   );
-  if (
-    !/^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/u.test(applicationId)
-  )
-    throw new Error(
-      "android.applicationId must contain at least two Java-style identifier segments.",
-    );
   const versionCode = android.versionCode ?? 1;
   if (
     !Number.isInteger(versionCode) ||
@@ -278,15 +411,7 @@ export const buildMuonAndroidTarget = async (input: {
     throw new Error(
       "android.versionCode must be an integer from 1 to 2100000000.",
     );
-  const abis = strings(
-    android.abis ?? ["arm64-v8a", "x86_64"],
-    "android.abis",
-  ).map((abi) => {
-    if (abi !== "arm64-v8a" && abi !== "x86_64")
-      throw new Error("android.abis supports arm64-v8a and x86_64 only.");
-    return abi;
-  });
-  if (abis.length === 0) throw new Error("android.abis must not be empty.");
+  const { abis, minSdk } = androidDeviceRequirements(android);
   const libraries = strings(android.libraries ?? [], "android.libraries").map(
     (name) => {
       if (!/\.(jar|aar)$/u.test(name))
@@ -297,12 +422,6 @@ export const buildMuonAndroidTarget = async (input: {
       );
     },
   );
-  const minSdk = android.minSdk;
-  if (
-    minSdk !== undefined &&
-    (typeof minSdk !== "number" || !Number.isSafeInteger(minSdk) || minSdk < 1)
-  )
-    throw new Error("android.minSdk must be a positive integer.");
   const features = Object.fromEntries(
     Object.entries(object(android.features, "android.features")).map(
       ([name, required]) => {
@@ -317,6 +436,14 @@ export const buildMuonAndroidTarget = async (input: {
       },
     ),
   );
+  if (input.development && Array.isArray(android.plugins)) {
+    for (const entry of android.plugins)
+      if (typeof entry?.metadata === "string")
+        input.development.onInput({
+          kind: "file",
+          path: resolve(resolved.pluginsDirectory, entry.metadata),
+        });
+  }
   const catalogs = await readAndroidPluginMetadata(
     android.plugins ?? [],
     abis,
@@ -409,7 +536,10 @@ export const buildMuonAndroidTarget = async (input: {
       return [key, value];
     }),
   );
-  if (!(await stat(input.assets.sourcePath)).isDirectory())
+  if (
+    !input.development &&
+    !(await stat(input.assets.sourcePath)).isDirectory()
+  )
     throw new Error(
       "Android web assets must be a directory; ZIP assets are not supported.",
     );
@@ -440,6 +570,7 @@ export const buildMuonAndroidTarget = async (input: {
       {
         root,
         environment: input.environment,
+        ...(input.development ? { onInput: input.development.onInput } : {}),
         ...(resolved.sdkPath === undefined
           ? {}
           : { androidSdkPath: resolved.sdkPath }),
@@ -452,21 +583,22 @@ export const buildMuonAndroidTarget = async (input: {
   for (const permission of getAndroidServicePermissions(services)) {
     if (!permissions.includes(permission)) permissions.push(permission);
   }
-  const outputPath = resolve(
-    root,
-    options.outputRoot ?? ".",
-    "dist-muon/android",
-  );
+  const outputPath = input.development
+    ? join(input.development.directory, "apk")
+    : resolve(root, options.outputRoot ?? ".", "dist-muon/android");
   input.progress?.({ phase: "build", status: "Building Android APK" });
-  let result = await buildAndroidApplication({
+  const application: MuonAndroidApplicationInput = {
     componentsDirectory: join(input.packageDirectory, "android"),
     assetsDirectory: input.assets.sourcePath,
     assetPath,
     startPage,
-    web,
+    web: input.development ? { ...web, developmentConsole: true } : web,
     applicationId,
     label: string(
-      options.android?.label ?? options.appName ?? android.label ?? defaultName,
+      options.android?.label ??
+        options.appName ??
+        android.label ??
+        defaultAndroidName(packageJson),
       "android.label",
     ),
     versionCode,
@@ -489,7 +621,9 @@ export const buildMuonAndroidTarget = async (input: {
     plugins,
     services,
     icon,
-    projectDirectory: resolve(root, ".muon/android"),
+    projectDirectory: input.development
+      ? join(input.development.directory, "project")
+      : resolve(root, ".muon/android"),
     outputDirectory: outputPath,
     sdkPath: resolved.sdkPath,
     variant: signing === undefined ? "debug" : "release",
@@ -498,7 +632,15 @@ export const buildMuonAndroidTarget = async (input: {
       input.progress === undefined
         ? undefined
         : (text) => input.progress?.({ phase: "build", status: text.trim() }),
-  });
+  };
+  let result = input.development
+    ? await developmentApk(
+        application,
+        input.development.force,
+        input.development.onInput,
+        input.development.beforeBuild,
+      )
+    : await buildAndroidApplication(application);
   if (signing !== undefined) {
     const tools = await prepareAndroid({
       componentsDirectory: join(input.packageDirectory, "android"),

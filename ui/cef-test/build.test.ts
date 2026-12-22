@@ -1185,7 +1185,7 @@ describe("muon build", () => {
     ).rejects.toThrow("muon Node project package.json does not exist");
   });
 
-  it("builds every supported target by default when targets are omitted", async () => {
+  it("builds all desktop targets by default when the Android SDK is absent", async () => {
     const root = await createTemporaryDirectory("muon-build-default-all-");
     const packageDirectory = await createFakeMuonPackageDistForTargets(root, [
       "linux-amd64",
@@ -1204,6 +1204,7 @@ describe("muon build", () => {
     const result = await buildMuonApp({
       root,
       packageDirectory,
+      android: { sdkPath: "missing-sdk" },
       assetSalt: Buffer.from([0x0a, 0x11]),
     });
 

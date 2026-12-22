@@ -5,10 +5,13 @@
 
 import {
   buildMuonAndroidTarget,
+  includeAndroidTarget,
   prepareMuonAndroidTarget,
 } from "../android/target.js";
 
-import { resolve } from "node:path";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
 import { type MuonDesktopTarget } from "./targets.js";
 
@@ -34,14 +37,38 @@ export {
 } from "./build-config.js";
 export { resolveMuonNodeServiceProjectsForBuildConfig } from "../cef/build.ts";
 
+const buildAndroid = async (
+  input: Parameters<typeof buildMuonAndroidTarget>[0],
+  bundle: InternalMuonBuildOptions["androidBundle"],
+) => {
+  if (!bundle) return await buildMuonAndroidTarget(input);
+  const directory = await mkdtemp(join(tmpdir(), "muon-android-assets-"));
+  try {
+    const { runtime, native } = await bundle(directory);
+    const options = { ...input.options } as InternalMuonBuildOptions;
+    delete options.runtimePluginConfig;
+    delete options.nativePluginAccess;
+    if (runtime) options.runtimePluginConfig = runtime;
+    if (native) options.nativePluginAccess = native;
+    return await buildMuonAndroidTarget({
+      ...input,
+      options,
+      assets: { ...input.assets, sourcePath: directory },
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+};
+
 /**
- * Builds the explicitly selected desktop and/or Android applications.
+ * Builds desktop and/or Android applications for the requested targets.
  * @param options - Project, assets, selected targets and platform configuration.
  * @returns Per-target results discriminated by target.
  */
 export function buildMuonApp(
-  options: Omit<MuonBuildOptions, "targets"> & {
-    targets?: readonly MuonDesktopTarget[];
+  options: Omit<MuonBuildOptions, "targets" | "allTargets"> & {
+    targets: readonly MuonDesktopTarget[];
+    allTargets?: false;
   },
 ): Promise<
   Omit<MuonBuildResult, "targets"> & { targets: MuonDesktopBuildTargetResult[] }
@@ -55,28 +82,51 @@ export async function buildMuonApp(
   options: MuonBuildOptions = {},
 ): Promise<MuonBuildResult> {
   const targets = resolveBuildTargets(options);
-  if (!targets.includes("android")) return await buildDesktopMuonApp(options);
+  const desktop = targets.filter((target) => target !== "android");
+  const buildDesktop = async () =>
+    await buildDesktopMuonApp({
+      ...options,
+      targets: desktop,
+      allTargets: false,
+    });
+  if (!targets.includes("android")) return await buildDesktop();
   const root = resolve(options.root ?? process.cwd());
-  const packageJson = await readPackageJson(root);
   const buildConfig = await readBuildConfig(root, options.configPath);
   const internal = options as InternalMuonBuildOptions;
-  const android = await buildMuonAndroidTarget({
-    root,
-    packageDirectory: resolvePackageDirectory(options.packageDirectory),
-    packageJson,
-    config: buildConfig.config,
-    configDirectory: buildConfig.directory,
-    options,
-    assets: resolveAssetInput(
+  const environment = internal.environment ?? process.env;
+  if (
+    !(await includeAndroidTarget({
       root,
-      options.assetSourcePath,
-      options.assetPrefix,
-      buildConfig,
-    ),
-    environment: internal.environment ?? process.env,
-    progress: internal.progress,
-  });
-  const desktop = targets.filter((target) => target !== "android");
+      config: buildConfig.config,
+      configDirectory: buildConfig.directory,
+      android: options.android,
+      environment,
+      hasDesktop: desktop.length > 0,
+      optionalSigning: false,
+      progress: internal.progress,
+    }))
+  )
+    return await buildDesktop();
+  const packageJson = await readPackageJson(root);
+  const android = await buildAndroid(
+    {
+      root,
+      packageDirectory: resolvePackageDirectory(options.packageDirectory),
+      packageJson,
+      config: buildConfig.config,
+      configDirectory: buildConfig.directory,
+      options,
+      assets: resolveAssetInput(
+        root,
+        options.assetSourcePath,
+        options.assetPrefix,
+        buildConfig,
+      ),
+      environment,
+      progress: internal.progress,
+    },
+    desktop.length ? internal.androidBundle : undefined,
+  );
   const result: MuonBuildResult =
     desktop.length === 0
       ? {
@@ -85,11 +135,7 @@ export async function buildMuonApp(
           appId: android.applicationId,
           targets: [],
         }
-      : await buildDesktopMuonApp({
-          ...options,
-          targets: desktop,
-          allTargets: false,
-        });
+      : await buildDesktop();
   result.targets.push(android);
   return result;
 }
@@ -109,5 +155,6 @@ export const prepareMuonAndroid = async (options: MuonBuildOptions = {}) => {
     config.directory,
     options.android,
     (options as InternalMuonBuildOptions).environment ?? process.env,
+    true,
   );
 };

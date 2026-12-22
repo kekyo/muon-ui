@@ -152,6 +152,30 @@ describe("Android capability modules", () => {
     await module.reload();
   });
 
+  it.each(["cef", "android"] as const)(
+    "reports the backend through getRuntimeInfo in %s validate mode",
+    async (backend) => {
+      const info = { backend: backend === "cef" ? "cef" : "android-webview" };
+      Reflect.set(globalThis, "__muon_plugin_call", async () =>
+        backend === "cef" ? JSON.stringify(info) : info,
+      );
+      const resolver = createMuonCapabilityModuleResolver("/app", {
+        backend,
+        imports: [
+          { sources: ["src/**"], allow: ["muon.environments.getRuntimeInfo"] },
+        ],
+      });
+      const id = resolver.resolveId(
+        "muon:environments",
+        "/app/src/main.ts",
+      )!.id;
+      const module = await import(
+        `data:text/javascript,${encodeURIComponent(resolver.load(id)!)}`
+      );
+      await expect(module.getRuntimeInfo()).resolves.toEqual(info);
+    },
+  );
+
   it("preserves the Android bridge result for environment calls", async () => {
     Reflect.set(globalThis, "__muon_plugin_call", async () => ({
       channel: "android",

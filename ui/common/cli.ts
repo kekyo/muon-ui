@@ -6,6 +6,7 @@
 
 import { prepareMuonAndroid } from "./build.js";
 import { Command } from "commander";
+import type { FileCommandOptions } from "../android/file-command.ts";
 
 import {
   getDefaultMuonPrepareTarget,
@@ -677,7 +678,10 @@ const createCliCommand = (): Command => {
       appendTargetValues,
       [],
     )
-    .option("--all", "build all desktop targets")
+    .option(
+      "--all",
+      "build all desktop targets and Android when the SDK is installed",
+    )
     .option("--assets <path>", "asset root path")
     .option("--config <path>", "muon config path")
     .option("--icon <path>", "static application PNG icon path")
@@ -728,7 +732,10 @@ const createCliCommand = (): Command => {
       appendTargetValues,
       [],
     )
-    .option("--all", "build all desktop targets")
+    .option(
+      "--all",
+      "package desktop targets and Android when the SDK and signing are configured",
+    )
     .option("--config <path>", "muon config path")
     .option("--icon <path>", "static application PNG icon path")
     .option("--windows-icon <path>", "Windows PNG icon resource path")
@@ -795,6 +802,24 @@ const createCliCommand = (): Command => {
     .description("Initialize muon project helper files")
     .action(async () => {
       await runInitCommand();
+    });
+
+  program
+    .command("files")
+    .description(
+      "Browse and transfer files in an installed Android debug application",
+    )
+    .requiredOption("--target <target>", "android")
+    .option(
+      "--app-id <id>",
+      "installed application ID (defaults to the development app)",
+    )
+    .option("--muon-avd <name>", "open this Android Virtual Device")
+    .option("--muon-select-device", "choose a device or AVD again")
+    .action(async (options: FileCommandOptions) => {
+      // Desktop packaging does not need the Android window or WebSocket server.
+      const { runFilesCommand } = await import("../android/file-command.ts");
+      await runFilesCommand(options);
     });
 
   program

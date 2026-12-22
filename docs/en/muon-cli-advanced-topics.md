@@ -1,6 +1,7 @@
 # muon CLI (Advanced topics)
 
-For Android `prepare`, `build`, and `pack --type apk`, see [building and distributing Android apps](./android.md). The instructions below describe desktop builds; `--all` also selects desktop targets only.
+For Android `prepare`, `build`, and `pack --type apk`, see [building and distributing Android apps](./android.md).
+Use `npx muon files --target android` to [transfer files to and from an installed app](./android.md#transfer-app-files). The instructions below describe desktop builds.
 
 muon is basically intended to be used with the Vite plugin, but it can also be developed without the Vite plugin.
 In that case, use the `muon` CLI command.
@@ -64,7 +65,9 @@ If the muon Vite plugin's `build.distributionFiles` is specified, that list is u
 
 For desktop apps that define Node.js services, `muon build` and `muon pack` include the service code and its runtime dependencies. The distribution launcher prepares a compatible Node.js version at startup. Runtime updates take effect on the next launch.
 
-Specify a target such as `--target linux-amd64`, or use `--all` to generate all bundled targets.
+Use a selector such as `--target linux-amd64` to narrow the build.
+`muon build --all` builds every desktop target and includes Android when the SDK is available.
+To include a release APK with `muon pack --all`, [configure signing](./android.md#sign-a-release-apk).
 When there is no muon Vite plugin, the default target for `muon build` is the running host target.
 
 Examples of options that specify the name and icon for muon app binaries generated during the build:

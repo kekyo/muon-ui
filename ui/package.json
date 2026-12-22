@@ -29,7 +29,8 @@
   ],
   "scripts": {
     "build": "npm run build:js && npm run build --workspace muon-builder && node scripts/stage-muon-builder.mjs && npm run build --workspace muon-android && node scripts/stage-android-runtime.mjs dist/android",
-    "build:js": "vite build --mode cjs && vite build --mode esm && vite build --mode android-host",
+    "build:js": "vite build --mode cjs && vite build --mode esm && vite build --mode android-host && npm run build:files",
+    "build:files": "tsc -p android-files/tsconfig.json --noEmit && vite build --mode android-files",
     "build:linux-dependencies": "vite build --mode linux-dependencies",
     "build:dist": "bash ../build_package.sh --target dist",
     "test": "npm run build && vitest run",
@@ -49,7 +50,8 @@
     "json5": ">=2.2.0",
     "semver": ">=7.8.5",
     "sharp": ">=0.35.2",
-    "tar-vern": ">=2.0.0"
+    "tar-vern": ">=2.0.0",
+    "ws": "^8.23.4"
   },
   "peerDependencies": {
     "vite": ">=5.0.0"
@@ -60,15 +62,24 @@
     }
   },
   "devDependencies": {
+    "@emotion/react": "^11.14.0",
+    "@emotion/styled": "^11.14.1",
     "@modelcontextprotocol/sdk": "^1.32.1",
+    "@mui/material": "^9.6.0",
     "@playwright/mcp": "^0.0.83",
     "@types/adm-zip": ">=0.5.8",
     "@types/node": ">=24.0.0",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
     "@types/semver": ">=7.7.0",
+    "@types/ws": "^8.18.2",
     "agent-rover": ">=0.11.0",
     "async-primitives": ">=1.7.0",
     "muon-plugin-sdk": "*",
+    "playwright-core": "^1.65.2",
     "prettier-max": ">=1.16.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "screw-up": ">=1.35.0",
     "typescript": ">=5.9.0",
     "vite": ">=7.0.0",

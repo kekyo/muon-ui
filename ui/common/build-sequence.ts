@@ -25,6 +25,8 @@ import { mergeMuonLinuxDesktopOptions } from "../cef/linux-desktop.js";
 import type { MuonProgressCallback } from "./progress.js";
 import { assertMuonNodeProjectViteBuildIsSafe } from "../cef/node-project.js";
 import type { MuonRuntimePluginConfig } from "./capability.js";
+import type { InternalMuonBuildOptions } from "./build-types.ts";
+import { allMuonTargets } from "./targets.ts";
 
 /**
  * Environment variable used to prevent the Vite plugin build hook from running
@@ -65,12 +67,6 @@ export interface MuonBuildSequenceOptions extends MuonBuildOptions {
 }
 
 interface InternalMuonBuildSequenceOptions extends MuonBuildSequenceOptions {
-  environment?: NodeJS.ProcessEnv;
-  progress?: MuonProgressCallback;
-}
-
-interface InternalMuonBuildOptions extends MuonBuildOptions {
-  nativePluginAccess?: import("./plugin-access.js").MuonResolvedPluginAccessOptions;
   environment?: NodeJS.ProcessEnv;
   progress?: MuonProgressCallback;
 }
@@ -220,7 +216,7 @@ export const resolveMuonViteBuildOptions = (
 };
 
 const runViteBuild = async (
-  root: string,
+  inline: InlineConfig,
   targets: readonly string[] | undefined,
 ): Promise<{
   runtime: MuonRuntimePluginConfig | undefined;
@@ -231,9 +227,10 @@ const runViteBuild = async (
   let builtConfig: ResolvedConfig | undefined;
   await withSuppressedMuonViteBuild(targets, async () => {
     await vite.build({
-      root,
+      ...inline,
       logLevel: "silent",
       plugins: [
+        ...(inline.plugins ?? []),
         {
           name: "muon-build-runtime-config",
           configResolved: (config) => {
@@ -253,6 +250,26 @@ const runViteBuild = async (
     native: state?.getNativePluginAccess?.(),
   };
 };
+
+/**
+ * Uses a separate Vite invocation so Android assets and permissions agree.
+ * @param inline Original command-line or programmatic Vite settings.
+ * @returns A build callback writing only to the supplied temporary directory.
+ */
+export const androidViteBundle =
+  (inline: InlineConfig) => async (directory: string) =>
+    await runViteBuild(
+      {
+        ...inline,
+        build: {
+          ...inline.build,
+          outDir: directory,
+          emptyOutDir: false,
+          watch: null,
+        },
+      },
+      ["android"],
+    );
 
 const hasExplicitTargets = (options: MuonBuildSequenceOptions): boolean =>
   options.targets !== undefined && options.targets.length > 0;
@@ -354,7 +371,7 @@ export const resolveMuonBuildSequenceOptions = async (
     loadedProject ??
     (await loadMuonBuildSequenceProject(
       options.root ?? process.cwd(),
-      options.targets,
+      options.allTargets ? allMuonTargets : options.targets,
     ));
   const pluginBuildOptions = resolveMuonViteBuildOptions(project.pluginOptions);
   const usesViteAssets = project.pluginOptions !== undefined;
@@ -390,10 +407,13 @@ export const resolveMuonBuildSequenceOptions = async (
       phase: "build",
       status: "Running Vite build",
     });
+    const inline = { root: project.viteBuildRoot };
     const runtimePluginConfig = await runViteBuild(
-      project.viteBuildRoot,
-      options.targets ?? pluginBuildOptions.targets,
+      inline,
+      options.allTargets ? allMuonTargets : options.targets,
     );
+    (buildOptions as InternalMuonBuildOptions).androidBundle =
+      androidViteBundle(inline);
     if (runtimePluginConfig.runtime !== undefined) {
       buildOptions.runtimePluginConfig = runtimePluginConfig.runtime;
     }

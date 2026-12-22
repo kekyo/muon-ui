@@ -1310,11 +1310,12 @@ const createGenericFunctionExport = (
 ): string => `export const ${exportName} = async (...args) =>
   await __muonCall(${JSON.stringify(capabilityId)}, ${JSON.stringify(functionPath)}, args);`;
 
-const createEnvironmentsGetConfigValuesExport = (
+const createEnvironmentsJsonExport = (
+  exportName: "getConfigValues" | "getRuntimeInfo",
   capabilityId: string,
   functionPath: string,
 ): string =>
-  `export const getConfigValues = async () => JSON.parse(await __muonCall(${JSON.stringify(capabilityId)}, ${JSON.stringify(functionPath)}, []));`;
+  `export const ${exportName} = async () => JSON.parse(await __muonCall(${JSON.stringify(capabilityId)}, ${JSON.stringify(functionPath)}, []));`;
 
 // A permission import can span several producer packages, each with its own host capability.
 const createPermissionModuleSource = (
@@ -1406,9 +1407,9 @@ const createModuleSource = (rule: ResolvedRule): string => {
     }
     if (
       rule.namespace === "muon.environments" &&
-      exportName === "getConfigValues"
+      (exportName === "getConfigValues" || exportName === "getRuntimeInfo")
     ) {
-      return createEnvironmentsGetConfigValuesExport(rule.id, functionPath);
+      return createEnvironmentsJsonExport(exportName, rule.id, functionPath);
     }
     if (
       rule.namespace === "muon.environments" &&
@@ -1473,10 +1474,12 @@ ${exports.join("\n\n")}
  *
  * @param root Bundler project root.
  * @param options Capability import options.
+ * @param cachedIds Previously generated IDs for an identical Android development policy.
  */
 export const createMuonCapabilityModuleResolver = (
   root: string,
   options: MuonCapabilityOptions | undefined,
+  cachedIds: readonly string[] = [],
 ): MuonCapabilityModuleResolver => {
   const backend = options?.backend ?? "cef";
   const functionPaths = createFunctionPathCatalog(
@@ -1512,9 +1515,12 @@ export const createMuonCapabilityModuleResolver = (
   for (const rule of rules) {
     validateCapabilityRule(rule);
   }
-  const usedCapabilityIds = new Set<string>();
-  const runtimeEntries = rules.map((rule) =>
-    createRuleRuntimeEntry(rule, createCapabilityId(usedCapabilityIds)),
+  const usedCapabilityIds = new Set<string>(cachedIds);
+  const runtimeEntries = rules.map((rule, index) =>
+    createRuleRuntimeEntry(
+      rule,
+      cachedIds[index] ?? createCapabilityId(usedCapabilityIds),
+    ),
   );
 
   const permissionModules = new Map<string, string>();

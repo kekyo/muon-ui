@@ -9,9 +9,11 @@ package dev.muon.runtime;
 import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Bitmap;
+import android.net.http.SslError;
 import android.util.Log;
 import android.view.View;
 import android.view.WindowInsets;
+import android.webkit.SslErrorHandler;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceResponse;
@@ -120,14 +122,24 @@ final class MuonWebViewHost implements MuonRpcBridge.Listener {
                 }
 
                 @Override
+                public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+                    Log.e("MuonActivity", "WebView HTTPS certificate error " + error.getPrimaryError());
+                    handler.cancel();
+                }
+
+                @Override
                 public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                    if (request.isForMainFrame() && deployment.trusted(request.getUrl().toString())) showPageError();
+                    if (request.isForMainFrame()) {
+                        Log.e("MuonActivity", "WebView load error " + error.getErrorCode() + ": " + error.getDescription());
+                        if (deployment.trusted(request.getUrl().toString())) showPageError();
+                    }
                 }
 
                 @Override
                 public void onReceivedHttpError(WebView view, WebResourceRequest request,
                         WebResourceResponse response) {
                     if (request.isForMainFrame()) {
+                        Log.e("MuonActivity", "WebView HTTP " + response.getStatusCode());
                         listener.mainFrameHttpError(response.getStatusCode());
                         if (deployment.trusted(request.getUrl().toString())) showPageError();
                     }

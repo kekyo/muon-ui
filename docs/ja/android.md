@@ -89,13 +89,127 @@ npx vite build
 
 APKの出力先は`dist-muon/android/com.example.notes-1-debug.apk`です。同名の`.json`にはvariant、署名状態、ABI、アプリID、バージョンを記録します。CLIの`--json`でも結果を取得できます。`.muon/android`は次のビルドで置き換える生成領域なので、直接編集しないでください。
 
-Androidは`--target android`またはVite設定で明示的に選びます。既定ターゲットと`--all`はdesktop向けです。Viteの開発サーバーからAndroidを自動起動する機能とHMRは今回の範囲に含みません。
+`muon build --all` は、Android SDKが見つかるとデスクトップ向けのアプリと一緒にdebug APKを生成します。
+Viteで `build.allTargets: true` を指定した場合や、`build.targets` と `build.allTargets` を両方省略した場合も同じです。
+Androidとデスクトップのターゲットを組み合わせて、1回のコマンドでビルドできます。
+
+Android SDKが見つからない場合、muonはAndroidを対象から外したことをinfoで知らせ、残りのターゲットをビルドします。
+Androidしか対象がない場合はエラーです。SDKが見つかっても、必要なBuild ToolsやJDKが不足していればビルドは失敗します。
 
 MuonのViteプラグインを設定していないプロジェクトでは、`--assets`ですでにビルドしたWebアセットを指定できます。
 
 ```bash
 npx muon build --target android --assets ./dist
 ```
+
+## 実機やエミュレーターで開発する
+
+`package.json` の `dev` スクリプトを `vite` にします。全ターゲットをビルドする設定でも、開発時の起動先は既定でデスクトップです。
+今回だけAndroidで起動するには、次のコマンドを実行してください。
+
+```bash
+npm run dev -- -- --muon-target=android
+```
+
+上の設定例のように `build.targets` がAndroidだけの場合や、`dev.target` が `'android'` の場合は `npm run dev` で起動できます。
+実機では[USBデバッグを有効にしてPCの接続を許可](https://developer.android.com/studio/run/device?hl=ja)してください。
+Android SDKの `adb devices -l` で接続中の端末を確認できます。使用できる端末が1台ならその端末で起動し、複数ならターミナルで選びます。
+端末を固定するには、[Viteの設定](./muon-vite-plugin-reference.md#devキー)で `dev.android.serial` を指定するか、環境変数 `ANDROID_SERIAL` を設定してください。
+指定した端末が見つからない場合や、接続した端末が未承認またはオフラインの場合は、接続状態を確認してください。
+
+端末の指定も接続もない場合、muonは[Android Emulator](https://developer.android.com/studio/run/emulator-commandline?hl=ja)で使用できる仮想デバイス（AVD）を探します。
+あらかじめアプリの最低APIレベルと対応ABIを満たすAVDを作成し、システムイメージをインストールしてください。
+
+- 候補が1台なら自動で起動します。複数あるときは、同じプロジェクトで前回選んだAVDが使えれば再び起動します。
+- 複数の候補から初めて選ぶときや前回のAVDが使えないときは、一覧で番号を入力してください。Enterだけで先頭の推奨候補を選べます。
+  安定版のうちアプリのターゲットAPIと一致するものが先頭で、次にほかの安定版がAPIレベルの高い順に並びます。プレビュー版は最後です。
+- 対話入力ができず、候補を1台に絞れない場合は、`dev.android.avd` または `--muon-avd` で名前を指定してください。
+
+AVD名は `emulator -list-avds` で確認できます。次は今回だけ `Pixel_6` を指定する例です。起動中ならそのまま使えます。Viteを終了してもエミュレーターは動き続けます。
+
+```bash
+npm run dev -- -- --muon-avd=Pixel_6
+```
+
+前回の選択や端末の設定にかかわらず、接続中の端末とAVDから選び直すには、次のコマンドを実行します。
+
+```bash
+npm run dev -- -- --muon-select-device
+```
+
+`muon.json` のアプリIDが `com.example.notes` なら、開発用アプリIDは `com.example.notes.dev` です。通常版と別にインストールされ、データも別々に保存されます。
+
+初回に作った開発用APKの保存先は `.muon/development/android/` です。次回からはこのAPKを再利用し、端末に同じAPKがあればインストールも省きます。
+実行中のアプリで変更したモジュールだけを差し替えるのがViteのHMRです。React Fast Refreshに対応したコンポーネントなら、状態を保ったまま画面を更新できます。
+`muon.json` やサービスを編集すると設定を読み直し、権限やQuickJSのコードなどAPKに含まれる内容が変わった場合はAPKを作り直します。
+
+開発中は[ADBのポート転送](https://developer.android.com/develop/ui/views/layout/webapps/access-local-server)を使い、端末のWebViewからPCのViteにHTTPSで接続します。
+`server.https` を省略した場合は、PCの[OpenSSL 3](https://docs.openssl.org/3.0/man1/openssl-req/)でプロジェクトごとに開発用の認証局（CA）と `localhost` の証明書を作ります。
+開発用APKに組み込むのは公開CA証明書だけです。秘密鍵はPCに残ります。端末全体にCAを登録する必要はありません。
+Viteの `server.https` を自分で設定する場合は、`localhost` に有効な証明書を使い、必要に応じて `android.web.certificateAuthority` でそのCAを指定してください。
+
+端末を切断してもViteは待機し、同じ端末を接続し直すと転送が復旧します。アプリだけを閉じたときは、PCで `a` に続けてEnterを押すと再起動できます。
+開発を終了するには `q` とEnter、またはCtrl+Cを押してください。
+Viteは接続中の端末で開発用アプリを停止し、ポート転送を解除します。開発用アプリとそのデータは端末に残ります。
+端末の指定やデスクトップとの同時起動は[Viteプラグインの設定](muon-vite-plugin-reference.md#devキー)、デバッグの操作は[muon DevTools](muon-devtools.md)を参照してください。
+
+## アプリのファイルを転送する
+
+Androidアプリの開発中にViteのターミナルで `f` とEnterを押すと、PCに「Android Files」が開きます。
+対象は開発中の端末とアプリIDです。複数の端末を選んだ場合は、端末ごとにウインドウが開きます。
+
+Viteを終了した後も作業を続けるには、プロジェクトのディレクトリで次のコマンドを実行してください。
+アプリが停止中でも使えます。Viteサーバーの起動、APKのビルドや再インストール、アプリの起動は行いません。
+
+```bash
+npx muon files --target android
+```
+
+対象はインストール済みの開発用アプリです。`dev.android.applicationId` を指定した場合はそのIDを使います。
+別のdebug APKのファイルを扱うときは、インストールしたアプリのIDを指定してください。
+
+```bash
+npx muon files --target android --app-id com.example.notes
+```
+
+端末の指定とAVDの自動起動は[開発時と同じ](#実機やエミュレーターで開発する)です。
+`dev.android.serial`、`ANDROID_SERIAL`、`dev.android.avd` を利用できます。今回だけAVDを指定するには `--muon-avd Pixel_6`、端末を選び直すには `--muon-select-device` を付けます。
+接続できない場合は、表示された端末名とアプリID、USBデバッグの許可、インストールしたAPKを確認してください。
+ファイル操作にはAndroid SDKのADBと[Androidのrun-as](https://android.googlesource.com/platform/system/core/+/refs/heads/main/run-as/run-as.cpp)を使います。通常のrelease APKや、run-asが無効な端末では利用できません。
+
+### 保存先と操作
+
+左側の「This computer」はPCのフォルダー、右側の「Android storage」の `/` はアプリ専用のデータディレクトリです。
+下の例では、アプリが停止中（Stopped）でも右側の `/` に `cache` と `code_cache` が見えます。
+
+![Android Filesの画面。左にPC、右に停止中のアプリのフォルダー、中央に転送用の矢印](../../images/android-files-standalone.png)
+
+この例で `cache` をPCにコピーするには、左側で保存先を開き、右側の `cache` にチェックを入れて中央の左向き矢印を押します。
+アプリが作成したほかのフォルダーも同じように扱えます。たとえば、`files/` にはアプリのファイル、`files/services/` にはサービスごとのデータが入ります。
+
+- フォルダー名の左の矢印でツリーを展開し、ダブルクリックで移動します。パスを入力してEnterを押しても移動できます。列名をクリックすると並び順が変わります。
+- 同じフォルダー内で転送する項目にチェックを入れ、中央の矢印を押します。右向きはPCから端末、左向きは端末からPCです。反対側にドラッグしても転送できます。
+- 任意の形式のファイルやフォルダーを転送できます。シンボリックリンクはたどりません。テキストのプレビューはUTF-8の先頭64 KiBまでです。
+- 左右どちらでもフォルダーの作成、名前変更、削除ができます。上書きや削除を確定する前に、対象と保存先を確認してください。フォルダーを削除すると中身も消えます。
+- 転送中に「Cancel」を押すと、書き込み中のファイルを破棄します。転送が完了したファイルは残ります。
+
+### アプリを停止して作業する
+
+ファイル転送時にアプリは自動停止しません。アプリが書き込み中のファイルを扱う場合は、必要に応じて「Stop」で先にアプリを停止してください。
+[強制停止](https://developer.android.com/tools/adb)すると別プロセスのサービスも停止し、未保存の変更が失われることがあります。
+SQLiteでは[更新内容が別のファイルに残る場合](https://www.sqlite.org/wal.html)があります。必要な関連ファイルも一緒に選んでください。
+
+Viteから開いた画面で「Stop」を押すと、その端末では再接続時や設定変更時のアプリ起動とAPKの再配置を保留します。
+その端末だけ再開するには「Start」を押してください。保留した更新も反映されます。
+ターミナルで `a` とEnterを押すと、選択したすべての端末でアプリが再起動します。
+
+| 操作 | Viteから開いた画面 | 単独で開いた画面 |
+| --- | --- | --- |
+| アプリを停止・再起動する | そのまま使える | そのまま使える |
+| ウインドウを閉じる | Viteとアプリは継続 | 最後のウインドウを閉じるとコマンドも終了 |
+| Viteを終了・再起動する | 転送を中断して閉じる | そのまま使える |
+
+開発用APKのWeb画面を表示するには、Viteを起動しておいてください。
 
 ## 設定とMuon API
 
@@ -301,6 +415,11 @@ OS設定画面を開く場合は`muon.android.settings.open()`を使います。
 
 ## release APKへ署名する
 
+Android SDKと `android.signing` を設定すると、`muon pack --all` でデスクトップ向けのパッケージと署名付きrelease APKをまとめて生成できます。
+全ターゲットを対象に形式を省略した場合、署名設定がなければ警告を出し、ほかのパッケージを生成します。
+`--target android` や `--type apk` でAPKを明示的に要求した場合は署名設定が必要です。
+SDKが見つからない場合の扱いはビルドと同じです。`--all --type apk` のように、指定した形式に合うターゲットがAndroidだけならエラーになります。
+
 上のVite設定を使う場合、`muon pack`でWebアセットのビルドからrelease APKの生成・署名・検証まで行います。事前に`muon build`や`vite build`を実行する必要はありません。
 
 自分で管理するkeystoreを用意し、WebアセットやViteの`public`ディレクトリの外に保存します。次は新しい鍵を作る例です。`keytool`の対話入力でパスワードと証明書情報を指定してください。
@@ -333,7 +452,7 @@ unset NOTES_STORE_PASSWORD
 
 上の例で`NOTES_KEY_PASSWORD`を指定した場合は、その環境変数も設定してください。CIでは同じ環境変数へCIの秘密情報を渡します。
 
-検証済みのrelease APKの出力先は`artifacts/apk/com.example.notes-1-release.apk`です。同名の`.json`に公開証明書のSHA-256を含めます。秘密情報は成果物情報に記録しません。署名設定の不足や既定debug鍵の使用はエラーです。[Androidのアプリ署名](https://developer.android.com/studio/publish/app-signing)
+検証済みのrelease APKの出力先は`artifacts/apk/com.example.notes-1-release.apk`です。同名の`.json`に公開証明書のSHA-256を含めます。秘密情報は成果物情報に記録しません。署名設定に必要な項目が欠けている場合や既定のdebug鍵を使った場合はエラーです。[Androidのアプリ署名](https://developer.android.com/studio/publish/app-signing)
 
 更新版では`applicationId`と署名鍵を維持し、`versionCode`を増やして再度packします。debug APKとrelease APKの署名鍵は通常異なるため、debug版からの切り替えにはアンインストールが必要です。その操作では保存データも削除されます。
 

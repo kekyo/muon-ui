@@ -1,0 +1,482 @@
+* {
+  box-sizing: border-box;
+}
+:root {
+  color-scheme: light dark;
+  font:
+    13px system-ui,
+    sans-serif;
+  color: var(--text);
+  background: var(--canvas);
+  --canvas: #edf2f6;
+  --text: #182c42;
+  --muted: #55697e;
+  --panel: var(--mui-palette-background-paper);
+  --border: #d1dce6;
+  --line: #dce3ea;
+  --field: #f9fbfd;
+  --heading: #f6f8fb;
+  --row-line: #f2f5f8;
+  --row-hover: #f1f7f9;
+  --selected: #def6ef;
+  --file: #778ea2;
+  --folder: #d3830a;
+  --folder-fill: #fff1c6;
+  --accent: #007968;
+  --on-accent: #fff;
+  --accent-hover: #006052;
+  --button-hover: #e4f4f0;
+  --disabled: #718598;
+  --disabled-bg: #dce5ec;
+  --focus: #009883;
+  --drop: #00a990;
+  --error: #9f2b1b;
+  --error-bg: #fff2ef;
+  --preview: #eff4f8;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --canvas: #0e1823;
+    --text: #e5edf5;
+    --muted: #afc1d2;
+    --border: #384e63;
+    --line: #314459;
+    --field: #111e2b;
+    --heading: #203144;
+    --row-line: #253646;
+    --row-hover: #23394b;
+    --selected: #164840;
+    --file: #9cb4ca;
+    --folder: #f6bd5a;
+    --folder-fill: #674821;
+    --accent: var(--mui-palette-success-main);
+    --on-accent: #0d302c;
+    --accent-hover: #8defd4;
+    --button-hover: #204841;
+    --disabled: #859bb0;
+    --disabled-bg: #293c4f;
+    --focus: var(--accent);
+    --drop: var(--accent);
+    --error: var(--mui-palette-error-main);
+    --error-bg: #4c282b;
+    --preview: var(--field);
+  }
+}
+body,
+h1,
+h2,
+p {
+  margin: 0;
+}
+#root {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  min-width: 640px;
+}
+#root .MuiButton-root {
+  min-width: 30px;
+  padding: 5px;
+  border-radius: 6px;
+  text-transform: none;
+  line-height: 1.25;
+  color: var(--muted);
+  font: inherit;
+  font-weight: 550;
+}
+#root .MuiButton-root:hover {
+  color: var(--accent);
+  background: var(--button-hover);
+}
+#root .MuiButton-root:disabled {
+  opacity: 0.35;
+}
+#root .MuiButton-root svg {
+  font-size: 17px;
+}
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--focus);
+}
+header,
+aside,
+.toolbar,
+.location,
+.name,
+footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+header {
+  padding: 14px 19px;
+  gap: 14px;
+  background: #14283f;
+  color: white;
+}
+.logo {
+  display: grid;
+  place-items: center;
+  background: #5ce3bf;
+  color: #103047;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  font-size: 25px;
+}
+.identity {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.identity span {
+  font-size: 12px;
+  color: #bed0de;
+  font-family: monospace;
+}
+.identity span,
+.identity strong,
+.row span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+h1 {
+  font-size: 18px;
+  font-weight: 640;
+  letter-spacing: -0.35px;
+}
+h2 {
+  font-size: 14px;
+  margin-right: auto;
+}
+.device {
+  text-align: right;
+  margin-left: auto;
+}
+.status {
+  border-radius: 20px;
+  padding: 5px 10px;
+  color: #d3deec;
+  background: #2f465d;
+  text-transform: capitalize;
+  font-size: 12px;
+}
+.status::before {
+  content: "";
+  display: inline-block;
+  border-radius: 50%;
+  width: 7px;
+  height: 7px;
+  background: currentColor;
+  margin-right: 6px;
+}
+.running {
+  color: #78efc4;
+  background: #1d494e;
+}
+.disconnected {
+  color: #ffc8a8;
+}
+main {
+  display: flex;
+  padding: 13px 14px 0;
+  gap: 9px;
+  flex: 1;
+  min-height: 0;
+}
+section {
+  display: flex;
+  flex-flow: column;
+  min-width: 0;
+  flex: 1;
+  background: var(--panel);
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  box-shadow: 0 1px 2px #1a384708;
+  overflow: hidden;
+}
+.toolbar {
+  padding: 9px 12px 6px 15px;
+  color: var(--accent);
+  font-size: 20px;
+}
+.toolbar h2 {
+  color: var(--text);
+}
+.location {
+  padding: 0 12px 12px;
+  gap: 4px;
+}
+input {
+  min-width: 0;
+  flex: 1;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: inherit;
+  background: var(--field);
+  font: 13px monospace;
+}
+.grid {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  user-select: none;
+}
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 74px 120px;
+  padding: 0 14px;
+  height: 34px;
+  gap: 10px;
+  align-items: center;
+  cursor: default;
+}
+.row > span:nth-child(2) {
+  text-align: right;
+}
+.row > span:last-child {
+  text-align: right;
+}
+.heading {
+  height: 31px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--heading);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  border-block: 1px solid var(--line);
+}
+.entry {
+  border-bottom: 1px solid var(--row-line);
+}
+.entry:hover {
+  background: var(--row-hover);
+}
+.entry > span:not(.name) {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.name svg {
+  font-size: 17px;
+  color: var(--file);
+  flex: none;
+}
+.name.directory svg {
+  color: var(--folder);
+  fill: var(--folder-fill);
+}
+footer {
+  padding: 7px 10px;
+  color: var(--muted);
+  font-size: 12px;
+  border-top: 1px solid var(--line);
+}
+.empty {
+  text-align: center;
+  margin: 40px 0;
+  color: var(--muted);
+}
+aside {
+  background: var(--error-bg);
+  color: var(--error);
+  padding: 5px 16px;
+  overflow-wrap: anywhere;
+  justify-content: space-between;
+}
+.controls,
+nav,
+.activity,
+.prompt > div,
+.heading button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#root .MuiButton-root {
+  gap: 5px;
+  font-size: 12px;
+}
+#root header .MuiButton-root {
+  padding: 7px 10px;
+  color: #f5fbff;
+  background: #ffffff12;
+  border: 1px solid #ffffff28;
+}
+#root header .MuiButton-root:hover {
+  background: #ffffff22;
+}
+#root header .MuiButton-root svg {
+  font-size: 15px;
+}
+nav {
+  justify-content: center;
+  flex-direction: column;
+  gap: 12px;
+}
+#root nav .MuiButton-root {
+  background: var(--accent);
+  color: var(--on-accent);
+  width: 39px;
+  height: 39px;
+  border-radius: 10px;
+  box-shadow: 0 1px 2px #17385222;
+}
+#root nav .MuiButton-root:hover {
+  background: var(--accent-hover);
+}
+#root nav .MuiButton-root:disabled {
+  background: var(--disabled-bg);
+  color: var(--disabled);
+  opacity: 1;
+}
+#root nav .MuiButton-root svg {
+  font-size: 22px;
+}
+#root footer .MuiButton-root svg {
+  font-size: 15px;
+}
+footer > span {
+  margin-right: auto;
+  white-space: nowrap;
+}
+#root footer .MuiButton-root:last-child:hover {
+  color: var(--error);
+  background: var(--error-bg);
+}
+.heading button,
+.toggle {
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  padding: 0;
+  height: 100%;
+}
+.heading button:hover,
+.toggle:hover {
+  color: var(--accent);
+}
+.heading button:not(:first-child) {
+  justify-content: end;
+}
+.heading button:first-child {
+  padding-left: 39px;
+}
+.heading button span,
+.toggle {
+  display: grid;
+  place-items: center;
+}
+.ascending {
+  transform: rotate(180deg);
+}
+.name {
+  gap: 5px;
+}
+.name .toggle,
+.name i {
+  width: 15px;
+  flex: none;
+}
+.name .toggle svg {
+  color: var(--muted);
+  font-size: 15px;
+}
+.name input {
+  margin: 0 1px 0 0;
+  width: 14px;
+  height: 14px;
+  accent-color: var(--accent);
+  flex: none;
+  cursor: pointer;
+}
+.entry.selected {
+  background: var(--selected);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.entry:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+section.drop {
+  border-color: var(--drop);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--drop) 20%, transparent);
+}
+.no-children {
+  padding: 7px 15%;
+  font-size: 12px;
+  color: var(--muted);
+}
+.activity {
+  height: 37px;
+  padding: 0 19px;
+  gap: 14px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.activity span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.activity progress {
+  accent-color: var(--accent);
+  flex: 1;
+  min-width: 130px;
+}
+.prompt {
+  display: grid;
+  gap: 14px;
+  min-height: 0;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  padding: 23px;
+  overflow-wrap: anywhere;
+}
+.prompt h2 {
+  font-size: 18px;
+}
+.prompt p {
+  line-height: 1.55;
+}
+.prompt pre {
+  margin: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  background: var(--preview);
+  border-radius: 6px;
+  padding: 13px;
+  font: 13px/1.6 monospace;
+}
+.prompt > div {
+  justify-content: flex-end;
+}
+.prompt .MuiButton-root {
+  text-transform: none;
+  font-size: 13px;
+}
+@media (max-width: 940px) {
+  .row {
+    grid-template-columns: minmax(170px, 1fr) 68px 120px;
+    min-width: 410px;
+  }
+  footer {
+    gap: 2px;
+  }
+  #root footer .MuiButton-root svg {
+    display: none;
+  }
+  header {
+    gap: 8px;
+    padding: 10px;
+  }
+  main {
+    padding: 9px 8px 0;
+    gap: 6px;
+  }
+}

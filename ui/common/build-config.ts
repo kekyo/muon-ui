@@ -87,23 +87,17 @@ export const resolvePackageDirectory = (
 export const resolveBuildTargets = (
   options: MuonBuildOptions,
 ): MuonBuildTarget[] => {
-  if (options.allTargets === true) {
-    return [...allMuonTargets];
-  }
-
-  if (options.targets !== undefined && options.targets.length > 0) {
+  if (options.allTargets !== true && options.targets?.length)
     return [
       ...new Set(
-        options.targets.map((target) => normalizeMuonBuildTarget(target)),
+        options.targets
+          .flatMap((target) => target.split(","))
+          .map(normalizeMuonBuildTarget),
       ),
     ];
-  }
-
-  if (options.allTargets !== false) {
-    return [...allMuonTargets];
-  }
-
-  return [getDefaultMuonBuildTarget()];
+  return options.allTargets === false
+    ? [getDefaultMuonBuildTarget()]
+    : [...allMuonTargets, "android"];
 };
 
 /**

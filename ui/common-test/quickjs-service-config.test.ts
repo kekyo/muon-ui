@@ -7,12 +7,13 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   rm,
   symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -95,6 +96,86 @@ it("builds a portable TS service and stages executable source for both desktop a
   }
 });
 
+it("compiles only opted-in services for the build host and can disable all compilation", async () => {
+  const project = join(root, "mixed-project");
+  await mkdir(project);
+  await writeFile(join(project, "package.json"), "{}");
+  await writeFile(
+    join(project, "service.ts"),
+    await readFile(join(root, "service.ts")),
+  );
+  const service = { runtime: "quickjs", entry: "service.ts" };
+  const settings = {
+    ordinary: service,
+    plain: { ...service, bytecode: false, project: "mixed-project" },
+    worker: { ...service, bytecode: true },
+    project: { ...service, bytecode: true, project: "mixed-project" },
+  };
+  const options = {
+    root,
+    environment: process.env,
+    packageDirectory: resolve("dist"),
+  };
+  const target = "windows-i686";
+  const output = join(root, "mixed");
+  const scripts = join(output, "services/quickjs");
+  const disabled = {
+    ...options,
+    packageDirectory: join(root, "absent"),
+    quickjsBytecode: false,
+  };
+  const plain = await resolveMuonServices(settings, root, [target], disabled);
+  await stageMuonDesktopServices(plain, target, output);
+  expect(await readdir(scripts)).toEqual([
+    "ordinary.mjs",
+    "plain.mjs",
+    "project.mjs",
+    "worker.mjs",
+  ]);
+  const mixed = await resolveMuonServices(settings, root, [target], options);
+  await stageMuonDesktopServices(mixed, target, output);
+  expect(await readdir(scripts)).toEqual([
+    "ordinary.mjs",
+    "plain.mjs",
+    "project.qbc",
+    "worker.qbc",
+  ]);
+  const registry = JSON.parse(
+    await readFile(join(output, "muon-services.json"), "utf8"),
+  );
+  for (const name of ["worker", "project"]) {
+    const script = registry.services[name].script;
+    expect(script).toBe("./services/quickjs/" + name + ".qbc");
+    expect(
+      (await readFile(join(output, script))).subarray(0, 11).toString(),
+    ).toBe("muon-qbc-1:");
+  }
+  await stageMuonDesktopServices(plain, target, output);
+  expect(await readdir(scripts)).toEqual([
+    "ordinary.mjs",
+    "plain.mjs",
+    "project.mjs",
+    "worker.mjs",
+  ]);
+  const unavailable = {
+    ...options,
+    packageDirectory: disabled.packageDirectory,
+  };
+  await expect(
+    resolveMuonServices(settings, root, [target], unavailable),
+  ).rejects.toThrow(/services\.worker:.*muon-quickjs-compiler/);
+});
+
+it.each([
+  { runtime: "quickjs", bytecode: "false" },
+  { runtime: "node", bytecode: false },
+  { runtime: "native", bytecode: true },
+])("rejects invalid bytecode settings for $runtime", async (worker) => {
+  await expect(
+    resolveMuonServices({ worker }, root, ["linux-amd64"]),
+  ).rejects.toThrow("services.worker.bytecode");
+});
+
 it("rejects Node builtins instead of producing a browser placeholder", async () => {
   await writeFile(
     join(root, "node-service.ts"),
@@ -156,6 +237,8 @@ it("bundles an npm dependency from the selected project and observes its build i
     },
     __muonServiceEmit: () => {},
   };
+  if (typeof definition.bundle !== "string")
+    throw new Error("Expected JS by default");
   runInNewContext(definition.bundle, context);
   const service = context.__muonServiceRuntime as ServiceRuntime;
   await service.start({

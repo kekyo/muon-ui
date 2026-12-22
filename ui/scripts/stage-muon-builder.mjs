@@ -20,6 +20,7 @@ const targetDescriptors = {
     launcherExecutableName: "muon-launcher",
     runtimeHelperExecutableName: "muon-runtime-helper",
     pluginInspectorExecutableName: "muon-plugin-inspector",
+    quickJsCompilerExecutableName: "muon-quickjs-compiler",
     devSourceDirectory: ".run/dev-linux-amd64-debug",
     distSourceDirectory: "dist-linux-amd64",
     runtimeSourceDirectory: "dist-linux-amd64",
@@ -38,6 +39,7 @@ const targetDescriptors = {
     launcherExecutableName: "muon-launcher",
     runtimeHelperExecutableName: "muon-runtime-helper",
     pluginInspectorExecutableName: "muon-plugin-inspector",
+    quickJsCompilerExecutableName: "muon-quickjs-compiler",
     devSourceDirectory: ".run/dev-linux-armhf-debug",
     distSourceDirectory: "dist-linux-armhf",
     runtimeSourceDirectory: "dist-linux-armhf",
@@ -56,6 +58,7 @@ const targetDescriptors = {
     launcherExecutableName: "muon-launcher",
     runtimeHelperExecutableName: "muon-runtime-helper",
     pluginInspectorExecutableName: "muon-plugin-inspector",
+    quickJsCompilerExecutableName: "muon-quickjs-compiler",
     devSourceDirectory: ".run/dev-linux-arm64-debug",
     distSourceDirectory: "dist-linux-arm64",
     runtimeSourceDirectory: "dist-linux-arm64",
@@ -74,6 +77,7 @@ const targetDescriptors = {
     launcherExecutableName: "muon-launcher.exe",
     runtimeHelperExecutableName: undefined,
     pluginInspectorExecutableName: "muon-plugin-inspector.exe",
+    quickJsCompilerExecutableName: "muon-quickjs-compiler.exe",
     devSourceDirectory: ".run/dev-windows-i686-debug",
     distSourceDirectory: "dist-windows-i686",
     runtimeSourceDirectory: "dist-windows-i686",
@@ -96,6 +100,7 @@ const targetDescriptors = {
     launcherExecutableName: "muon-launcher.exe",
     runtimeHelperExecutableName: undefined,
     pluginInspectorExecutableName: "muon-plugin-inspector.exe",
+    quickJsCompilerExecutableName: "muon-quickjs-compiler.exe",
     devSourceDirectory: ".run/dev-windows-amd64-debug",
     distSourceDirectory: "dist-windows-amd64",
     runtimeSourceDirectory: "dist-windows-amd64",
@@ -187,67 +192,22 @@ const getSourceDirectory = (target, source) => {
 
 const stageTarget = async (target, source) => {
   const descriptor = targetDescriptors[target];
-  const prepareSourcePath = resolve(
+  const sourcePath = resolve(
     "..",
     "builder",
     getSourceDirectory(target, source),
+  );
+  const destinationPath = resolve("dist", "native", target);
+  const names = [
     descriptor.prepareExecutableName,
-  );
-  const launcherSourcePath = resolve(
-    "..",
-    "builder",
-    getSourceDirectory(target, source),
     descriptor.launcherExecutableName,
-  );
-  const runtimeHelperSourcePath =
-    descriptor.runtimeHelperExecutableName === undefined
-      ? undefined
-      : resolve(
-          "..",
-          "builder",
-          getSourceDirectory(target, source),
-          descriptor.runtimeHelperExecutableName,
-        );
-  const pluginInspectorSourcePath = resolve(
-    "..",
-    "builder",
-    getSourceDirectory(target, source),
     descriptor.pluginInspectorExecutableName,
-  );
-  const nativeDestinationPath = resolve(
-    "dist",
-    "native",
-    target,
-    descriptor.prepareExecutableName,
-  );
-  const launcherDestinationPath = resolve(
-    "dist",
-    "native",
-    target,
-    descriptor.launcherExecutableName,
-  );
-  const runtimeHelperDestinationPath =
-    descriptor.runtimeHelperExecutableName === undefined
-      ? undefined
-      : resolve(
-          "dist",
-          "native",
-          target,
-          descriptor.runtimeHelperExecutableName,
-        );
-  const pluginInspectorDestinationPath = resolve(
-    "dist",
-    "native",
-    target,
-    descriptor.pluginInspectorExecutableName,
-  );
+    descriptor.quickJsCompilerExecutableName,
+  ];
+  if (descriptor.runtimeHelperExecutableName !== undefined)
+    names.push(descriptor.runtimeHelperExecutableName);
   try {
-    await stat(prepareSourcePath);
-    await stat(launcherSourcePath);
-    if (runtimeHelperSourcePath !== undefined) {
-      await stat(runtimeHelperSourcePath);
-    }
-    await stat(pluginInspectorSourcePath);
+    for (const name of names) await stat(resolve(sourcePath, name));
   } catch {
     const buildCommand =
       source === "dist"
@@ -258,24 +218,12 @@ const stageTarget = async (target, source) => {
     );
   }
 
-  await rm(dirname(nativeDestinationPath), { recursive: true, force: true });
-  await mkdir(dirname(nativeDestinationPath), { recursive: true });
-  await copyFile(prepareSourcePath, nativeDestinationPath);
-  await copyFile(launcherSourcePath, launcherDestinationPath);
-  await copyFile(pluginInspectorSourcePath, pluginInspectorDestinationPath);
-  if (
-    runtimeHelperSourcePath !== undefined &&
-    runtimeHelperDestinationPath !== undefined
-  ) {
-    await copyFile(runtimeHelperSourcePath, runtimeHelperDestinationPath);
-  }
-  if (process.platform !== "win32") {
-    await chmod(nativeDestinationPath, 0o755);
-    await chmod(launcherDestinationPath, 0o755);
-    await chmod(pluginInspectorDestinationPath, 0o755);
-    if (runtimeHelperDestinationPath !== undefined) {
-      await chmod(runtimeHelperDestinationPath, 0o755);
-    }
+  await rm(destinationPath, { recursive: true, force: true });
+  await mkdir(destinationPath, { recursive: true });
+  for (const name of names) {
+    const destination = resolve(destinationPath, name);
+    await copyFile(resolve(sourcePath, name), destination);
+    if (process.platform !== "win32") await chmod(destination, 0o755);
   }
 };
 

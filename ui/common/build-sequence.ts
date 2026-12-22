@@ -342,6 +342,8 @@ const copyDefinedBuildOptions = (
       output.linuxDesktop = linuxDesktop;
     }
   }
+  if (input.quickjsBytecode !== undefined)
+    output.quickjsBytecode = input.quickjsBytecode;
   if (input.packageDirectory !== undefined) {
     output.packageDirectory = input.packageDirectory;
   }

@@ -584,7 +584,15 @@ export const startMuonViteBrowserBridge = async ({
       project.config?.services,
       directory,
       [target],
-      { root: server.config.root, environment, onInput },
+      {
+        root: server.config.root,
+        environment,
+        onInput,
+        ...(typeof pluginOptions.build === "object" &&
+        pluginOptions.build.packageDirectory !== undefined
+          ? { packageDirectory: pluginOptions.build.packageDirectory }
+          : {}),
+      },
     );
     const nodeProjects = services.flatMap((service) =>
       service.runtime === "node" ? [service.project] : [],

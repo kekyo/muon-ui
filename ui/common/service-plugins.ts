@@ -28,6 +28,10 @@ export interface MuonServicePlugin {
 
 /** Build context for explicit service plugin references. */
 export interface MuonServiceBuildOptions {
+  /** Set to false to suppress all per-service QuickJS bytecode requests. */
+  readonly quickjsBytecode?: boolean;
+  /** Installed distribution containing native build tools. */
+  readonly packageDirectory?: string;
   /** Package root used to resolve the authoring SDK and NPM plugins. */ readonly root: string;
   /** Environment supplied to explicitly requested source builds. */ readonly environment: NodeJS.ProcessEnv;
   /** Android SDK selected by the application. */ readonly androidSdkPath?: string;

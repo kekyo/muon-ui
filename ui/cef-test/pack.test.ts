@@ -8,12 +8,14 @@ import { constants, createReadStream } from "node:fs";
 import {
   access,
   chmod,
+  copyFile,
   mkdir,
   mkdtemp,
   readdir,
   readFile,
   rm,
   stat,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -939,6 +941,60 @@ describe("muon pack", () => {
     await expect(readFile(markerPath, "utf8")).resolves.toBe(
       "export default {};\n",
     );
+  });
+
+  it("uses the service bytecode setting for Vite, build and pack with a per-command opt-out", async () => {
+    const root = await createTemporaryDirectory("muon-pack-bytecode-");
+    const target = "linux-amd64";
+    const packageDirectory = await createFakeMuonPackageDist(root, [target]);
+    const compiler = join("native", target, "muon-quickjs-compiler");
+    await copyFile(resolve("dist", compiler), join(packageDirectory, compiler));
+    await symlink(
+      resolve("../node_modules"),
+      join(root, "node_modules"),
+      "dir",
+    );
+    await writeViteProject(root, packageDirectory, [target], undefined, {
+      muonConfig: {
+        services: {
+          worker: { runtime: "quickjs", entry: "worker.ts", bytecode: true },
+        },
+      },
+    });
+    await writeFile(join(root, "worker.ts"), "export default {interface:{}};");
+    const path = join(target, "services/quickjs");
+    await execFileAsync(
+      process.execPath,
+      [resolve("../node_modules/vite/bin/vite.js"), "build"],
+      { cwd: root },
+    );
+    expect(await readdir(join(root, "dist-muon", path))).toEqual([
+      "worker.qbc",
+    ]);
+    for (const disabled of [false, true]) {
+      const flags = disabled ? ["--no-quickjs-bytecode"] : [];
+      const name = disabled ? "worker.mjs" : "worker.qbc";
+      if (disabled) await rm(join(packageDirectory, compiler));
+      const build = await runMuonCli(root, ["build", ...flags, "--json"]);
+      const output = dirname(JSON.parse(build.stdout).targets[0].launcherPath);
+      expect(await readdir(join(output, "services/quickjs"))).toEqual([name]);
+      const pack = await runMuonCli(root, [
+        "pack",
+        "--type",
+        "tar.gz",
+        ...flags,
+        "--json",
+      ]);
+      const entries = await readTarGzEntryNames(
+        JSON.parse(pack.stdout).artifacts[0].path,
+      );
+      expect(
+        entries.filter((entry) => entry.includes("/quickjs/worker.")),
+      ).toEqual(["packed-sample/" + path + "/" + name]);
+      expect(
+        entries.some((entry) => entry.endsWith("muon-quickjs-compiler")),
+      ).toBe(false);
+    }
   });
 
   it("writes build and packaging progress from the muon pack CLI while keeping JSON stdout", async () => {

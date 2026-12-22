@@ -10,6 +10,7 @@ import { observeMuonServiceArtifact } from "./service-inputs.ts";
 import {
   buildMuonNativeService,
   buildMuonQuickJsService,
+  compileMuonQuickJsService,
 } from "./service-build.ts";
 import {
   buildMuonNodeService,
@@ -72,7 +73,8 @@ export interface MuonResolvedNativeService extends MuonServiceSettings {
 /** Bundled JavaScript and its logical service settings. */
 export interface MuonResolvedQuickJsService extends MuonServiceSettings {
   /** Executes an independent QuickJS heap. */ readonly runtime: "quickjs";
-  /** Self-contained JavaScript source, evaluated by the runtime host. */ readonly bundle: string;
+  /** Validated JavaScript source or a precompiled binary module. */ readonly bundle:
+    string | Buffer;
   /** Explicit native capabilities; never inherited from a page. */ readonly plugins: readonly MuonServicePlugin[];
 }
 
@@ -233,6 +235,7 @@ export const resolveMuonServices = async (
         "sysroot",
         "entry",
         "project",
+        "bytecode",
         "autostart",
         "config",
         "android",
@@ -249,6 +252,12 @@ export const resolveMuonServices = async (
       throw new Error(
         `${label}.runtime must be native, quickjs or node; this build does not support ${String(value.runtime)} services.`,
       );
+    if (value.bytecode !== undefined) {
+      if (value.runtime !== "quickjs")
+        throw new Error(`${label}.bytecode requires the quickjs runtime.`);
+      if (typeof value.bytecode !== "boolean")
+        throw new Error(`${label}.bytecode must be boolean.`);
+    }
     const androidTarget = targets.find((target) =>
       target.startsWith("android-"),
     );
@@ -386,15 +395,20 @@ export const resolveMuonServices = async (
               "QuickJS service entry must be inside its project.",
             );
         }
+        const modules = getMuonServicePluginModules(nativePlugins);
+        const bundle = await buildMuonQuickJsService(
+          entry,
+          modules,
+          options?.onInput,
+          project,
+        );
         result.push({
           ...settings,
           runtime: "quickjs",
-          bundle: await buildMuonQuickJsService(
-            entry,
-            getMuonServicePluginModules(nativePlugins),
-            options?.onInput,
-            project,
-          ),
+          bundle:
+            value.bytecode === true && options?.quickjsBytecode !== false
+              ? await compileMuonQuickJsService(id, bundle, modules, options)
+              : bundle,
           plugins: nativePlugins,
         });
       } catch (error) {

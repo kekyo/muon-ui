@@ -72,7 +72,7 @@ static cardio::promise<void> MakeDirectory(std::filesystem::path path) {
   }
 }
 
-static cardio::promise<std::string> ReadTextFile(std::filesystem::path path,
+static cardio::promise<std::string> ReadServiceFile(std::filesystem::path path,
                                                cardio::cancellation cancellation) {
   auto file = std::unique_ptr<GFile, decltype(&g_object_unref)>(
       g_file_new_for_path(path.c_str()), g_object_unref);
@@ -146,7 +146,7 @@ class ServiceProcess final {
       LockEndpoint();
       co_await MakeDirectory(std::filesystem::path(data_root_) / ".autostart");
       auto contents = std::string(R"({"services":{}})");
-      if (!config.empty()) contents = co_await ReadTextFile(config, {});
+      if (!config.empty()) contents = co_await ReadServiceFile(config, {});
       auto document = std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)>(
           yyjson_read(contents.data(), contents.size(), 0), yyjson_doc_free);
       if (!document) throw std::invalid_argument("Invalid service registry JSON");
@@ -325,7 +325,7 @@ class ServiceProcess final {
     auto timeout = cardio::cancellations::timeout(10000);
     std::string error;
     try {
-      spec.source = co_await ReadTextFile(spec.filename, timeout.get_cancellation());
+      spec.source = co_await ReadServiceFile(spec.filename, timeout.get_cancellation());
       timeout.cancel();
       if (plugin_services_.contains(state.id)) plugin_startup_->Start(*quickjs_, spec, state.generation, complete);
       else quickjs_->Start(spec, state.generation, complete);

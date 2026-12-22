@@ -4,6 +4,7 @@ PREPARE_TARGET ?= $(OUT_DIR)/muon-builder
 LAUNCHER_TARGET ?= $(OUT_DIR)/muon-launcher
 RUNTIME_HELPER_TARGET ?=
 PLUGIN_INSPECTOR_TARGET ?= $(OUT_DIR)/muon-plugin-inspector
+QUICKJS_COMPILER_TARGET ?= $(OUT_DIR)/muon-quickjs-compiler$(suffix $(PLUGIN_INSPECTOR_TARGET))
 LIB_TARGET ?= $(OUT_DIR)/libmuon-builder.a
 CPPFLAGS ?=
 # Keep file sizes and directory inode numbers representable on 32-bit targets.
@@ -31,6 +32,19 @@ SHA2_SOURCE_DIR ?= ../deps/sha2
 SHA2_CPPFLAGS := -I"$(SHA2_SOURCE_DIR)"
 LDLIBS ?=
 
+QUICKJS_VERSION := $(shell node -p "require('../core/common/quickjs-source.json').version")
+QUICKJS_SOURCE_DIR := ../core/common/.deps/quickjs/quickjs-$(QUICKJS_VERSION)
+QUICKJS_OBJECTS := $(addprefix $(OUT_DIR)/quickjs/,quickjs.o dtoa.o libregexp.o libunicode.o cutils.o)
+QUICKJS_FLAGS := -D_GNU_SOURCE -DCONFIG_VERSION='"$(QUICKJS_VERSION)"' -std=gnu11 -fwrapv -O2
+QUICKJS_LIBS := -lm
+ifeq ($(suffix $(QUICKJS_COMPILER_TARGET)),.exe)
+QUICKJS_FLAGS += -D__USE_MINGW_ANSI_STDIO
+QUICKJS_LIBS += -lwinpthread
+ifneq ($(findstring i686,$(CC)),)
+QUICKJS_FLAGS += -msse2 -mfpmath=sse
+endif
+endif
+
 PREPARE_OBJECTS := $(OUT_DIR)/prepare.o $(OUT_DIR)/prepare_cef.o $(OUT_DIR)/prepare_node.o $(OUT_DIR)/launcher_config.o $(OUT_DIR)/common.o $(OUT_DIR)/sha1.o $(OUT_DIR)/sha2.o $(OUT_DIR)/yyjson.o
 PREPARE_RESOURCE_OBJECTS := $(OUT_DIR)/muon_prepare_resource.o $(OUT_DIR)/engraver.o
 
@@ -49,9 +63,19 @@ $(OUT_DIR)/muon_windows_path.o: ../core/common/src/muon_windows_path.c ../core/c
 	mkdir -p "$(OUT_DIR)"
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o "$@" "$<"
 
-.PHONY: all clean
+.PHONY: all clean quickjs-source
 
-all: $(LIB_TARGET) $(PREPARE_TARGET) $(LAUNCHER_TARGET) $(RUNTIME_HELPER_TARGET) $(PLUGIN_INSPECTOR_TARGET) $(WINDOWS_FILESYSTEM_TEST_TARGET) $(WINDOWS_NOTIFICATION_TEST_TARGET)
+all: $(LIB_TARGET) $(PREPARE_TARGET) $(LAUNCHER_TARGET) $(RUNTIME_HELPER_TARGET) $(PLUGIN_INSPECTOR_TARGET) $(QUICKJS_COMPILER_TARGET) $(WINDOWS_FILESYSTEM_TEST_TARGET) $(WINDOWS_NOTIFICATION_TEST_TARGET)
+
+quickjs-source:
+	node ../core/common/prepare-quickjs-source.mjs
+
+$(QUICKJS_OBJECTS): $(OUT_DIR)/quickjs/%.o: ../core/common/quickjs-source.json ../core/common/prepare-quickjs-source.mjs Makefile | quickjs-source
+	mkdir -p "$(@D)"
+	$(CC) $(QUICKJS_FLAGS) -c "$(QUICKJS_SOURCE_DIR)/$*.c" -o "$@"
+
+$(QUICKJS_COMPILER_TARGET): src/muon_quickjs_compiler.c ../core/common/src/quickjs/muon_quickjs_bytecode.h $(QUICKJS_OBJECTS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -I../core/common/src -isystem "$(QUICKJS_SOURCE_DIR)" -DMUON_QUICKJS_VERSION='"$(QUICKJS_VERSION)"' $(LDFLAGS) -o "$@" "$<" $(QUICKJS_OBJECTS) $(QUICKJS_LIBS)
 
 $(OUT_DIR)/prepare.o: src/prepare.c src/prepare.h src/prepare_progress.h src/prepare_cef.h src/prepare_node.h src/launcher_config.h src/common.h src/sha1.h $(SHA2_SOURCE_DIR)/sha2.h $(YYJSON_SOURCE_DIR)/yyjson.h $(VERSION_HEADER) $(RUNTIME_INFO_HEADER)
 	mkdir -p "$(OUT_DIR)"
@@ -146,4 +170,5 @@ $(WINDOWS_NOTIFICATION_TEST_TARGET): test/windows_notification_test.c src/muon_n
 endif
 
 clean:
+	rm -f "$(QUICKJS_COMPILER_TARGET)" $(QUICKJS_OBJECTS)
 	rm -f "$(PREPARE_TARGET)" "$(LAUNCHER_TARGET)" $(if $(strip $(RUNTIME_HELPER_TARGET)),"$(RUNTIME_HELPER_TARGET)") "$(PLUGIN_INSPECTOR_TARGET)" "$(LIB_TARGET)" "$(OUT_DIR)/launcher_progress.o" $(LAUNCHER_NOTIFICATION_OBJECTS) $(PREPARE_WINDOWS_RESOURCE_OBJECTS) $(LAUNCHER_RESOURCE_OBJECTS) $(PLUGIN_INSPECTOR_RESOURCE_OBJECTS) $(PREPARE_OBJECTS) $(PREPARE_RESOURCE_OBJECTS)

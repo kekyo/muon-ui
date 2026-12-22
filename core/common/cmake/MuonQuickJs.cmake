@@ -19,6 +19,7 @@ function(muon_add_quickjs target source_root)
   set_target_properties(${target} PROPERTIES POSITION_INDEPENDENT_CODE ON C_EXTENSIONS ON)
   target_compile_features(${target} PRIVATE c_std_11)
   target_compile_definitions(${target} PRIVATE _GNU_SOURCE CONFIG_VERSION="${version}")
+  target_compile_definitions(${target} PUBLIC MUON_QUICKJS_VERSION="${version}")
   # Match upstream's normal interpreter build even when the embedding host is
   # Debug. An unoptimized interpreter changes the cost of bounded JS turns
   # enough to reject valid maximum-size messages on supported devices.

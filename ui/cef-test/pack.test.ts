@@ -287,11 +287,13 @@ const writeViteProject = async (
   base: string | undefined = undefined,
   options: {
     buildOptions?: Record<string, unknown>;
+    vitePlugin?: string;
     muonConfig?: Record<string, unknown>;
     packageJson?: Record<string, unknown>;
   } = {},
 ): Promise<void> => {
-  const vitePluginUrl = pathToFileURL(resolve("dist", "vite.mjs")).href;
+  const vitePluginUrl =
+    options.vitePlugin ?? pathToFileURL(resolve("dist", "vite.mjs")).href;
   await writeFile(
     join(root, "package.json"),
     `${JSON.stringify(
@@ -741,11 +743,15 @@ describe("muon pack", () => {
         return root;
       }),
     );
+    const suppression = process.env.MUON_SUPPRESS_VITE_MUON_BUILD;
+    const targets = process.env.MUON_VITE_BUILD_TARGETS;
     const results = await Promise.all(
       roots.map(
         async (root) => await packMuonApp({ root, types: ["appimage"] }),
       ),
     );
+    expect(process.env.MUON_SUPPRESS_VITE_MUON_BUILD).toBe(suppression);
+    expect(process.env.MUON_VITE_BUILD_TARGETS).toBe(targets);
     for (const result of results) {
       const { stderr } = await execFileAsync(result.artifacts[0]!.path, [
         "--appimage-version",
@@ -955,6 +961,7 @@ describe("muon pack", () => {
       "dir",
     );
     await writeViteProject(root, packageDirectory, [target], undefined, {
+      vitePlugin: "muon-ui/vite",
       muonConfig: {
         services: {
           worker: { runtime: "quickjs", entry: "worker.ts", bytecode: true },

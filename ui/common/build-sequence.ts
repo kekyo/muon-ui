@@ -89,19 +89,29 @@ const resolveViteOutputDirectory = (config: ResolvedConfig): string => {
 const hasViteServerProxyConfiguration = (proxy: unknown): boolean =>
   typeof proxy === "object" && proxy !== null && Object.keys(proxy).length > 0;
 
+// The CLI and Vite plugin can be loaded from separate bundles. Their two
+// environment variables must belong to one build until Vite has finished.
+let viteEnvironmentAvailable = Promise.resolve();
+
 const withSuppressedMuonViteBuild = async <T>(
   targets: readonly string[] | undefined,
   action: () => Promise<T>,
 ): Promise<T> => {
+  const available = viteEnvironmentAvailable;
+  let release!: () => void;
+  viteEnvironmentAvailable = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await available;
   const previous =
     process.env[muonBuildSequenceSuppressViteBuildEnvironmentKey];
-  process.env[muonBuildSequenceSuppressViteBuildEnvironmentKey] = "1";
   const previousTargets = process.env[muonBuildSequenceTargetsEnvironmentKey];
-  if (targets !== undefined) {
-    process.env[muonBuildSequenceTargetsEnvironmentKey] =
-      JSON.stringify(targets);
-  }
   try {
+    process.env[muonBuildSequenceSuppressViteBuildEnvironmentKey] = "1";
+    if (targets !== undefined) {
+      process.env[muonBuildSequenceTargetsEnvironmentKey] =
+        JSON.stringify(targets);
+    }
     return await action();
   } finally {
     if (previousTargets === undefined) {
@@ -114,6 +124,7 @@ const withSuppressedMuonViteBuild = async <T>(
     } else {
       process.env[muonBuildSequenceSuppressViteBuildEnvironmentKey] = previous;
     }
+    release();
   }
 };
 

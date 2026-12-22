@@ -2,7 +2,7 @@
 
 ## 1. 目的と対象
 
-QuickJSサービスの中間言語にはQuickJSのバイトコードを使います。ビルド時に変換しておくと、サービスを起動するたびにJavaScript（JS）をコンパイルする処理を省けます。配布用のビルドでも開発起動でも事前コンパイルは既定で有効です。必要に応じてJSでの実行に切り替えられるようにします。
+QuickJSサービスの事前コンパイルは、配布用のビルドでも開発起動でも既定で無効です。通常はViteがまとめたJavaScript（JS）をサービス起動時にQuickJSでコンパイルします。事前コンパイルを有効にしたサービスだけをビルド時にQuickJSの中間言語（バイトコード）へ変換し、起動時のコンパイルを省きます。
 
 画面からサービスの公開関数を `await service.foo(a, b)` と呼び出せるようにします。TypeScriptで参照の型を指定する書き方は `services.acquire<T>(id)` です。型引数を省略する `services.acquire(id)` と、関数名を指定する `service.call('foo', [a, b])` も引き続き使えます。
 
@@ -28,7 +28,7 @@ QuickJSサービスの中間言語にはQuickJSのバイトコードを使いま
 | サービスの `package.json` の `scripts` から実行する | サービス単独で成果物を作れます。`entry` だけを指定する構成には別の手順が必要です。作者がQuickJSのバージョンをmuonに合わせる必要もあります。 |
 | サービスの `vite.config.ts` にプラグインを追加する | 作者が変換の順序を選べます。現在のビルダーは `configFile: false` で動くため、サービスごとのVite設定を読み込む仕組みが必要です。 |
 
-`muon build`、`muon pack`、muonプラグインを使った `vite build`、`muon run`、Viteの開発起動に共通の設定を適用します。開発時だけ既定で無効にすれば、サービスを編集するたびにコンパイラを起動せずに済みます。今回は開発中から配布時と同じ形式で動作を確かめられることを優先します。
+`muon build`、`muon pack`、muonプラグインを使った `vite build`、`muon run`、Viteの開発起動に共通の設定を適用します。開発時と配布時で既定値を分ける案も検討しました。どちらも既定ではJSを使い、同じ設定で開発中から配布時の動作を確かめられるようにします。
 
 ### コンパイラの配布方法
 
@@ -38,13 +38,13 @@ QuickJSサービスの中間言語にはQuickJSのバイトコードを使いま
 | `muon-builder` にサブコマンドを追加する | 実行ファイルの数を保てます。`muon-builder` 本体がQuickJSに依存します。 |
 | WebAssemblyにコンパイルしてNode.jsから呼び出す | ビルド用PCごとのバイナリを省けます。WebAssembly版をビルドして各ランタイムとの互換性を検証する工程が増えます。 |
 
-例えばLinuxのPCからWindows用アプリやAndroid用APKを作るときは、Linux用のコンパイラを起動します。アプリの開発者が別途QuickJSをインストールしたり、配布先でこのツールを実行したりする必要はありません。
+例えばLinuxのPCからWindows用アプリやAndroid用APKを作るときは、事前コンパイルを有効にしたサービスにだけLinux用のコンパイラを使います。アプリの開発者が別途QuickJSをインストールしたり、配布先でこのツールを実行したりする必要はありません。
 
 ## 3. 設定とバイトコードの扱い
 
 ### サービス単位の設定とCLI
 
-`muon.json` の `services.<id>.bytecode` は `runtime: "quickjs"` のサービスに指定する真偽値です。省略時は `true` とします。次の例では `worker` を事前コンパイルし、`diagnostics` をJSのまま実行します。
+`muon.json` の `services.<id>.bytecode` は `runtime: "quickjs"` のサービスに指定する真偽値です。省略時は `false` です。次の例では `bytecode` に `true` を指定した `worker` だけを事前コンパイルし、設定を省略した `diagnostics` はJSのまま配布します。
 
 ```json
 {
@@ -52,18 +52,18 @@ QuickJSサービスの中間言語にはQuickJSのバイトコードを使いま
     "worker": {
       "runtime": "quickjs",
       "project": "./services/worker",
-      "entry": "src/service.ts"
+      "entry": "src/service.ts",
+      "bytecode": true
     },
     "diagnostics": {
       "runtime": "quickjs",
-      "entry": "./services/diagnostics.ts",
-      "bytecode": false
+      "entry": "./services/diagnostics.ts"
     }
   }
 }
 ```
 
-動作の比較や障害調査のため、次のコマンドでは今回のビルドに限って全QuickJSサービスの事前コンパイルを無効にします。明示的に `bytecode: true` としたサービスにもCLIの指定を優先します。
+通常はサービスごとの設定を使います。動作の比較や障害調査で全QuickJSサービスの事前コンパイルを一時的に無効にするには、`--no-quickjs-bytecode` を指定します。この指定はそのビルドに限って `muon.json` より優先されるため、上の例では `worker` もJSのままです。
 
 ```bash
 npx muon build --no-quickjs-bytecode
@@ -208,14 +208,14 @@ try {
 
 専用ツールをnpmパッケージに含め、[サービス設定のテスト](../../../ui/common-test/quickjs-service-config.test.ts)に加えて、実際のアプリをLinuxとWindowsで起動します。
 
-- [ ] `entry` 単独とnpmプロジェクトの両方で、既定の `.qbc`、個別の `bytecode: false`、両形式の混在とCLIの一括無効化を確認できます。事前コンパイルを無効にしたサービスでは専用ツールを起動しません。設定の誤りや変換の失敗は対象のサービスを示して報告します。
-- [ ] `muon build`、`muon pack`、`vite build` の成果物をソースのない場所に移しても起動できます。`muon run` とVite開発起動でも同じ設定を使い、Viteではサービスや依存の変更が反映されます。コンパイルに失敗した後も編集して再試行できます。
+- [ ] `entry` 単独とnpmプロジェクトの両方で、`bytecode` を省略した場合と `false` を指定した場合は専用ツールを起動せず、`.mjs` を使います。`true` を指定したサービスだけが `.qbc` で動作します。両形式の混在とCLIによる一括無効化を確認できます。設定の誤りや変換の失敗は対象のサービスを示して報告します。
+- [ ] `muon build`、`muon pack`、`vite build` の成果物を元のプロジェクトがない場所に移しても起動できます。`muon run` とViteの開発起動でも既定ではJSを使い、Viteではサービスや依存の変更が反映されます。コンパイルに失敗した後も編集して再試行できます。
 
 ### 段階4　Android版のAPKと開発起動
 
 [APKの生成処理](../../../ui/android/build.ts)と読み込み処理を両形式に対応させ、[Androidのサービス試験](../../../ui/android-test/quickjs-services-e2e.test.ts)を実機とエミュレーターで行います。
 
-- [ ] 開発用APK、`muon build` のdebug APK、`muon pack --type apk` の署名済みrelease APKで、JSとバイトコードの各サービスが起動して応答します。圧縮アセットとネイティブプラグインを使う場合も確認します。
+- [ ] 開発用APK、`muon build` のdebug APK、`muon pack --type apk` の署名済みrelease APKで、既定の `.js` と `bytecode: true` で生成した `.qbc` の各サービスが起動して応答します。圧縮アセットとネイティブプラグインを使う場合も確認します。
 - [ ] [開発用APKの再利用判定](../../../ui/android/development-cache.ts)にサービスの内容と形式が反映されます。サービスを更新すると新しい結果が返り、画面だけの変更ではAPKを作り直しません。
 
 ### 段階5　配布物の検証と利用手順

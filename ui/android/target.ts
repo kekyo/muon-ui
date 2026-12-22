@@ -570,6 +570,10 @@ export const buildMuonAndroidTarget = async (input: {
       {
         root,
         environment: input.environment,
+        packageDirectory: input.packageDirectory,
+        ...(options.quickjsBytecode === false
+          ? { quickjsBytecode: false }
+          : {}),
         ...(input.development ? { onInput: input.development.onInput } : {}),
         ...(resolved.sdkPath === undefined
           ? {}

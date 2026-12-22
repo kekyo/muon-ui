@@ -267,7 +267,7 @@ const runWindowsConsumer = async (
     };
     await launch();
     const first = await evaluate(
-      `globalThis.native=await api.acquire('native');globalThis.script=await api.acquire('script');globalThis.extension=await api.acquire('extension');return {native:native.generation,script:script.generation,extension:extension.generation,base64:await script.call('base64',[new Uint8Array([255,0])]),text:await native.call('echo',['日本\\0🙂']),next:await extension.call('next',[41])};`,
+      `globalThis.native=await api.acquire('native');globalThis.script=await api.acquire('script');globalThis.extension=await api.acquire('extension');return {native:native.generation,script:script.generation,extension:extension.generation,base64:await script.base64(new Uint8Array([255,0])),text:await native.echo('日本\\0🙂'),next:await extension.next(41)};`,
     );
     expect(first.text).toBe("日本\0🙂");
     expect(first.next).toBe(42);
@@ -277,7 +277,7 @@ const runWindowsConsumer = async (
       Array(3).fill([0, 255]),
     );
     const firstNode = await evaluate(
-      `globalThis.nodeService=await api.acquire('node');return {generation:nodeService.generation,identity:await nodeService.call('identity',[]),greeting:await nodeService.call('greet',['packaged'])};`,
+      `globalThis.nodeService=await api.acquire('node');return {generation:nodeService.generation,identity:await nodeService.call('identity',[]),greeting:await nodeService.greet('packaged')};`,
     );
     expect(firstNode.greeting).toBe("Hello packaged");
     expect(firstNode.identity).toMatch(
@@ -822,6 +822,7 @@ export default defineService({
             runtime: "quickjs",
             project: "quickjs",
             entry: "resident.ts",
+            bytecode: true,
             autostart: true,
           },
           node: {
@@ -833,6 +834,7 @@ export default defineService({
           extension: {
             runtime: "quickjs",
             entry: "quickjs-native.ts",
+            bytecode: true,
             autostart: true,
             plugins: {
               counter: {
@@ -1055,7 +1057,7 @@ export default defineService({
     try {
       await launch();
       const first = await evaluate(
-        `globalThis.native=await api.acquire('native');globalThis.script=await api.acquire('script');globalThis.extension=await api.acquire('extension');return {native:native.generation,script:script.generation,extension:extension.generation,base64:await script.call('base64',[new Uint8Array([255,0])]),text:await native.call('echo',['日本\\0🙂']),next:await extension.call('next',[41])};`,
+        `globalThis.native=await api.acquire('native');globalThis.script=await api.acquire('script');globalThis.extension=await api.acquire('extension');return {native:native.generation,script:script.generation,extension:extension.generation,base64:await script.base64(new Uint8Array([255,0])),text:await native.echo('日本\\0🙂'),next:await extension.next(41)};`,
       );
       expect(first.text).toBe("日本\0🙂");
       expect(first.next).toBe(42);
@@ -1065,7 +1067,7 @@ export default defineService({
         Array(3).fill([0, 255]),
       );
       const firstNode = await evaluate(
-        `globalThis.nodeService=await api.acquire('node');return {generation:nodeService.generation,identity:await nodeService.call('identity',[]),greeting:await nodeService.call('greet',['packaged'])};`,
+        `globalThis.nodeService=await api.acquire('node');return {generation:nodeService.generation,identity:await nodeService.call('identity',[]),greeting:await nodeService.greet('packaged')};`,
       );
       expect(firstNode.greeting).toBe("Hello packaged");
       expect(firstNode.identity).toMatch(/^\d+:x64:1\.2\.3$/u);

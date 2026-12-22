@@ -14,8 +14,8 @@
 /** Resolved source and immutable configuration of one JavaScript service. */
 struct MuonQuickJsServiceSpec {
   std::string id; /**< Configured logical identity. */
-  std::string filename; /**< Bundle identity used in diagnostics. */
-  std::string source; /**< Verified application bundle, loaded by the platform. */
+  std::string filename; /**< Bundle path, with .qbc reserved for precompiled modules. */
+  std::string source; /**< Application JS or binary module loaded by the platform. */
   std::string data_directory; /**< Private directory created by the platform. */
   std::vector<std::pair<std::string, std::string>> config; /**< String settings. */
   /** Optional platform deadline, including time spent loading the bundle. */

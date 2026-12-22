@@ -11,6 +11,7 @@ const packageRuntimeTargets = {
     nativePrepare: "muon-builder",
     nativeLauncher: "muon-launcher",
     nativePluginInspector: "muon-plugin-inspector",
+    nativeQuickJsCompiler: "muon-quickjs-compiler",
     coreExecutable: "muon-core",
     serviceHost: "muon-service-host",
     uiLibrary: "libmuon-ui.so",
@@ -21,6 +22,7 @@ const packageRuntimeTargets = {
     nativePrepare: "muon-builder",
     nativeLauncher: "muon-launcher",
     nativePluginInspector: "muon-plugin-inspector",
+    nativeQuickJsCompiler: "muon-quickjs-compiler",
     coreExecutable: "muon-core",
     serviceHost: "muon-service-host",
     uiLibrary: "libmuon-ui.so",
@@ -31,6 +33,7 @@ const packageRuntimeTargets = {
     nativePrepare: "muon-builder",
     nativeLauncher: "muon-launcher",
     nativePluginInspector: "muon-plugin-inspector",
+    nativeQuickJsCompiler: "muon-quickjs-compiler",
     coreExecutable: "muon-core",
     serviceHost: "muon-service-host",
     uiLibrary: "libmuon-ui.so",
@@ -41,6 +44,7 @@ const packageRuntimeTargets = {
     nativePrepare: "muon-builder.exe",
     nativeLauncher: "muon-launcher.exe",
     nativePluginInspector: "muon-plugin-inspector.exe",
+    nativeQuickJsCompiler: "muon-quickjs-compiler.exe",
     coreExecutable: "muon-core.exe",
     serviceHost: "muon-service-host.exe",
     uiLibrary: "libmuon-ui.dll",
@@ -50,6 +54,7 @@ const packageRuntimeTargets = {
     nativePrepare: "muon-builder.exe",
     nativeLauncher: "muon-launcher.exe",
     nativePluginInspector: "muon-plugin-inspector.exe",
+    nativeQuickJsCompiler: "muon-quickjs-compiler.exe",
     coreExecutable: "muon-core.exe",
     serviceHost: "muon-service-host.exe",
     uiLibrary: "libmuon-ui.dll",
@@ -150,6 +155,7 @@ for (const target of targets) {
   await assertExists(join(nativePath, descriptor.nativePrepare));
   await assertExists(join(nativePath, descriptor.nativeLauncher));
   await assertExists(join(nativePath, descriptor.nativePluginInspector));
+  await assertExists(join(nativePath, descriptor.nativeQuickJsCompiler));
   for (const item of expectedPayload) {
     await assertExists(join(runtimePath, item));
   }

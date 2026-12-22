@@ -67,7 +67,7 @@ static void MakeDirectory(const std::filesystem::path& path) {
     throw std::system_error(error, "create service data directory");
 }
 
-static cardio::promise<std::string> ReadTextFile(std::filesystem::path path, cardio::cancellation cancellation) {
+static cardio::promise<std::string> ReadServiceFile(std::filesystem::path path, cardio::cancellation cancellation) {
   const auto io_path = muon_internal::FilesystemPathForIo(
       path, muon_internal::FilesystemIoUsage::File);
   Handle file{CreateFileW(io_path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
@@ -168,7 +168,7 @@ class ServiceProcess final {
       listener_ = NewPipe(true);
       MakeDirectory(data_root_);
       MakeDirectory(data_root_ / ".autostart");
-      const auto contents = config.empty() ? std::string(R"({"services":{}})") : co_await ReadTextFile(config, {});
+      const auto contents = config.empty() ? std::string(R"({"services":{}})") : co_await ReadServiceFile(config, {});
       if (session_ending_) { FinishLoop(); co_return; }
       auto document = std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)>(
           yyjson_read(contents.data(), contents.size(), 0), yyjson_doc_free);
@@ -346,7 +346,7 @@ class ServiceProcess final {
     auto timeout = cardio::cancellations::timeout(10000);
     std::string error;
     try {
-      spec.source = co_await ReadTextFile(muon_internal::FilesystemPathFromUtf8(spec.filename), timeout.get_cancellation());
+      spec.source = co_await ReadServiceFile(muon_internal::FilesystemPathFromUtf8(spec.filename), timeout.get_cancellation());
       timeout.cancel();
       if (plugin_services_.contains(state.id)) plugin_startup_->Start(*quickjs_, spec, state.generation, complete);
       else quickjs_->Start(spec, state.generation, complete);

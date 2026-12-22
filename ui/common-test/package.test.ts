@@ -725,6 +725,7 @@ exit 99
         "muon-launcher",
         "muon-runtime-helper",
         "muon-plugin-inspector",
+        "muon-quickjs-compiler",
       ]) {
         await writeExecutableScript(
           join(builderDirectory, executableName),
@@ -819,6 +820,7 @@ exit 99
       "muon-builder",
       "muon-launcher",
       "muon-plugin-inspector",
+      "muon-quickjs-compiler",
     ])
       await writeExecutableScript(join(native, name), "native");
     for (const name of [
@@ -1204,6 +1206,10 @@ exit 1
     expect(nativeLauncherStat.mode & 0o111).not.toBe(0);
     expect(nativeRuntimeHelperStat.mode & 0o111).not.toBe(0);
     expect(nativePluginInspectorStat.mode & 0o111).not.toBe(0);
+    expect(
+      (await stat(resolve("dist/native/linux-amd64/muon-quickjs-compiler")))
+        .mode & 0o111,
+    ).not.toBe(0);
     expect(nativeDefaultIconStat.size).toBeGreaterThan(0);
     await expect(exists(resolve("dist/cli.mjs"))).resolves.toBe(false);
     await expect(exists(resolve("dist/vite.d.ts"))).resolves.toBe(false);
@@ -1320,6 +1326,7 @@ exit 1
     expect(files).not.toContain("dist/vite.d.ts");
     expect(files).toContain("dist/native/linux-amd64/muon-launcher");
     expect(files).toContain("dist/native/linux-amd64/muon-plugin-inspector");
+    expect(files).toContain("dist/native/linux-amd64/muon-quickjs-compiler");
     expect(files).not.toContain("dist/runtime/linux-amd64/muon-runtime.json");
     expect(files.some((file) => file.endsWith(".d.ts.map"))).toBe(false);
     expect(files).not.toContain("dist/muon-builder");
@@ -1371,6 +1378,33 @@ exit 1
     }
 
     expect(missingTargets).toEqual([]);
+  });
+
+  it("supports typed and untyped service references through both page APIs", async () => {
+    await runTypeScriptConsumer(`import type {} from "muon-ui";
+import { acquire } from "muon:services";
+
+interface Counter extends MuonServiceHandle {
+  add(value: number): Promise<bigint>;
+}
+if (!window.muon.services) throw new Error("Missing services");
+for (const get of [window.muon.services.acquire, acquire]) {
+  const plain = await get("counter");
+  const result: unknown = await plain.call("add", [1]);
+  // @ts-expect-error No service-specific methods are inferred from the ID.
+  await plain.add(1);
+  await plain.release();
+  const typed = await get<Counter>("counter");
+  const value: bigint = await typed.add(1);
+  // @ts-expect-error The caller's interface specifies a number.
+  await typed.add("1");
+  // @ts-expect-error The caller's return type is preserved.
+  const invalid: string = await typed.add(1);
+  await typed.release();
+  // @ts-expect-error A service type must include the handle operations.
+  await get<{ add(value: number): Promise<bigint> }>("counter");
+}
+`);
   });
 
   it("provides CEF HTTP server globals and capability module types", async () => {

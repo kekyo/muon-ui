@@ -177,6 +177,7 @@ export default defineService({
             : {}),
           "worker.v1": {
             runtime: "quickjs",
+            ...(native ? { bytecode: true } : {}),
             entry: "service.ts",
             ...(plugins ? { plugins } : {}),
             autostart: true,
@@ -207,6 +208,16 @@ export default defineService({
     if (!apk || apk.target !== "android")
       throw new Error("Android build result missing.");
     await writeFile(join(root, "build.json"), JSON.stringify(built, null, 2));
+    const entries = (await execute("unzip", ["-lv", apk.packagePath])).stdout;
+    if (native) {
+      expect(entries).toMatch(
+        /Defl[^\n]*assets\/muon\/services\/worker\.v1\.qbc/,
+      );
+      expect(entries).not.toContain("assets/muon/services/worker.v1.js");
+      expect(entries).toContain("assets/muon/services/borrowed.v1.js");
+    } else {
+      expect(entries).toContain("assets/muon/services/worker.v1.js");
+    }
     const events = new EventEmitter();
     const logcat = spawn("adb", [
       "-s",
@@ -314,7 +325,7 @@ export default defineService({
       const pid = await openPage();
       expect(
         await evaluate(
-          `globalThis.service=await muon.services.acquire('worker.v1');return await service.call('echo',[${JSON.stringify(native ? "APK日本語😀" : "APK\0日本語😀")}]);`,
+          `globalThis.service=await muon.services.acquire('worker.v1');return await service.echo(${JSON.stringify(native ? "APK日本語😀" : "APK\0日本語😀")});`,
         ),
       ).toBe(native ? "APK日本語😀" : "APK\0日本語😀");
       if (!native) {

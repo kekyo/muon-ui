@@ -73,8 +73,24 @@ const fingerprint = async (
 ) => {
   // Only packaged inputs belong to this key. In particular, never serialize the
   // process environment or hash Vite's HTML, scripts or other live assets.
-  const { environment: _environment, output: _output, ...settings } = input;
-  const hash = createHash("sha256").update(JSON.stringify(settings));
+  const {
+    environment: _environment,
+    output: _output,
+    services,
+    ...settings
+  } = input;
+  // Keep the asset extension in the key and hash the exact packaged bytes.
+  // Serializing a Buffer as an array would expand a large service several times.
+  const hash = createHash("sha256").update(
+    JSON.stringify({
+      ...settings,
+      services: services.map((service) =>
+        service.runtime === "quickjs"
+          ? { ...service, bundle: digest(service.bundle) }
+          : service,
+      ),
+    }),
+  );
   const files = new Set(input.libraries);
   if (input.icon) files.add(input.icon);
   if (input.web?.documentStartScript) files.add(input.web.documentStartScript);

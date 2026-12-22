@@ -110,12 +110,15 @@ muon Viteプラグインから起動する場合 (`vite dev`) に設定ファイ
 | --- | --- | --- | --- |
 | `runtime` | `"native" \| "quickjs" \| "node"` | 必須 | サービスの実行方式。`node`はデスクトップで利用できます。 |
 | `artifact` | `string` | nativeで必須 | SDKで生成したサービス成果物の`muon-plugin.json` |
-| `project` | `string` | Node.jsで必須 | サービスの`package.json`があるディレクトリ。相対パスの基準は`muon.json`です。 |
-| `entry` | `string` | QuickJS・Node.jsで必須 | `defineService()`をdefault exportするJS/TSファイル。Node.jsでは`project`からの相対パスです。 |
+| `project` | `string` | Node.jsで必須、QuickJSで任意 | サービスの`package.json`があるディレクトリ。相対パスの基準は`muon.json`です。 |
+| `entry` | `string` | QuickJS・Node.jsで必須 | `defineService()`をdefault exportするJS/TSファイル。`project`を指定した場合はそのディレクトリを基準に解決します。 |
+| `bytecode` | `boolean` | QuickJSのみ、既定値は`false` | `true`にすると、開発起動と配布用ビルドでJSをQuickJSのバイトコード（`.qbc`）に変換します。 |
 | `autostart` | `boolean` | `false` | 利用者による上書きがない場合の常駐設定 |
 | `config` | `object` | `{}` | サービスへ渡す文字列のキーと値。NULは含められません。 |
 | `plugins` | `object` | QuickJSのみ | nativeプラグイン名ごとの`native`、`allow`、任意の`config` |
 | `android` | `object` | Android向けで必須 | `foregroundServiceType`と`notification`。specialUseには`specialUseSubtype`も必要です。 |
+
+同じアプリでJSとバイトコードを併用できます。`muon build` と `muon pack` に `--no-quickjs-bytecode` を付けると、その実行ではすべてのQuickJSサービスがJSになります。ほかのランタイムでは `false` を含めて `bytecode` を指定すると設定エラーになります。
 
 実装例、Androidの用途と通知、自動起動の変更、画面との通信は[サービスのガイド](services.md)を参照してください。サービスへの操作権限は`plugin`で別に指定します。
 

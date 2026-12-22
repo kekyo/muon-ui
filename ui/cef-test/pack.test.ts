@@ -8,12 +8,14 @@ import { constants, createReadStream } from "node:fs";
 import {
   access,
   chmod,
+  copyFile,
   mkdir,
   mkdtemp,
   readdir,
   readFile,
   rm,
   stat,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -285,11 +287,13 @@ const writeViteProject = async (
   base: string | undefined = undefined,
   options: {
     buildOptions?: Record<string, unknown>;
+    vitePlugin?: string;
     muonConfig?: Record<string, unknown>;
     packageJson?: Record<string, unknown>;
   } = {},
 ): Promise<void> => {
-  const vitePluginUrl = pathToFileURL(resolve("dist", "vite.mjs")).href;
+  const vitePluginUrl =
+    options.vitePlugin ?? pathToFileURL(resolve("dist", "vite.mjs")).href;
   await writeFile(
     join(root, "package.json"),
     `${JSON.stringify(
@@ -739,11 +743,15 @@ describe("muon pack", () => {
         return root;
       }),
     );
+    const suppression = process.env.MUON_SUPPRESS_VITE_MUON_BUILD;
+    const targets = process.env.MUON_VITE_BUILD_TARGETS;
     const results = await Promise.all(
       roots.map(
         async (root) => await packMuonApp({ root, types: ["appimage"] }),
       ),
     );
+    expect(process.env.MUON_SUPPRESS_VITE_MUON_BUILD).toBe(suppression);
+    expect(process.env.MUON_VITE_BUILD_TARGETS).toBe(targets);
     for (const result of results) {
       const { stderr } = await execFileAsync(result.artifacts[0]!.path, [
         "--appimage-version",
@@ -939,6 +947,61 @@ describe("muon pack", () => {
     await expect(readFile(markerPath, "utf8")).resolves.toBe(
       "export default {};\n",
     );
+  });
+
+  it("uses the service bytecode setting for Vite, build and pack with a per-command opt-out", async () => {
+    const root = await createTemporaryDirectory("muon-pack-bytecode-");
+    const target = "linux-amd64";
+    const packageDirectory = await createFakeMuonPackageDist(root, [target]);
+    const compiler = join("native", target, "muon-quickjs-compiler");
+    await copyFile(resolve("dist", compiler), join(packageDirectory, compiler));
+    await symlink(
+      resolve("../node_modules"),
+      join(root, "node_modules"),
+      "dir",
+    );
+    await writeViteProject(root, packageDirectory, [target], undefined, {
+      vitePlugin: "muon-ui/vite",
+      muonConfig: {
+        services: {
+          worker: { runtime: "quickjs", entry: "worker.ts", bytecode: true },
+        },
+      },
+    });
+    await writeFile(join(root, "worker.ts"), "export default {interface:{}};");
+    const path = join(target, "services/quickjs");
+    await execFileAsync(
+      process.execPath,
+      [resolve("../node_modules/vite/bin/vite.js"), "build"],
+      { cwd: root },
+    );
+    expect(await readdir(join(root, "dist-muon", path))).toEqual([
+      "worker.qbc",
+    ]);
+    for (const disabled of [false, true]) {
+      const flags = disabled ? ["--no-quickjs-bytecode"] : [];
+      const name = disabled ? "worker.mjs" : "worker.qbc";
+      if (disabled) await rm(join(packageDirectory, compiler));
+      const build = await runMuonCli(root, ["build", ...flags, "--json"]);
+      const output = dirname(JSON.parse(build.stdout).targets[0].launcherPath);
+      expect(await readdir(join(output, "services/quickjs"))).toEqual([name]);
+      const pack = await runMuonCli(root, [
+        "pack",
+        "--type",
+        "tar.gz",
+        ...flags,
+        "--json",
+      ]);
+      const entries = await readTarGzEntryNames(
+        JSON.parse(pack.stdout).artifacts[0].path,
+      );
+      expect(
+        entries.filter((entry) => entry.includes("/quickjs/worker.")),
+      ).toEqual(["packed-sample/" + path + "/" + name]);
+      expect(
+        entries.some((entry) => entry.endsWith("muon-quickjs-compiler")),
+      ).toBe(false);
+    }
   });
 
   it("writes build and packaging progress from the muon pack CLI while keeping JSON stdout", async () => {

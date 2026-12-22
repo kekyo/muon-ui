@@ -63,6 +63,7 @@ interface EmbedConfigCommandOptions {
 }
 
 interface BuildCommandOptions {
+  quickjsBytecode: boolean;
   target: string[];
   all: boolean | undefined;
   assets: string | undefined;
@@ -92,6 +93,7 @@ interface BuildCommandOptions {
 }
 
 interface PackCommandOptions {
+  quickjsBytecode: boolean;
   type: string[] | undefined;
   target: string[];
   all: boolean | undefined;
@@ -345,6 +347,8 @@ const runBuildCommand = async (
     defaultAllTargets: false,
   };
 
+  if (commandOptions.quickjsBytecode === false)
+    buildOptions.quickjsBytecode = false;
   if (targets.length > 0) {
     buildOptions.targets = targets;
   }
@@ -420,6 +424,8 @@ const runPackCommand = async (
     root: process.cwd(),
     environment: process.env,
   };
+  if (commandOptions.quickjsBytecode === false)
+    packOptions.quickjsBytecode = false;
   if (commandOptions.type !== undefined) {
     packOptions.types = commandOptions.type;
   }
@@ -702,6 +708,10 @@ const createCliCommand = (): Command => {
       "Windows code signing target or comma-separated targets",
       appendWindowsSignTargetValues,
     )
+    .option(
+      "--no-quickjs-bytecode",
+      "keep all QuickJS service bundles as JavaScript",
+    )
     .option("--no-windows-code-signing", "disable muon.json Windows signing")
     .option("--linux-desktop-id <id>", "Linux desktop entry identifier")
     .option("--linux-name <name>", "Linux desktop display name")
@@ -754,6 +764,10 @@ const createCliCommand = (): Command => {
       "--windows-sign-target <target>",
       "Windows code signing target or comma-separated targets",
       appendWindowsSignTargetValues,
+    )
+    .option(
+      "--no-quickjs-bytecode",
+      "keep all QuickJS service bundles as JavaScript",
     )
     .option("--no-windows-code-signing", "disable muon.json Windows signing")
     .option("--linux-desktop-id <id>", "Linux desktop entry identifier")

@@ -5,9 +5,16 @@
 
 import { EventEmitter, once } from "node:events";
 import { PassThrough } from "node:stream";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import {
   createServer,
   type ViteDevServer,
@@ -771,7 +778,17 @@ it("restarts for project policy and QuickJS source changes while serving the sam
     })
     .toHaveLength(3);
   expect(build.mock.calls[2]![0].services).not.toEqual(initial);
-}, 20000);
+  await symlink(resolve("dist/native"), join(root, "runtime/native"), "dir");
+  const config = JSON.parse(await readFile(path, "utf8"));
+  config.services.worker.bytecode = true;
+  await writeFile(path, JSON.stringify(config));
+  await expect.poll(() => build.mock.calls.length, { timeout: 5000 }).toBe(4);
+  const compiled = build.mock.calls[3]![0].services[0]!;
+  expect(compiled).toMatchObject({ asset: "muon/services/worker.qbc" });
+  await writeFile(service, "export default { name:'three' };");
+  await expect.poll(() => build.mock.calls.length, { timeout: 5000 }).toBe(5);
+  expect(build.mock.calls[4]![0].services[0]).not.toEqual(compiled);
+}, 30000);
 
 it("observes native edits made while Gradle is still assembling the APK", async () => {
   const path = join(root, "library.jar");

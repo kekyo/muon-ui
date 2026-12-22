@@ -44,7 +44,7 @@ PLUGIN_SOURCES := muon_service_plugins.cpp $(COMMON)/plugins/muon_plugin_runtime
 CPPFLAGS += -I../../deps/tra-ffic/include -I../../deps/sha2
 QUICKJS_OBJECTS := $(addprefix $(OUT)/quickjs/,quickjs.o dtoa.o libregexp.o libunicode.o cutils.o)
 QUICKJS_GLIBC_HEADER := $(COMMON)/quickjs/muon_quickjs_glibc.h
-CPPFLAGS += -isystem $(QUICKJS_SOURCE_DIR)
+CPPFLAGS += -isystem $(QUICKJS_SOURCE_DIR) -DMUON_QUICKJS_VERSION='"$(QUICKJS_VERSION)"'
 LOGIN := muon_service_login.cpp muon_service_startup.cpp ../cef/src/config/muon_autostart.cpp ../cef/src/config/muon_paths.cpp ../cef/src/config/muon_startup.cpp ../cef/src/muon_string_helpers.cpp
 
 .PHONY: all test clean windows-amd64 windows-i686 quickjs-source

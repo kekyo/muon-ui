@@ -27,9 +27,14 @@ import muon from "muon-ui/vite";
 
 const runtime = resolve("../cef/.run/test-linux-amd64-release");
 
-it.each(["run", "vite"] as const)(
-  "calls native, QuickJS and Node services from a CEF development UI via %s",
-  async (command) => {
+it.each([
+  { command: "run", bytecode: false },
+  { command: "run", bytecode: true },
+  { command: "vite", bytecode: false },
+  { command: "vite", bytecode: true },
+])(
+  "calls native, QuickJS and Node services from a CEF development UI via $command with bytecode=$bytecode",
+  async ({ command, bytecode }) => {
     await mkdir("../../.build", { recursive: true });
     const root = await mkdtemp(resolve("../../.build/cef-development-"));
     const events = new EventEmitter();
@@ -120,11 +125,19 @@ export default defineService({
     const quickjs = await window.muon.services.acquire('quickjs');
     const service = await window.muon.services.acquire('node');
     const result = {
-      replies: [await native.call('echo', ['native reply']), await quickjs.call('echo', ['QuickJS reply']), await service.call('echo', ['reply'])],
+      replies: [await native.echo('native reply'), await quickjs.echo('QuickJS reply'), await service.echo('reply')],
       generations: [String(native.generation), String(quickjs.generation), String(service.generation)],
       childPid: await service.call('pid', [])
     };
-    await native.release(); await quickjs.release(); await service.release();
+    const cancellation = new AbortController();
+    cancellation.abort();
+    for (const handle of [native, quickjs, service]) {
+      const code = await handle.call('echo', ['cancel'], {signal: cancellation.signal}).catch(error => error.code);
+      if (code !== 'cancelled') throw new Error('Expected cancellation for ' + handle.id);
+      await handle.release();
+      const closed = await handle.echo('late').catch(error => error.code);
+      if (closed !== 'closed') throw new Error('Expected closed handle for ' + handle.id);
+    }
     document.querySelector('#result').textContent = JSON.stringify(result);
     return result;
   })();
@@ -154,6 +167,7 @@ export default defineService({
             native: { runtime: "native", artifact, autostart: true },
             quickjs: {
               runtime: "quickjs",
+              ...(bytecode ? { bytecode } : {}),
               entry: resolve("../../sdk/test/fixtures/quickjs-service.ts"),
               autostart: true,
             },

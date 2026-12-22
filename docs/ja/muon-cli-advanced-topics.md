@@ -61,6 +61,15 @@ muon Viteプラグインが構成されていない場合、 `muon build` はコ
 また、`package.json` の `files` に `README.md` や `LICENSE` などの通常ファイルを指定すると、条件を満たすものは配布先ディレクトリ直下へコピーされます。
 muon Viteプラグインの `build.distributionFiles` が指定されている場合は、`package.json` の `files` ではなくそのリストを使用します。
 
+QuickJSサービスの事前コンパイルは既定で無効です。[サービスの設定](services.md#quickjsサービスを事前コンパイルする)で `"bytecode": true` を指定すると、そのサービスだけをバイトコードで配布します。
+
+起動時の動作をJSで確認したいときは、次のように `--no-quickjs-bytecode` を付けてください。この実行に限り、すべてのQuickJSサービスで事前コンパイルを無効にします。`muon.json` の編集は不要です。Viteによるバンドルと依存関係の検査は引き続き行います。
+
+```bash
+npx muon build --no-quickjs-bytecode
+npx muon pack --no-quickjs-bytecode
+```
+
 デスクトップアプリにNode.jsサービスを定義すると、`muon build`と`muon pack`はサービスのコードと実行時の依存パッケージを収録します。配布用のランチャーは、起動時に各サービスのバージョン条件を満たすNode.jsを準備します。更新は次回の起動時に反映されます。
 
 ターゲットを絞るには `--target linux-amd64` のように指定します。

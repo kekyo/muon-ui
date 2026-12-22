@@ -10,6 +10,6 @@
 /** Reads a QuickJS bundle from the APK on the service I/O worker.
  * @param manager Asset manager retained by the service process.
  * @param filename APK asset path from the service configuration.
- * @return Strict UTF-8 bytes, including any embedded NUL.
+ * @return Raw bytes for .qbc modules, otherwise validated UTF-8 including any embedded NUL.
  * @throws std::exception For missing, unreadable, malformed or oversized assets. */
 std::string ReadMuonAndroidServiceSource(AAssetManager* manager, const std::string& filename);

@@ -7,7 +7,14 @@
 #include "services/muon_quickjs_service_host.h"
 #include <cassert>
 #include <deque>
+#include <fstream>
 #include <iostream>
+
+static std::string ReadFixture(const char* path) {
+  std::ifstream file(path, std::ios::binary);
+  assert(file);
+  return {std::istreambuf_iterator<char>(file), {}};
+}
 
 int main() {
   std::deque<std::function<void()>> tasks;
@@ -316,5 +323,41 @@ int main() {
   native_drains.erase(23);
   pump();
   assert(host.IsIdle());
+
+  const auto bytecode = ReadFixture(MUON_TEST_DIR "/quickjs-bytecode.qbc");
+  assert(bytecode.find("This comment must be stripped") == std::string::npos);
+  for (const auto generation : {24u, 25u}) {
+    const bool compiled = generation == 25;
+    const auto contents = compiled ? bytecode : ReadFixture(MUON_SOURCE_DIR "/quickjs-bytecode.mjs");
+    bool ready = false;
+    host.Start({"extended", compiled ? "fixture.qbc" : "fixture.mjs", contents, "/private", {}},
+        generation, [&](const std::string& error) { assert(error.empty()); ready = true; });
+    pump();
+    assert(ready);
+    host.Execution().invoke("extended", generation, "next", {}, {}, collect);
+    pump();
+    assert(std::get<int32_t>(results.back().value->data) == 48);
+    host.Stop("extended", generation, [&] { ++extension_stopped; });
+    pump();
+    native_drains.at(generation)();
+    native_drains.erase(generation);
+    pump();
+    assert(host.IsIdle() && timers.empty());
+  }
+  const auto reject = [&](const std::string& bytes, const std::string& diagnostic) {
+    startup_error.clear();
+    host.Start({"bad", "bad.qbc", bytes, "/private", {}}, 26,
+        [&](const std::string& error) { startup_error = error; });
+    pump();
+    assert(startup_error.find(diagnostic) != std::string::npos && host.IsIdle());
+  };
+  reject(bytecode, "unavailable");
+  reject(ReadFixture(MUON_TEST_DIR "/quickjs-error.qbc"), "error.mjs:3");
+  reject("export default 1", "rebuild");
+  auto incompatible = bytecode;
+  incompatible.at(incompatible.find('\n') - 1) ^= 1;
+  reject(incompatible, "rebuild");
+  reject(bytecode.substr(0, bytecode.size() - 1), "rebuild");
+  reject(std::string(8 * 1024 * 1024 + 1, 'a'), "8 MiB");
   std::cout << "QuickJS service isolation, typed calls, interruption, and async stop passed\n";
 }

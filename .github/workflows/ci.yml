@@ -50,6 +50,10 @@ jobs:
             ~/.gradle/caches/modules-2/files-*
             ~/.gradle/caches/modules-2/metadata-*
 
+      - name: Configure Maven Central mirror
+        if: matrix.suite == 'packages'
+        run: install -Dm644 -t "$HOME/.gradle/init.d" .github/gradle/central-mirror.init.gradle
+
       - name: Prepare Android manufacturer toolchain
         if: matrix.suite == 'packages'
         shell: bash

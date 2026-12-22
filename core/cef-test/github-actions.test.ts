@@ -146,6 +146,17 @@ describe("GitHub Actions CI", () => {
     );
     expect(desktop.if).toBe("matrix.suite == 'desktop'");
     expect(packages.if).toBe("matrix.suite == 'packages'");
+    const mirror = findStep(buildTestSteps, "Configure Maven Central mirror");
+    expect(mirror.if).toBe("matrix.suite == 'packages'");
+    expect(buildTestSteps.indexOf(mirror)).toBeLessThan(
+      buildTestSteps.indexOf(packages),
+    );
+    const installMirror = requireString(mirror.run, "Gradle mirror setup");
+    expect(installMirror).toContain("$HOME/.gradle/init.d");
+    expect(installMirror).toContain(
+      ".github/gradle/central-mirror.init.gradle",
+    );
+
     const packageCommands = requireString(packages.run, "Package tests");
     expect(packageCommands).toContain("npm run test:common");
     const rootPackage = JSON.parse(

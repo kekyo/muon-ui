@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import type { ServiceRuntime } from "muon-plugin-sdk/services";
+import { compileMuonQuickJsService } from "../common/service-build.ts";
 import { resolveMuonServices } from "../common/service-config.ts";
 import { stageMuonDesktopServices } from "../cef/services.ts";
 
@@ -164,6 +165,28 @@ it("compiles only opted-in services for the build host and can disable all compi
   await expect(
     resolveMuonServices(settings, root, [target], unavailable),
   ).rejects.toThrow(/services\.worker:.*muon-quickjs-compiler/);
+});
+
+it("reports compiler diagnostics and checks the binary size independently of the JS limit", async () => {
+  const options = {
+    root,
+    environment: process.env,
+    packageDirectory: resolve("dist"),
+  };
+  const compile = async (source: string) =>
+    await compileMuonQuickJsService("worker", source, [], options);
+  await expect(compile('import "muon:absent";')).rejects.toThrow(
+    /muon:absent.*not allowed/,
+  );
+  await expect(compile("\nexport const = 123;")).rejects.toThrow(
+    /worker\.mjs:2/,
+  );
+  // A single wide character makes QuickJS serialize this whole string as UTF-16.
+  const large = 'export default "' + "a".repeat(4 * 1024 * 1024) + 'あ";';
+  expect(Buffer.byteLength(large)).toBeLessThan(8 * 1024 * 1024);
+  await expect(compile(large)).rejects.toThrow(
+    "QuickJS bytecode exceeds 8 MiB",
+  );
 });
 
 it.each([

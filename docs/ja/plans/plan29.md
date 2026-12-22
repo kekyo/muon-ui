@@ -15,9 +15,9 @@ QuickJSサービスの事前コンパイルは、配布用のビルドでも開�
 
 ## 2. QuickJSのコンパイルをどこで行うか
 
-現在の[サービスビルダー](../../../ui/common/service-build.ts)はサービスのエントリー、npm依存パッケージ、SDKの実行用コードをViteで単一のESモジュールにまとめます。[サービス設定の読み込み処理](../../../ui/common/service-config.ts)は、`entry` だけを指定した場合も、`project` でnpmプロジェクトを指定した場合も、このビルダーを呼びます。
+[サービスビルダー](../../../ui/common/service-build.ts)はサービスのエントリー、npm依存パッケージ、SDKの実行用コードをViteで単一のESモジュールにまとめます。[サービス設定の読み込み処理](../../../ui/common/service-config.ts)は、`entry` だけを指定した場合も、`project` でnpmプロジェクトを指定した場合も、このビルダーを呼びます。
 
-現在は[デスクトップ版](../../../ui/cef/services.ts)が `services/quickjs/<id>.mjs` に、[Android版](../../../ui/android/services.ts)がAPK内の `muon/services/<id>.js` にJSを保存します。起動時に[共通のサービスホスト](../../../core/common/src/services/muon_quickjs_service_host.cpp)がこのソースをQuickJSで評価します。
+JSを使う場合は[デスクトップ版](../../../ui/cef/services.ts)が `services/quickjs/<id>.mjs` に、[Android版](../../../ui/android/services.ts)がAPK内の `muon/services/<id>.js` にJSを保存します。起動時に[共通のサービスホスト](../../../core/common/src/services/muon_quickjs_service_host.cpp)がこのソースをQuickJSで評価します。
 
 ### 実行時期の比較
 
@@ -90,7 +90,7 @@ QuickJS公式の `qjsc -c` はバイトコードをCソースに埋め込んで�
 
 デスクトップ版では `muon-services.json` と[Linux](../../../core/service-host/muon_service_host_linux.cpp)・[Windows](../../../core/service-host/muon_service_host_windows.cpp)の読み込み処理で形式を共有します。Android版では[アセットのパス検査](../../../core/android/runtime/src/main/java/dev/muon/runtime/MuonServiceProcess.java)を形式に合わせ、[アセット読み込み時のUTF-8検査](../../../core/android/runtime/src/main/cpp/muon_android_service_source.cpp)はJSにだけ適用します。圧縮されたアセットでも元のバイト列を読み出せるようにします。
 
-同じバイトコードを32ビットと64ビットの各ターゲットで共有できるかは未検証です。実際に動作を確認できた範囲で共有します。`.qbc` に記録した形式やQuickJSのバージョンが合わない場合は、`JS_ReadObject` を呼ぶ前に拒否して再ビルドを案内します。
+計画時点では32ビットと64ビットの各ターゲットで同じバイトコードを共有できるかは未確認でした。実行できた組み合わせは[検証結果](#バイトコードを実行した環境)に記録しました。`.qbc` に記録した形式やQuickJSのバージョンが合わない場合は、`JS_ReadObject` を呼ぶ前に拒否して再ビルドを案内します。
 
 ## 4. サービスの公開関数を直接呼び出す
 
@@ -193,34 +193,90 @@ try {
 
 [共通のRPCテスト](../../../ui/common-test/service-rpc-api.test.ts)と型検査を追加し、画面から取得した参照で直接呼び出しを使えるようにします。
 
-- [ ] `window.muon.services` と `muon:services` の両方で `acquire<T>(id)` と `acquire(id)` を併用できます。型を指定した場合の引数と戻り値、誤った引数の型エラー、省略した場合の既定型を確認します。
-- [ ] 引数なし、複数引数、配列、64ビット整数、バイト列、コールバックとサービス側のエラーについて、直接呼び出しと `call()` で同じ結果を得られます。
-- [ ] 名前の衝突があっても取得、JSONへの変換、購読、解放で意図しないRPCが発生しません。衝突した公開関数は `call()` で呼べます。解放済みの参照への呼び出しは `closed` になり、別の参照は引き続き使えます。
+- [x] `window.muon.services` と `muon:services` の両方で `acquire<T>(id)` と `acquire(id)` を併用できます。型を指定した場合の引数と戻り値、誤った引数の型エラー、省略した場合の既定型を確認します。
+- [x] 引数なし、複数引数、配列、64ビット整数、バイト列、コールバックとサービス側のエラーについて、直接呼び出しと `call()` で同じ結果を得られます。
+- [x] 名前の衝突があっても取得、JSONへの変換、購読、解放で意図しないRPCが発生しません。衝突した公開関数は `call()` で呼べます。解放済みの参照への呼び出しは `closed` になり、別の参照は引き続き使えます。
 
 ### 段階2　専用コンパイラと共通ホスト
 
 ビルド用PCで動く専用ツールを作り、[QuickJSサービスホストのテスト](../../../core/common-test/muon_quickjs_service_host_test.cpp)から実際に生成したバイトコードを起動します。この段階でアプリ全体をパッケージ化せずに変換と実行を確認できます。
 
-- [ ] サービスの初期化は起動時にだけ実行されます。同じサービスをJSとバイトコードの両方から起動し、関数呼び出し、非同期の初期化、エラーの行番号と停止を確認できます。
-- [ ] [ネイティブプラグインを使う例](../../../sdk/examples/services/quickjs-native.ts)が許可された関数を呼び出せます。許可されていないモジュール、形式やバージョンの不一致、サイズ超過を診断できます。
+- [x] サービスの初期化は起動時にだけ実行されます。同じサービスをJSとバイトコードの両方から起動し、関数呼び出し、非同期の初期化、エラーの行番号と停止を確認できます。
+- [x] [ネイティブプラグインを使う例](../../../sdk/examples/services/quickjs-native.ts)が許可された関数を呼び出せます。許可されていないモジュール、形式やバージョンの不一致、サイズ超過を診断できます。
 
 ### 段階3　デスクトップ版でのビルドと開発起動
 
 専用ツールをnpmパッケージに含め、[サービス設定のテスト](../../../ui/common-test/quickjs-service-config.test.ts)に加えて、実際のアプリをLinuxとWindowsで起動します。
 
-- [ ] `entry` 単独とnpmプロジェクトの両方で、`bytecode` を省略した場合と `false` を指定した場合は専用ツールを起動せず、`.mjs` を使います。`true` を指定したサービスだけが `.qbc` で動作します。両形式の混在とCLIによる一括無効化を確認できます。設定の誤りや変換の失敗は対象のサービスを示して報告します。
-- [ ] `muon build`、`muon pack`、`vite build` の成果物を元のプロジェクトがない場所に移しても起動できます。`muon run` とViteの開発起動でも既定ではJSを使い、Viteではサービスや依存の変更が反映されます。コンパイルに失敗した後も編集して再試行できます。
+- [x] `entry` 単独とnpmプロジェクトの両方で、`bytecode` を省略した場合と `false` を指定した場合は専用ツールを起動せず、`.mjs` を使います。`true` を指定したサービスだけが `.qbc` で動作します。両形式の混在とCLIによる一括無効化を確認できます。設定の誤りや変換の失敗は対象のサービスを示して報告します。
+- [x] `muon build`、`muon pack`、`vite build` の成果物を元のプロジェクトがない場所に移しても起動できます。`muon run` とViteの開発起動でも既定ではJSを使い、Viteではサービスや依存の変更が反映されます。コンパイルに失敗した後も編集して再試行できます。
 
 ### 段階4　Android版のAPKと開発起動
 
 [APKの生成処理](../../../ui/android/build.ts)と読み込み処理を両形式に対応させ、[Androidのサービス試験](../../../ui/android-test/quickjs-services-e2e.test.ts)を実機とエミュレーターで行います。
 
-- [ ] 開発用APK、`muon build` のdebug APK、`muon pack --type apk` の署名済みrelease APKで、既定の `.js` と `bytecode: true` で生成した `.qbc` の各サービスが起動して応答します。圧縮アセットとネイティブプラグインを使う場合も確認します。
-- [ ] [開発用APKの再利用判定](../../../ui/android/development-cache.ts)にサービスの内容と形式が反映されます。サービスを更新すると新しい結果が返り、画面だけの変更ではAPKを作り直しません。
+- [x] 開発用APK、`muon build` のdebug APK、`muon pack --type apk` の署名済みrelease APKで、既定の `.js` と `bytecode: true` で生成した `.qbc` の各サービスが起動して応答します。圧縮アセットとネイティブプラグインを使う場合も確認します。
+- [x] [開発用APKの再利用判定](../../../ui/android/development-cache.ts)にサービスの内容と形式が反映されます。サービスを更新すると新しい結果が返り、画面だけの変更ではAPKを作り直しません。
+- [ ] Android実機でJSとバイトコードの各サービスを呼び出します。検証時には実機が接続されていませんでした。
 
 ### 段階5　配布物の検証と利用手順
 
-- [ ] Linuxのamd64・armhf・arm64、Windowsのi686・amd64、Androidのarm64-v8a・x86_64で、どのビルド用PCから生成したバイトコードを実行できたか記録します。両形式で同じサービスの起動時間と配布サイズを比較し、開発中の再ビルド時間も記録します。
-- [ ] Playwrightで画面から対象ランタイムごとに呼び出し、型指定の有無、既存の `call()`、キャンセル、参照の解放を確認します。QuickJSでは事前コンパイルの有無を切り替えて同じ操作を確認します。
-- [ ] [サービスガイド](../services.md)、[QuickJSのチュートリアル](../quickjs-service-tutorial.md)、[設定リファレンス](../muon-json-reference.md)、[CLIの説明](../muon-cli-advanced-topics.md)と利用例に設定方法、型指定、名前が重なる場合の呼び方を反映します。
-- [ ] プロジェクト全体の `npm test` を実行し、各段階の完了条件と結果を照合します。実行した環境と未検証の組み合わせを区別して記録します。
+- [x] Linuxのamd64・armhf・arm64、Windowsのi686・amd64、Androidのarm64-v8a・x86_64で、どのビルド用PCから生成したバイトコードを実行できたか記録します。両形式で同じサービスの起動時間と配布サイズを比較し、開発中の再ビルド時間も記録します。
+- [x] Playwrightで画面から対象ランタイムごとに呼び出し、型指定の有無、既存の `call()`、キャンセル、参照の解放を確認します。QuickJSでは事前コンパイルの有無を切り替えて同じ操作を確認します。
+- [x] [サービスガイド](../services.md)、[QuickJSのチュートリアル](../quickjs-service-tutorial.md)、[設定リファレンス](../muon-json-reference.md)、[CLIの説明](../muon-cli-advanced-topics.md)と利用例に設定方法、型指定、名前が重なる場合の呼び方を反映します。
+- [x] プロジェクト全体の `npm test` を実行し、各段階の完了条件と結果を照合します。実行した環境と未検証の組み合わせを区別して記録します。
+
+## 6. 実装と検証の結果
+
+### ビルドとサービスの起動
+
+[専用コンパイラ](../../../builder/src/muon_quickjs_compiler.c)を `muon-ui` のビルド用ツールに加えました。ビルド用PCで動く実行ファイルを選び、Viteの出力を検査した後に、`bytecode: true` を指定したサービスだけを変換します。アプリの配布物にコンパイラは含みません。`muon build` と `muon pack` ではコンパイラを取り除いた状態でも、`--no-quickjs-bytecode` を付けてJSを生成できました。
+
+[`.qbc` のヘッダー](../../../core/common/src/quickjs/muon_quickjs_bytecode.h)には形式、QuickJSのバージョン、データの破損を検出するためのチェックサムを記録しました。実行環境では読み込む前にこれらとファイルサイズを照合します。チェックサムで配布元の信頼性は判断できません。
+
+[画面で取得する参照](../../../core/common/renderer/services.ts)には、検証済みの公開関数を追加してから `Object.freeze()` を適用しました。TypeScriptで型引数を省略したときの型は `MuonServiceHandle` です。サービス固有の関数を型検査するには、この型を拡張して `acquire<T>()` の `T` に指定します。既存のプロパティ、継承した名前、`then`、`toJSON` と重なる公開関数や、キャンセル用のシグナルを渡す呼び出しには `call()` を使います。
+
+### バイトコードを実行した環境
+
+QuickJS `2026-06-04` で、非同期初期化、64ビット整数、Unicode文字列を使う同じモジュールを次の5環境でコンパイルしました。各環境の共通エンジンで5種類の出力をそれぞれ実行し、全25通りで同じ結果を得ました。
+
+| コンパイラと共通エンジンの対象 | 実行方法 | 読み込めた出力 |
+| --- | --- | --- |
+| Linux amd64 | Linux上で直接実行 | 5環境すべて |
+| Linux armhf | QEMU | 5環境すべて |
+| Linux arm64 | QEMU | 5環境すべて |
+| Windows i686 | Wine | 5環境すべて |
+| Windows amd64 | Wine | 5環境すべて |
+
+Android用のネイティブプラグインを使うサービスについても、5環境の出力はLinux amd64で作成したAPK内の `worker.v1.qbc` とバイト単位で一致しました。
+
+このAPKをAndroid 15（API 35）のx86_64エミュレーターに入れ、x86_64で実行した場合と、ARM命令の変換機能でarm64-v8aを実行した場合の両方で、画面からJSとバイトコードの各サービスを呼び出せました。Androidの実機とLinuxのARM実機では確認していません。
+
+### アプリの動作
+
+- Linux amd64では `vite build`、`muon build`、`muon pack` の出力をそれぞれ移動し、元のプロジェクトを参照できない場所から起動しました。各アプリでJSとバイトコードのサービスが同時に応答しました。
+- Linux amd64の `muon run` とViteの開発起動では、QuickJSの事前コンパイルを切り替えてPlaywrightで確認しました。QuickJS、Node.js、C/C++の各サービスで直接呼び出し、`call()` のキャンセル、解放後の `closed` を確認しました。Viteで変換に失敗した後も直前のサービスは動作を続け、修正して再試行できました。
+- Linux amd64とWindows amd64では、npmパッケージから作った独立したプロジェクトで `muon run` とViteの開発起動を確認しました。元のプロジェクトを削除した後もLinux amd64とWindowsのi686・amd64の配布アプリからサービスを呼び出せました。Windowsのテスト用PCでは権限設定が `simple` と `validate` の両方で、直接呼び出し、キャンセルと解放を確認しました。
+- Androidでは開発用APK、debug APK、署名済みrelease APKを起動しました。圧縮した `.qbc` からプラグインを利用でき、`muon build --no-quickjs-bytecode` では両サービスが `.js` になりました。Viteで画面だけを変更するとアプリのプロセスはそのまま動作し、サービスを編集するとAPKを更新して新しい応答を返しました。
+
+### サービスの起動時間とサイズ
+
+Linux amd64で、文字列を返す `echo` 関数を1つ持つサービスを使いました。各形式を交互に実行し、測定を2回行いました。表の時間はそれぞれの測定の中央値です。並行して別のテストも実行していたため、値はこの環境での参考値です。
+
+| 項目 | JS | バイトコード |
+| --- | ---: | ---: |
+| サービスファイルのサイズ（圧縮前） | 32,091バイト | 25,989バイト |
+| サービスの起動（1回目／2回目） | 1.868 ms／1.936 ms | 0.409 ms／0.427 ms |
+| 編集後の再ビルド（1回目／2回目） | 40.71 ms／36.32 ms | 56.36 ms／48.74 ms |
+
+起動時間はファイルをメモリに読み込んだ後、`MuonQuickJsServiceHost::Start` を呼んでからサービスの初期化が完了するまでです。各形式で最初の10回を除き、100回を集計しました。アプリや画面の起動時間は含みません。
+
+再ビルド時間はソースを編集した後に `resolveMuonServices()` を呼び出してから処理が戻るまでです。Viteのバンドルと、有効にした場合は事前コンパイルの時間を含みます。各形式で最初の5回を除き、20回を集計しました。サービスの再起動、画面の更新、AndroidのAPK作成は含みません。
+
+### 全体テストの結果
+
+`npm test` を最後まで実行しました。Cppcheck、共通ホストの試験、CEFのCTest 60件はすべて通りました。Vitestでは1,869件が成功し、104件がスキップされ、Windowsインストーラーのショートカット起動試験がi686とamd64で各1件失敗しました。このため全体の終了コードは1でした。
+
+配布用のWindowsランタイムに実装前のビルドが残っていました。両CPU向けに `npm run build:target --workspace muon-core -- dist Release <target>` を実行し、`<target>` に `windows-i686` と `windows-amd64` を指定して再ビルドしました。失敗した2件が通った後、`npm run test --workspace muon-ui` でUIテスト一式を再実行しました。結果は702件成功、9件スキップ、失敗なしです。
+
+UIの結果を再実行分に置き換えると、Vitest全体で1,871件成功、104件スキップです。この集計に、別途実行した開発用・配布用アプリの試験は加えていません。

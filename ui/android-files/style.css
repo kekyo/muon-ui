@@ -2,14 +2,65 @@
   box-sizing: border-box;
 }
 :root {
+  color-scheme: light dark;
   font:
     13px system-ui,
     sans-serif;
-  color: #182c42;
-  background: #edf2f6;
-  --line: #dce3ea;
-  --accent: #007968;
+  color: var(--text);
+  background: var(--canvas);
+  --canvas: #edf2f6;
+  --text: #182c42;
   --muted: #55697e;
+  --panel: var(--mui-palette-background-paper);
+  --border: #d1dce6;
+  --line: #dce3ea;
+  --field: #f9fbfd;
+  --heading: #f6f8fb;
+  --row-line: #f2f5f8;
+  --row-hover: #f1f7f9;
+  --selected: #def6ef;
+  --file: #778ea2;
+  --folder: #d3830a;
+  --folder-fill: #fff1c6;
+  --accent: #007968;
+  --on-accent: #fff;
+  --accent-hover: #006052;
+  --button-hover: #e4f4f0;
+  --disabled: #718598;
+  --disabled-bg: #dce5ec;
+  --focus: #009883;
+  --drop: #00a990;
+  --error: #9f2b1b;
+  --error-bg: #fff2ef;
+  --preview: #eff4f8;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --canvas: #0e1823;
+    --text: #e5edf5;
+    --muted: #afc1d2;
+    --border: #384e63;
+    --line: #314459;
+    --field: #111e2b;
+    --heading: #203144;
+    --row-line: #253646;
+    --row-hover: #23394b;
+    --selected: #164840;
+    --file: #9cb4ca;
+    --folder: #f6bd5a;
+    --folder-fill: #674821;
+    --accent: var(--mui-palette-success-main);
+    --on-accent: #0d302c;
+    --accent-hover: #8defd4;
+    --button-hover: #204841;
+    --disabled: #859bb0;
+    --disabled-bg: #293c4f;
+    --focus: var(--accent);
+    --drop: var(--accent);
+    --error: var(--mui-palette-error-main);
+    --error-bg: #4c282b;
+    --preview: var(--field);
+  }
 }
 body,
 h1,
@@ -35,7 +86,7 @@ p {
 }
 #root .MuiButton-root:hover {
   color: var(--accent);
-  background: #e4f4f0;
+  background: var(--button-hover);
 }
 #root .MuiButton-root:disabled {
   opacity: 0.35;
@@ -45,7 +96,7 @@ p {
 }
 button:focus-visible,
 input:focus-visible {
-  outline: 2px solid #009883;
+  outline: 2px solid var(--focus);
 }
 header,
 aside,
@@ -139,9 +190,9 @@ section {
   flex-flow: column;
   min-width: 0;
   flex: 1;
-  background: #fff;
+  background: var(--panel);
   border-radius: 10px;
-  border: 1px solid #d1dce6;
+  border: 1px solid var(--border);
   box-shadow: 0 1px 2px #1a384708;
   overflow: hidden;
 }
@@ -151,7 +202,7 @@ section {
   font-size: 20px;
 }
 .toolbar h2 {
-  color: #192e42;
+  color: var(--text);
 }
 .location {
   padding: 0 12px 12px;
@@ -161,10 +212,10 @@ input {
   min-width: 0;
   flex: 1;
   padding: 7px 9px;
-  border: 1px solid #d2dce4;
+  border: 1px solid var(--border);
   border-radius: 6px;
   color: inherit;
-  background: #f9fbfd;
+  background: var(--field);
   font: 13px monospace;
 }
 .grid {
@@ -193,17 +244,17 @@ input {
   position: sticky;
   top: 0;
   z-index: 1;
-  background: #f6f8fb;
+  background: var(--heading);
   color: var(--muted);
   font-size: 12px;
   font-weight: 600;
   border-block: 1px solid var(--line);
 }
 .entry {
-  border-bottom: 1px solid #f2f5f8;
+  border-bottom: 1px solid var(--row-line);
 }
 .entry:hover {
-  background: #f1f7f9;
+  background: var(--row-hover);
 }
 .entry > span:not(.name) {
   color: var(--muted);
@@ -212,12 +263,12 @@ input {
 }
 .name svg {
   font-size: 17px;
-  color: #778ea2;
+  color: var(--file);
   flex: none;
 }
 .name.directory svg {
-  color: #d3830a;
-  fill: #fff1c6;
+  color: var(--folder);
+  fill: var(--folder-fill);
 }
 footer {
   padding: 7px 10px;
@@ -231,8 +282,8 @@ footer {
   color: var(--muted);
 }
 aside {
-  background: #fff2ef;
-  color: #9f2b1b;
+  background: var(--error-bg);
+  color: var(--error);
   padding: 5px 16px;
   overflow-wrap: anywhere;
   justify-content: space-between;
@@ -269,18 +320,18 @@ nav {
 }
 #root nav .MuiButton-root {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   width: 39px;
   height: 39px;
   border-radius: 10px;
   box-shadow: 0 1px 2px #17385222;
 }
 #root nav .MuiButton-root:hover {
-  background: #006052;
+  background: var(--accent-hover);
 }
 #root nav .MuiButton-root:disabled {
-  background: #dce5ec;
-  color: #718598;
+  background: var(--disabled-bg);
+  color: var(--disabled);
   opacity: 1;
 }
 #root nav .MuiButton-root svg {
@@ -293,9 +344,9 @@ footer > span {
   margin-right: auto;
   white-space: nowrap;
 }
-footer .MuiButton-root:last-child:hover {
-  color: #ad3628 !important;
-  background: #fff1ef !important;
+#root footer .MuiButton-root:last-child:hover {
+  color: var(--error);
+  background: var(--error-bg);
 }
 .heading button,
 .toggle {
@@ -334,7 +385,7 @@ footer .MuiButton-root:last-child:hover {
   flex: none;
 }
 .name .toggle svg {
-  color: #516b82;
+  color: var(--muted);
   font-size: 15px;
 }
 .name input {
@@ -346,7 +397,7 @@ footer .MuiButton-root:last-child:hover {
   cursor: pointer;
 }
 .entry.selected {
-  background: #def6ef;
+  background: var(--selected);
   box-shadow: inset 3px 0 var(--accent);
 }
 .entry:focus-visible {
@@ -354,8 +405,8 @@ footer .MuiButton-root:last-child:hover {
   outline-offset: -2px;
 }
 section.drop {
-  border-color: #00a990;
-  box-shadow: 0 0 0 2px #00a99033;
+  border-color: var(--drop);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--drop) 20%, transparent);
 }
 .no-children {
   padding: 7px 15%;
@@ -397,7 +448,7 @@ section.drop {
   margin: 0;
   overflow: auto;
   white-space: pre-wrap;
-  background: #eff4f8;
+  background: var(--preview);
   border-radius: 6px;
   padding: 13px;
   font: 13px/1.6 monospace;

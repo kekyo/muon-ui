@@ -6,6 +6,7 @@
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import Button from "@mui/material/Button";
+import { createTheme, ThemeProvider } from "@mui/material/styles";
 import type {
   AppAction,
   AppState,
@@ -361,4 +362,22 @@ const App = () => {
     </>
   );
 };
-createRoot(document.getElementById("root")!).render(<App />);
+
+const theme = createTheme({
+  cssVariables: true,
+  colorSchemes: {
+    light: true,
+    dark: {
+      palette: {
+        background: { paper: "#182533" },
+        success: { main: "#5ce3bf" },
+        error: { main: "#ffb6aa" },
+      },
+    },
+  },
+});
+createRoot(document.getElementById("root")!).render(
+  <ThemeProvider theme={theme} storageManager={null}>
+    <App />
+  </ThemeProvider>,
+);

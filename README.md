@@ -221,6 +221,12 @@ Under MIT.
 
 ## History
 
+- 0.43.0
+  - The Vite plugin can now launch apps on [Android devices and emulators](./docs/en/android.md#develop-on-a-device-or-emulator) with hot module replacement (HMR). You can run the same app on the desktop and multiple Android devices at once.
+  - In the Vite terminal, enter `d` to [inspect the Android WebView](./docs/en/muon-devtools.md#android) or `f` to [transfer files](./docs/en/android.md#transfer-app-files) between your computer and a debug app's private storage. You can also open Android Files without Vite using `muon files --target android`.
+  - When the Android SDK is available, `muon build --all` and default Vite builds now produce a debug APK alongside desktop apps. Configure [`android.signing`](./docs/en/android.md#sign-a-release-apk) to include a signed release APK in `muon pack --all`.
+  - Pages can now call service methods directly, as in `await handle.echo('Hello')`. In TypeScript, you can specify the handle type with `services.acquire<EchoService>('echo')`.
+  - Set `"bytecode": true` for a QuickJS service in `muon.json` to move compilation from startup to build time. Pass `--no-quickjs-bytecode` to `muon build` or `muon pack` to disable precompilation for that build.
 - 0.42.0
   - Linux deb packages built with `--linux-sandbox=setuid` now include a fix for a race condition that could cause `muon-runtime-helper` to change permissions on the wrong file at startup. Failed runtime updates now leave the previous runtime intact.
   - If you distributed a setuid deb built with Muon 0.10.0 through 0.41.0, rebuild it with Muon 0.42.0 and ask users to update the package. Automatic CEF updates do not replace the bundled `muon-runtime-helper`. [Runtime update guide](./docs/en/cef-download-and-update.md)

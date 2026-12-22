@@ -12,6 +12,37 @@ muon 서비스는 화면을 닫은 후에도 필요한 처리를 계속 수행�
 
 화면에서 텍스트를 저장한 후, 페이지를 다시 열어서 원래의 내용을 다시 읽을 수 있습니다. 이 기능은 [QuickJS로 메모 서비스 만들기](quickjs-service-tutorial.md)을 사용하여 시도할 수 있습니다.
 
+## Web Worker, Service Worker, muon 서비스의 차이
+
+[Web Worker](https://developer.mozilla.org/ko/docs/Web/API/Web_Workers_API)를 사용하면 별도의 스레드에서 계산하는 동안에도 화면을 조작할 수 있습니다. 여기서 Web Worker는 페이지가 만든 전용 워커를 뜻합니다.
+브라우저에 [Service Worker](https://developer.mozilla.org/ko/docs/Web/API/Service_Worker_API)를 등록하면 페이지의 요청을 처리할 수 있습니다.
+muon 서비스는 화면과 별도의 프로세스에서 실행됩니다.
+
+| 방식 | 사용 예 | 시작 시점 | 마지막 페이지를 닫은 후 |
+| --- | --- | --- | --- |
+| Web Worker | 대량의 데이터 집계 | 페이지에서 `new Worker(...)`로 생성할 때 | 워커를 만든 페이지를 닫으면 종료됩니다. |
+| Service Worker | 오프라인에서 캐시로 요청에 응답 | `fetch` 등의 이벤트가 발생할 때 | 등록은 유지됩니다. 워커가 중지되어도 [다음 이벤트가 발생하면 다시 시작됩니다](https://developer.mozilla.org/ko/docs/Web/API/ServiceWorkerGlobalScope). |
+| muon 서비스 | 연결된 기기와 통신 | 페이지에서 `acquire(id)`를 호출하거나 서비스가 자동으로 시작될 때 | 보통 중지되지만 `autostart`가 켜져 있으면 계속 실행됩니다. |
+
+> Android에서는 [포그라운드 서비스 실행 조건](#android-실행-조건)이 적용됩니다.
+
+예를 들어, 작성한 메모를 여러 건씩 묶어 서버에 보낼 수 있는 앱을 생각해 보겠습니다. 화면을 닫은 뒤에도 남은 메모를 하나씩 보내고 같은 PC의 다른 앱에서 새 메모를 받을 수 있도록 하는 방법을 살펴보겠습니다.
+
+### 화면을 닫은 뒤에도 메모 전송하기
+
+Web Worker로 메모를 하나씩 보낼 때 첫 번째 메모를 보내는 도중에 페이지를 닫으면 두 번째 메모는 보낼 수 없습니다.
+
+QuickJS 서비스에 전송을 맡기려면 [`io.http.origins`](#서비스의-파일-http-및-로컬-서버)에서 전송할 대상 서버의 출처를 허용하고 페이지에서 메모를 한꺼번에 서비스로 전달하세요.
+서비스는 [`context.retainWork()`](#참조-및-자동-시작)를 호출한 다음 페이지에 전송 요청을 접수했다고 알립니다. 이때 화면을 닫아도 서비스는 나머지 메모를 계속 보낼 수 있습니다. `autostart`를 켤 필요는 없습니다.
+전송이 끝나면 성공 여부와 관계없이 `context.retainWork()`가 반환한 함수를 호출하세요.
+
+### 같은 PC의 다른 앱에서 메모 받기
+
+Service Worker의 [`fetch` 이벤트](https://developer.mozilla.org/en-US/docs/Web/API/ServiceWorkerGlobalScope/fetch_event)는 브라우저가 보낸 요청을 처리합니다. 다른 앱에서 직접 보낸 HTTP 요청은 이 이벤트를 발생시키지 않습니다.
+
+muon 서비스에서 `autostart`를 켜고 `io.server.listen` 권한을 부여하세요. 서비스 시작 시 [`context.server.listen()`](#서비스의-파일-http-및-로컬-서버)으로 `127.0.0.1`에 포트를 열면 화면을 닫은 뒤에도 다른 앱의 연결을 받을 수 있습니다.
+예를 들어 `POST` 요청의 본문을 새 메모로 가져올 수 있습니다.
+
 ## 첫 TypeScript 서비스
 
 기존의 muon 앱에 SDK를 추가합니다. QuickJS 및 Node.js 서비스를 빌드하기 위해서는 Vite 8 이상이 필요합니다.

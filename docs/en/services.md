@@ -14,6 +14,37 @@ A generation lasts from service startup through shutdown. Enabling autostart kee
 
 To save text from a page and read it back after a reload, follow [Build a QuickJS note service](quickjs-service-tutorial.md).
 
+## Choosing between a Web Worker, a Service Worker, and a Muon service
+
+A [Web Worker](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Using_web_workers) runs calculations on a separate thread so the UI stays responsive. Here, Web Worker means a dedicated worker created by a page.
+A [Service Worker](https://developer.mozilla.org/en-US/docs/Web/API/Service_Worker_API) registered with the browser can handle requests from pages.
+A Muon service runs in a separate process from the UI.
+
+| Option | Example use | What starts it | After the last page closes |
+| --- | --- | --- | --- |
+| Web Worker | Aggregate a large dataset | The page calls `new Worker(...)` | Stops when the page that created it closes |
+| Service Worker | Serve cached responses offline | An event such as `fetch` | The registration persists. If the worker stops, [the next event restarts it](https://developer.mozilla.org/en-US/docs/Web/API/ServiceWorkerGlobalScope). |
+| Muon service | Communicate with a connected device | A page calls `acquire(id)` or the service starts automatically | Normally stops. Keeps running if `autostart` is enabled. |
+
+> On Android, [foreground service requirements](#android-requirements) apply.
+
+For example, consider an app that lets you write notes and send them to a server in batches. The next two sections show how the app can keep working after you close the window, sending the remaining notes one at a time and accepting new notes from other apps on the same computer.
+
+### Keep sending notes after the window closes
+
+Suppose a Web Worker sends notes one at a time. If you close the page while it sends the first note, it cannot start sending the second.
+
+To hand the job to a QuickJS service, allow the destination in [`io.http.origins`](#service-files-outgoing-requests-and-local-listeners) and pass the whole batch of notes to the service.
+Have the service call [`context.retainWork()`](#references-and-autostart) before it tells the page it has accepted the batch. You can then close the window while the service sends the remaining notes, even with `autostart` off.
+Call the function returned by `context.retainWork()` when the job finishes, whether it succeeds or fails.
+
+### Receive notes from another app on the same computer
+
+A Service Worker's [`fetch` event](https://developer.mozilla.org/en-US/docs/Web/API/ServiceWorkerGlobalScope/fetch_event) handles requests made by the browser. An HTTP request sent directly by another app does not trigger that event.
+
+Enable `autostart` and grant `io.server.listen` to a Muon service. At startup, use [`context.server.listen()`](#service-files-outgoing-requests-and-local-listeners) to open a port on `127.0.0.1`. The service can then accept connections after the window closes.
+For example, the handler can use the body of a `POST` request as a new note.
+
 ## Your first TS service
 
 Add the SDK to an existing Muon application. Building QuickJS and Node.js services requires Vite 8 or later.

@@ -12,6 +12,37 @@ muonのサービスは画面を閉じた後も必要な処理を続けるため�
 
 画面から文字を保存し、ページを開き直して読み戻す例を、[QuickJSでメモサービスを作る](quickjs-service-tutorial.md)で試せます。
 
+## Web Worker・Service Worker・muonサービスの使い分け
+
+[Web Worker](https://developer.mozilla.org/ja/docs/Web/API/Web_Workers_API/Using_web_workers) を使うと、画面の操作を妨げずに別のスレッドで計算できます。ここでいう Web Worker はページが作る専用ワーカーです。
+[Service Worker](https://developer.mozilla.org/ja/docs/Web/API/Service_Worker_API) をブラウザーに登録すると、ページからのリクエストを処理できます。
+muonサービスは画面とは別のプロセスで動きます。
+
+| 仕組み | 用途の例 | 起動のきっかけ | 最後のページを閉じた後 |
+| --- | --- | --- | --- |
+| Web Worker | 大量のデータを集計する | ページが `new Worker(...)` で作成 | 作成元のページとともに終了する |
+| Service Worker | オフライン時にキャッシュから応答する | `fetch` などのイベント | 登録は残る。ワーカーが停止しても[次のイベントで再起動する](https://developer.mozilla.org/ja/docs/Web/API/ServiceWorkerGlobalScope) |
+| muonサービス | 接続した機器と通信する | ページからの `acquire(id)` または自動起動 | 通常は停止する。`autostart` が有効なら動き続ける |
+
+> Androidでは[フォアグラウンドサービスの実行条件](#androidでの動作条件)が適用されます。
+
+例えば、作成したメモをまとめてサーバーに送れるアプリを考えます。画面を閉じた後も、残りのメモを順に送信し、同じPCの別のアプリから新しいメモを受け取れるようにします:
+
+### 画面を閉じてもメモの送信を続ける
+
+Web Worker でメモを1件ずつ送る場合、1件目の送信中にページを閉じると2件目に進めません。
+
+QuickJSサービスに送信を任せるには、[`io.http.origins`](#サービスのファイルhttpローカルサーバー) で送信先を許可し、画面からメモをまとめて渡してください。
+サービスは [`context.retainWork()`](#参照と自動起動) を呼んでから、送信を引き受けたことを画面に知らせます。その後に画面を閉じても、サービスは残りのメモを送れます。`autostart` は不要です。
+送信の成否にかかわらず、最後に `context.retainWork()` が返した関数を呼んでください。
+
+### 同じPCの別のアプリからメモを受け取る
+
+Service Worker の [`fetch` イベント](https://developer.mozilla.org/ja/docs/Web/API/ServiceWorkerGlobalScope/fetch_event) はブラウザーが発行したリクエストを扱います。別のアプリが直接送ったHTTPリクエストはこのイベントには届きません。
+
+muonサービスで `autostart` を有効にし、`io.server.listen` を許可します。起動時に [`context.server.listen()`](#サービスのファイルhttpローカルサーバー) で `127.0.0.1` のポートを開くと、画面を閉じた後も別のアプリからの接続を待ち受けられます。
+例えば、`POST` リクエストの本文を新しいメモとして取り込めます。
+
 ## 最初のTSサービス
 
 既存のmuonアプリにSDKを追加します。QuickJS・Node.jsサービスのビルドにはVite 8以降が必要です。

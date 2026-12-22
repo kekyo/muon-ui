@@ -28,9 +28,11 @@ npm install -D muon-plugin-sdk
 }
 ```
 
+既定ではサービスを起動するときにJSをコンパイルします。ビルド時にコンパイルする場合は、`note` の `entry` と同じ階層に `"bytecode": true` を追加してください。開発中から[バイトコードでの起動](services.md#quickjsサービスを事前コンパイルする)を試せます。
+
 ## 読み書きするメソッドを作る
 
-`services/note/interface.ts` に、画面とサービスで共有するメソッドを宣言します。`load` は文字列を返し、`save` は文字列を1つ受け取ります。`save` の戻り値は `void` です。画面側では `Promise<void>` を `await` して保存の完了を待てます。
+`services/note/interface.ts` に、サービスが公開するメソッドを宣言します。`load` は文字列を返し、`save` は文字列を1つ受け取ります。`save` の戻り値は `void` です。画面側では `Promise<void>` を `await` して保存の完了を待てます。
 
 ```ts
 import { defineServiceInterface } from 'muon-plugin-sdk/services';
@@ -92,12 +94,15 @@ export default defineService({
 </html>
 ```
 
-`src/note-page.ts` を作成します。ボタンを押すたびにサービスを取得し、`finally` で解放します。`bindServiceClient` に共有の宣言を渡すと、`await note.call('load', [])` の結果の型は `string` です。
+`src/note-page.ts` を作成します。画面側の `NoteService` は、先ほど宣言した `load` と `save` に合わせた型です。ボタンを押すたびにサービスを取得し、`finally` で解放します。
 
 ```ts
 import type {} from 'muon-ui';
-import { bindServiceClient } from 'muon-plugin-sdk/services';
-import { noteInterface } from '../services/note/interface.ts';
+
+interface NoteService extends MuonServiceHandle {
+  load(): Promise<string>;
+  save(text: string): Promise<void>;
+}
 
 const services = window.muon.services;
 if (!services) throw new Error('Service access is not enabled');
@@ -109,18 +114,17 @@ for (const button of panel.querySelectorAll('button')) {
   button.onclick = async () => {
     panel.disabled = true;
     try {
-      const handle = await services.acquire('note');
+      const note = await services.acquire<NoteService>('note');
       try {
-        const note = bindServiceClient(noteInterface, handle);
         if (button.value === 'save') {
-          await note.call('save', [text.value]);
+          await note.save(text.value);
           status.value = 'Saved';
         } else {
-          text.value = await note.call('load', []);
+          text.value = await note.load();
           status.value = 'Loaded';
         }
       } finally {
-        await handle.release();
+        await note.release();
       }
     } catch (error) {
       status.value = String(error);
@@ -130,6 +134,10 @@ for (const button of panel.querySelectorAll('button')) {
   };
 }
 ```
+
+型を指定せずに `const note = await services.acquire('note')` と書く場合は、`await note.call('load', [])` で読み込めます。`call` や `release` と同名のメソッドを使う場合も、[名前を指定して呼び出してください](services.md#公開メソッドを直接呼び出す)。
+
+型引数と実際のメソッドが一致するかは、アプリの開発者が確認してください。画面で `noteInterface` を共有して実行時に照合する場合は、SDKの [`bindServiceClient()`](services.md#メソッドコールバックイベント) を使えます。
 
 ## 保存したメモを確かめる
 

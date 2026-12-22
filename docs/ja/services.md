@@ -62,7 +62,7 @@ npx muon build --target linux-amd64
 
 Windows向けは`windows-amd64`または`windows-i686`、Android向けは`android`を指定し、Androidでは生成APKをインストールします。CEFの開発中は`npx muon run`または`npx vite`から同じサービス定義を実行できます。Viteではサービスの変更も反映します。詳しくは[開発中の起動と更新](#開発中の起動と更新)を参照してください。
 
-画面では参照を取得してから呼び出し、使い終わったら解放します。
+画面では `acquire()` でサービスの参照を取得し、使い終わったら `release()` で解放します。次の例は型引数を省略して公開メソッドを名前で呼び出す書き方です。
 
 ```ts
 const services = window.muon.services;
@@ -77,6 +77,42 @@ try {
 ```
 
 `validate`モードでは、通常のプラグイン権限設定に従って呼び出し元へ`muon.services.*`を許可し、`muon:services`から`acquire`などをimportします。サービスの定義と、画面に与える操作権限は別の設定です。
+
+## 公開メソッドを直接呼び出す
+
+`handle.echo('Hello')` と書くと、上の例の `handle.call('echo', ['Hello'])` と同じ結果を受け取れます。QuickJS、Node.js、C/C++のどのサービスでも、公開したメソッドをこの形で呼び出せます。
+
+TypeScriptではアプリ側で `MuonServiceHandle` を拡張し、引数と戻り値を宣言してください。`acquire<T>()` に型を指定すると、取得結果は `Promise<T>` です。
+
+```ts
+import type {} from 'muon-ui';
+
+interface EchoService extends MuonServiceHandle {
+  echo(text: string): Promise<string>;
+}
+
+const services = window.muon.services;
+if (!services) throw new Error('Service access is not enabled');
+
+const echo = await services.acquire<EchoService>('echo');
+try {
+  console.log(await echo.echo('Hello'));
+} finally {
+  await echo.release();
+}
+```
+
+同じ画面で `services.acquire('echo')` も使えます。型引数を省略したときの既定の型は `MuonServiceHandle` です。取得済みの参照に `const echo = handle as EchoService` と型を付けても、参照は増えません。`muon:services` からインポートする `acquire` でも型引数を指定できます。
+
+サービスIDに対応する型と実際のメソッドが一致するかは、アプリの開発者が確認してください。型引数は実行時の照合には使いません。画面とサービスで宣言を共有して照合する方法は、[メソッド、コールバック、イベント](#メソッドコールバックイベント)を参照してください。
+
+直接呼び出すときは引数を順番に渡します。配列を1つ渡す `handle.sum([1, 2])` は `handle.call('sum', [[1, 2]])` と同じです。引数のない `handle.reset()` は `handle.call('reset', [])` に対応します。
+
+次の場合は `call()` を使ってください。
+
+- `id`、`generation`、`interface`、`call`、`subscribe`、`release` や、`toString` などの継承した名前と重なる場合。例えば、サービスが公開した `release` は `await handle.call('release', [])` で呼び出せます。`handle.release()` は参照を解放します。
+- `then` と `toJSON` を呼び出す場合。参照の取得時やJSONへの変換時に、自動的に呼び出されるのを防ぐためです。
+- 呼び出しをキャンセルできるようにする場合。`await handle.call('echo', ['Hello'], { signal })` のように指定します。
 
 ## QuickJSサービスをnpmプロジェクトにする
 
@@ -106,6 +142,36 @@ npm test
 ```
 
 `tsconfig.json` の `compilerOptions` には `"strict": true`、`"lib": ["ES2022"]`、`"types": ["muon-plugin-sdk/service-globals"]` を指定します。サービスの型は `muon-plugin-sdk/services` からインポートできます。ビルダーはサービスが使うnpm依存をプロジェクトから解決してJSにまとめます。QuickJSには、JSだけで動く依存を選んでください。Node.jsの組み込みモジュールやネイティブアドオンを必要とする依存を取り込むと、ビルド時に診断が出ます。
+
+## QuickJSサービスを事前コンパイルする
+
+既定では、QuickJSはサービスを起動するときにJSをコンパイルします。起動時のコンパイルを省くには、対象のサービスに `"bytecode": true` を指定してください。
+
+```json
+{
+  "services": {
+    "worker": {
+      "runtime": "quickjs",
+      "project": "./services/worker",
+      "entry": "src/service.ts",
+      "bytecode": true
+    }
+  }
+}
+```
+
+`project` を省いて `entry` だけを指定する場合も同じ設定を使えます。muonはViteで依存パッケージを含むJSを生成し、同梱のコンパイラでバイトコードに変換します。サービス側のnpmスクリプトやViteプラグインの追加は不要です。
+
+設定は `muon build`、`muon pack`、muonプラグインを使う `vite build` と、開発中の `muon run`、`vite dev` に共通です。省略時と `false` のときはJSを使います。ビルドごとに一括で事前コンパイルを止めるには、[CLIのオプション](muon-cli-advanced-topics.md#配布用ビルド)を使ってください。
+
+| 配布先 | JS（既定） | バイトコード |
+| --- | --- | --- |
+| デスクトップ | `services/quickjs/<id>.mjs` | `services/quickjs/<id>.qbc` |
+| AndroidのAPK内 | `assets/muon/services/<id>.js` | `assets/muon/services/<id>.qbc` |
+
+サービスごとに配布するファイルはどちらか一方です。事前コンパイルに失敗した場合はビルドが止まります。エラーに表示されたサービスIDと原因を確認してください。
+
+[QuickJSのバイトコードはバージョンに依存し、実行前に安全性を検証する仕組みがありません](https://bellard.org/quickjs/quickjs.html)。信頼できるビルドで作成したファイルを、同じビルドのランタイムと一緒に配布してください。形式やバージョンが合わずに起動できない場合は、アプリをビルドし直してください。
 
 ## 起動と終了の理由を受け取る
 
@@ -430,7 +496,7 @@ console.log(fromByteArray(bytes)); // AID/
 
 ファイルを読む例、HTTP要求を送る例、HTTPとWebSocketで応答する例は、[サービスのファイル、HTTP、ローカルサーバー](#サービスのファイルhttpローカルサーバー)にあります。
 
-現在の上限は、JSバンドル8 MiB、JSヒープ64 MiB、スタック1 MiB、1回のJS実行2秒、起動・停止各10秒です。非同期I/Oの待ち時間と、CPUを占有するJS実行時間は区別します。上限超過や実行エラーはサービスの失敗として報告します。nativeコードの停止不能やプロセスの異常終了は、同じプロセスで動く他サービスにも影響します。
+JSバンドルとバイトコードのサイズ上限はそれぞれ8 MiBです。実行時の上限は、JSヒープ64 MiB、スタック1 MiB、1回のJS実行2秒、起動・停止各10秒です。非同期I/Oの待ち時間と、CPUを占有するJS実行時間は区別します。上限超過や実行エラーはサービスの失敗として報告します。nativeコードの停止不能やプロセスの異常終了は、同じプロセスで動く他サービスにも影響します。
 
 ## 開発中の起動と更新
 

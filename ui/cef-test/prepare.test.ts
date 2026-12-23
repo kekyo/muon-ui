@@ -2195,6 +2195,7 @@ lastCatalogUpdateUnix=0
     "both-failed",
     "source-changed",
     "cancel",
+    "cancel-refresh",
     "concurrent",
     "interrupted",
     "retain",
@@ -2304,8 +2305,9 @@ async function run() {
       await fetch(new URL("/resume", url));
       results.push(await receive("2"));
     } else if (op.startsWith("cancel ")) {
-      socket.write("2 prepare " + op.slice(7) + "\\n");
-      const state = await receive("0");
+      socket.write("2 " + op.slice(7) + "\\n");
+      await fetch(new URL("/started", process.env.MUON_CEF_CATALOG_URL));
+      const state = await call("get");
       results.push(await call("cancel " + state.operationId));
     } else if (op.startsWith("await ")) {
       let state = await call("get");
@@ -2345,10 +2347,16 @@ run().catch(e => {console.error(e); process.exitCode=1; socket.destroy()});
         await runAt(stateHome, ...commands);
       const current = async () =>
         await readFile(join(runtime, "libcef.so"), "utf8");
-      if (scenario === "paused-download" || scenario === "shared-download") {
+      if (
+        scenario === "paused-download" ||
+        scenario === "shared-download" ||
+        scenario === "cancel" ||
+        scenario === "cancel-refresh"
+      ) {
         const data = await readFile(next.archivePath);
         const index = await readFile(fixture.catalogPath);
         let downloads = 0;
+        let pauseCatalog = false;
         let notifyStarted!: () => void;
         let resumeDownload!: () => void;
         const started = new Promise<void>((resolve) => {
@@ -2358,8 +2366,15 @@ run().catch(e => {console.error(e); process.exitCode=1; socket.destroy()});
           resumeDownload = resolve;
         });
         const server = createServer((request, response) => {
-          if (request.url === "/catalog") response.end(index);
+          if (request.url === "/catalog" && pauseCatalog) {
+            notifyStarted();
+            void resume.then(() => response.end(index));
+          } else if (request.url === "/catalog") response.end(index);
           else if (request.url === "/" + next.fileName) {
+            if (scenario === "cancel-refresh") {
+              response.end(data);
+              return;
+            }
             if (++downloads > 1) resumeDownload();
             notifyStarted();
             void resume.then(() => response.end(data));
@@ -2382,6 +2397,24 @@ run().catch(e => {console.error(e); process.exitCode=1; socket.destroy()});
             throw new Error("No server address");
           catalog = `http://127.0.0.1:${address.port}/catalog`;
           const [offered] = await run("check");
+          if (scenario === "cancel" || scenario === "cancel-refresh") {
+            const prepare = "prepare " + offered.candidate.id;
+            if (scenario === "cancel-refresh") {
+              expect((await run(prepare))[0].phase).toBe("ready");
+              pauseCatalog = true;
+            }
+            expect(
+              await run("cancel " + (pauseCatalog ? "check" : prepare)),
+            ).toEqual([true]);
+            resumeDownload();
+            expect((await run("get"))[0]).toMatchObject({
+              phase: pauseCatalog ? "ready" : "cancelled",
+              candidate: { id: offered.candidate.id },
+            });
+            expect((await run(prepare))[0].phase).toBe("ready");
+            expect(await current()).toBe("cef library\n");
+            return;
+          }
           if (scenario === "shared-download") {
             const other = await createTemporaryDirectory("muon-second-app-");
             const [second] = await runAt(other, "check");
@@ -2457,15 +2490,17 @@ run().catch(e => {console.error(e); process.exitCode=1; socket.destroy()});
         candidate: { version: "fake-cef.2", sizeBytes: next.size },
       });
       const id = state.candidate.id;
-      if (scenario === "cancel") {
-        expect((await run("cancel " + id))[0]).toBe(true);
-        expect((await run("get"))[0]).toMatchObject({ phase: "cancelled" });
-      }
       if (scenario === "retain")
         expect((await run("check"))[0].candidate.id).toBe(id);
       if (scenario === "interrupted" || scenario === "interrupted-interval") {
         const file = join(updateRoot, "state.json");
         const record = JSON.parse(await readFile(file, "utf8"));
+        // Simulate interruption between creating a lock directory and
+        // recording its owner. Neither the app nor its cache has a live owner.
+        await mkdir(join(updateRoot, "lock"), { recursive: true });
+        await mkdir(join(fixture.cacheDir, "cef-locks", next.sha1), {
+          recursive: true,
+        });
         await writeFile(
           file,
           JSON.stringify({

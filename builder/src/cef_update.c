@@ -49,7 +49,7 @@ struct MuonUpdate {
   MuonLauncherConfig settings;
   yyjson_mut_doc *doc;
   yyjson_mut_val *data;
-  Endpoint lease, parent, child, events;
+  Endpoint lease, guard, parent, child, events;
   int portable, exclusive, trial, started, retry, blocked;
   unsigned long long launch_refresh;
   int request;
@@ -471,15 +471,70 @@ static int outcome(MuonUpdate *u, const char *status) {
   return save(u);
 }
 
-static int lease(MuonUpdate *u, int exclusive) {
+static Endpoint open_lock_file(const char *file) {
+  Endpoint handle = CLOSED;
+#ifdef _WIN32
+  muon_windows_path path = {0};
+  if (!muon_windows_io_path(file, MUON_WINDOWS_PATH_FILE, &path)) {
+    handle = CreateFileW(path.value, GENERIC_READ | GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (handle == INVALID_HANDLE_VALUE) handle = CLOSED;
+    muon_windows_path_destroy(&path);
+  }
+#else
+  handle = open(file, O_RDWR | O_CREAT, 0600);
+#endif
+  return handle;
+}
+
+static int lock_file(Endpoint handle, int exclusive, int wait) {
 #ifdef _WIN32
   OVERLAPPED offset = {0};
-  return LockFileEx(u->lease, exclusive
-          ? LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY : 0,
-          0, 1, 0, &offset) ? 0 : -1;
+  DWORD flags = (exclusive ? LOCKFILE_EXCLUSIVE_LOCK : 0) |
+                (wait ? 0 : LOCKFILE_FAIL_IMMEDIATELY);
+  return LockFileEx(handle, flags, 0, 1, 0, &offset) ? 0 : -1;
 #else
-  return flock(u->lease, exclusive ? LOCK_EX | LOCK_NB : LOCK_SH);
+  int result;
+  do {
+    result = flock(handle, (exclusive ? LOCK_EX : LOCK_SH) | (wait ? 0 : LOCK_NB));
+  } while (result && errno == EINTR);
+  return result;
 #endif
+}
+
+static int lease(MuonUpdate *u, int exclusive) {
+  return lock_file(u->lease, exclusive, !exclusive);
+}
+
+// A worker can be terminated at any instruction. The OS owns the lock
+// lifetime, so neither the cache nor the app can retain an ownerless lock.
+static void unlock_update(MuonUpdate *u) {
+  close_endpoint(u->guard);
+  u->guard = CLOSED;
+}
+
+static int lock_update(MuonUpdate *u, const char *file,
+                       MuonPrepareProgressCallback waiting) {
+  u->guard = open_lock_file(file);
+  if (u->guard == CLOSED) return -1;
+#ifndef _WIN32
+  if (fcntl(u->guard, F_SETFD, FD_CLOEXEC) < 0) {
+    unlock_update(u);
+    return -1;
+  }
+#endif
+  if (waiting) {
+    if (!lock_file(u->guard, 1, 0)) return 0;
+    muon_report_progress(waiting, u, MUON_PREPARE_PROGRESS_PHASE_DOWNLOADING,
+                         "Waiting for CEF cache...", 0, 0, 0);
+  }
+  if (!lock_file(u->guard, 1, 1)) return 0;
+  unlock_update(u);
+  return -1;
+}
+
+static int lock_state(MuonUpdate *u) {
+  return lock_update(u, u->lock, NULL);
 }
 
 static void release(MuonUpdate *u) {
@@ -495,7 +550,7 @@ MuonUpdate *muon_update_open(const char *runtime, const char *cache,
                              const char *app, int portable) {
   MuonUpdate *u = calloc(1, sizeof(*u));
   if (!u) return NULL;
-  u->parent = u->child = u->events = u->lease = CLOSED;
+  u->parent = u->child = u->events = u->lease = u->guard = CLOSED;
   u->portable = portable;
   u->runtime = runtime;
   u->app = app;
@@ -506,7 +561,7 @@ MuonUpdate *muon_update_open(const char *runtime, const char *cache,
       muon_launcher_get_embedded_string("cefUpdateMode", &u->default_mode)) goto fail;
   if (!u->default_mode) u->default_mode = muon_duplicate_string("auto");
   u->cache = cache && *cache ? muon_duplicate_string(cache) : muon_default_cache_dir();
-  u->lock = muon_path_join(u->root, "lock");
+  u->lock = muon_path_join(u->root, "state.lock");
   u->state = muon_path_join(u->root, "state.json");
   u->payload = muon_path_join(u->root, "payload");
   u->backup = muon_path_join(u->root, "previous");
@@ -515,17 +570,7 @@ MuonUpdate *muon_update_open(const char *runtime, const char *cache,
       !u->cache || !muon_launcher_valid_update_mode(u->default_mode)) goto fail;
   char *file = muon_path_join(u->root, "in-use");
   if (!file) goto fail;
-#ifdef _WIN32
-  muon_windows_path path = {0};
-  if (!muon_windows_io_path(file, MUON_WINDOWS_PATH_FILE, &path)) {
-    u->lease = CreateFileW(path.value, GENERIC_READ | GENERIC_WRITE,
-        FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (u->lease == INVALID_HANDLE_VALUE) u->lease = CLOSED;
-    muon_windows_path_destroy(&path);
-  }
-#else
-  u->lease = open(file, O_RDWR | O_CREAT, 0600);
-#endif
+  u->lease = open_lock_file(file);
   free(file);
   if (u->lease == CLOSED) goto fail;
   u->exclusive = !lease(u, 1);
@@ -551,7 +596,7 @@ static int restore_prepared_phase(MuonUpdate *u) {
 
 int muon_update_begin(MuonUpdate *u, int allow_activation) {
   u->retry = !allow_activation;
-  if (muon_acquire_lock(u->lock)) return -1;
+  if (lock_state(u)) return -1;
   int result = reload(u);
   if (!result && u->exclusive && get(u, "operationId")) {
     // No previous launcher can own this transfer once the lease is exclusive.
@@ -576,7 +621,7 @@ int muon_update_begin(MuonUpdate *u, int allow_activation) {
     u->exclusive = 0;
     if (lease(u, 0)) result = -1;
   }
-  muon_release_lock(u->lock);
+  unlock_update(u);
   return result;
 }
 
@@ -597,20 +642,20 @@ int muon_update_finish(MuonUpdate *u, int code) {
   if (!u) return 0;
   int deferred = code == 0 || code == 88;
   if (u->retry && !u->started && !deferred) {
-    if (muon_acquire_lock(u->lock)) return -1;
+    if (lock_state(u)) return -1;
     yyjson_mut_val *last = yyjson_mut_obj_get(u->data, "lastActivation");
     int failed = !last || !yyjson_mut_obj_put(last, yyjson_mut_str(u->doc, "status"),
         yyjson_mut_str(u->doc, "failed")) || save(u);
-    muon_release_lock(u->lock);
+    unlock_update(u);
     muon_print_error("Neither the updated nor the previous CEF started successfully.\n");
     return failed ? -1 : 0;
   }
   if (!u->trial) return 0;
-  if (muon_acquire_lock(u->lock)) return -1;
+  if (lock_state(u)) return -1;
   if (deferred && defer_activation(u)) deferred = 0;
   int failed = rollback(u);
   if (!failed && !deferred) failed = outcome(u, "rolled-back");
-  muon_release_lock(u->lock);
+  unlock_update(u);
   return failed ? -1 : !deferred;
 }
 
@@ -805,23 +850,24 @@ static int run_worker(MuonUpdate *u) {
   // second application can reuse an archive after its first reader has
   // verified and unpacked it. Never hold the application lock while waiting.
   const char *key = check ? "catalog" : get(u, "sha1");
-  char *cache_lock = key && (check || (strlen(key) == 40 &&
+  char *directory = muon_path_join(u->cache, "cef-lock-files");
+  char *cache_lock = directory && key && (check || (strlen(key) == 40 &&
       strspn(key, "0123456789abcdefABCDEF") == 40))
-      ? muon_path_join3(u->cache, "cef-locks", key) : NULL;
+      ? muon_path_join(directory, key) : NULL;
   const char *error = "integrity";
   if (cache_lock) {
-    if (muon_acquire_lock_with_progress(cache_lock, progress, u,
-          MUON_PREPARE_PROGRESS_PHASE_DOWNLOADING, "Waiting for CEF cache...")) {
+    if (muon_ensure_directory(directory) || lock_update(u, cache_lock, progress)) {
       error = errno == ENOSPC ? "disk-full" : "worker";
     } else {
       error = check ? check_catalog(u, &artifact)
                     : prepare_candidate(u, &artifact, digest);
-      muon_release_lock(cache_lock);
+      unlock_update(u);
     }
     free(cache_lock);
   }
+  free(directory);
   int result = -1;
-  if (muon_acquire_lock(u->lock)) goto done;
+  if (lock_state(u)) goto done;
   if (reload(u) || !equal(id, get(u, "operationId"))) goto unlock;
   set(u, "operationId", NULL);
   const int retained = check && restore_prepared_phase(u);
@@ -855,7 +901,7 @@ static int run_worker(MuonUpdate *u) {
   }
   result = save(u);
 unlock:
-  muon_release_lock(u->lock);
+  unlock_update(u);
 done:
   free(id);
   muon_prepare_free_cef_artifact(&artifact);
@@ -998,6 +1044,8 @@ static int spawn_worker(MuonUpdate *u) {
     close(u->parent);
     close(u->events);
     close(u->lease);
+    // The child must open its own state lock after the parent publishes.
+    unlock_update(u);
     u->events = writer;
     _exit(run_worker(u) ? 1 : 0);
   }
@@ -1012,12 +1060,13 @@ static int spawn_worker(MuonUpdate *u) {
   return 0;
 }
 
-static void finish_operation(MuonUpdate *u, int cancel) {
+static int finish_operation(MuonUpdate *u, int cancel) {
+  int cancelled = 0;
   int request = u->request;
   u->request = 0;
   char *id = muon_duplicate_string(get(u, "operationId"));
   reap(u, cancel);
-  if (!muon_acquire_lock(u->lock)) {
+  if (!lock_state(u)) {
     if (!reload(u) && equal(id, get(u, "operationId"))) {
       if (!restore_prepared_phase(u))
         set(u, "phase", cancel ? "cancelled" : "failed");
@@ -1026,15 +1075,16 @@ static void finish_operation(MuonUpdate *u, int cancel) {
         set(u, "error", "worker");
         count(u, "retryAfter", time(NULL) + 3600);
       }
-      save(u);
+      if (!save(u)) cancelled = cancel;
     }
-    muon_release_lock(u->lock);
+    unlock_update(u);
   }
   free(id);
   if (request) reply(u, request, NULL);
   for (size_t i = 0; i < u->waiters; ++i) reply(u, u->waiting[i], NULL);
   u->waiters = 0;
   reply(u, 0, NULL);
+  return cancelled;
 }
 
 static int start_operation(MuonUpdate *u, int request, const char *id) {
@@ -1043,7 +1093,7 @@ static int start_operation(MuonUpdate *u, int request, const char *id) {
     u->waiting[u->waiters++] = request;
     return 0;
   }
-  if (u->worker || muon_acquire_lock(u->lock)) return -1;
+  if (u->worker || lock_state(u)) return -1;
   int result = -1;
   if (reload(u) || get(u, "operationId") ||
       (id && !equal(field(candidate(u), "id"), id))) goto done;
@@ -1069,7 +1119,7 @@ static int start_operation(MuonUpdate *u, int request, const char *id) {
   reply(u, 0, NULL);
   result = 0;
 done:
-  muon_release_lock(u->lock);
+  unlock_update(u);
   return result;
 }
 
@@ -1116,7 +1166,7 @@ static int started(MuonUpdate *u, char *version) {
   *hash++ = '\0';
   if (!equal(hash, u->ref.api_hash)) return -1;
   if (u->trial) {
-    if (!equal(version, field(candidate(u), "version")) || muon_acquire_lock(u->lock))
+    if (!equal(version, field(candidate(u), "version")) || lock_state(u))
       return -1;
     int result = outcome(u, "applied");
     if (!result) {
@@ -1126,7 +1176,7 @@ static int started(MuonUpdate *u, char *version) {
       u->exclusive = 0;
       result = lease(u, 0);
     }
-    muon_release_lock(u->lock);
+    unlock_update(u);
     if (result) return -1;
   }
   u->started = 1;
@@ -1194,7 +1244,7 @@ done:
 }
 
 static void settings_request(MuonUpdate *u, int request, const char *patch) {
-  if (muon_acquire_lock(u->lock)) {
+  if (lock_state(u)) {
     reply(u, request, "null");
     return;
   }
@@ -1215,7 +1265,7 @@ static void settings_request(MuonUpdate *u, int request, const char *patch) {
   if (!result && patch) result = reload(u);
   if (!result) result = save(u);
   if (result) reload(u);
-  muon_release_lock(u->lock);
+  unlock_update(u);
   if (!result && changed && u->worker) finish_operation(u, 1);
   reply(u, request, result ? "null" : "true");
   if (!result && patch) {
@@ -1246,7 +1296,7 @@ static void handle_request(MuonUpdate *u, char *line) {
     }
   } else if (equal(action, "schedule") && arg) {
     if (u->worker) { reply(u, request, "false"); return; }
-    if (muon_acquire_lock(u->lock)) { reply(u, request, "null"); return; }
+    if (lock_state(u)) { reply(u, request, "null"); return; }
     int result = 0;
     if (reload(u)) result = -1;
     else if (phase(u, "ready") && equal(arg, field(candidate(u), "id"))) {
@@ -1254,13 +1304,17 @@ static void handle_request(MuonUpdate *u, char *line) {
       result = save(u) ? -1 : 1;
       if (result < 0) set(u, "phase", "ready");
     }
-    muon_release_lock(u->lock);
+    unlock_update(u);
     reply(u, request, result < 0 ? "null" : result ? "true" : "false");
     if (result == 1) reply(u, 0, NULL);
   } else if (equal(action, "cancel")) {
     int matches = u->worker && equal(arg, get(u, "operationId"));
-    if (matches) finish_operation(u, 1);
-    reply(u, request, matches && phase(u, "cancelled") ? "true" : "false");
+    int cancelled = matches && finish_operation(u, 1);
+    if (cancelled && !equal(mode(u), "manual") && !phase(u, "scheduled")) {
+      unsigned long long interval = u->settings.catalog_refresh_interval_seconds;
+      u->deadline = interval ? time(NULL) + interval : 0;
+    }
+    reply(u, request, cancelled ? "true" : "false");
   } else reply(u, request, "null");
 }
 

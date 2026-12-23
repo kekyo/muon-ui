@@ -1252,6 +1252,7 @@ Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $env:APPDATA ${quote
       await writeFile(
         join(localRoot, "muon.json"),
         JSON.stringify({
+          launcher: { cefUpdateMode: "manual" },
           network: { allow: ["asset://main/**"] },
           plugin: {
             mode: "simple",
@@ -1319,6 +1320,7 @@ Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $env:APPDATA ${quote
           packageDirectory,
           packageName,
           packageVersion: "1.2.3",
+          includeCef: target === "windows-amd64",
           root: localRoot,
           targets: [target],
           types: ["nsis"],
@@ -1424,28 +1426,36 @@ Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $env:APPDATA ${quote
           "Unicode shortcut target",
         );
         expect(await windowsAgent.files.exists(installed.State)).toBe(false);
-        // Seed the real CEF archive obtained when building this target. The
-        // launcher must still verify, extract and prepare a fresh runtime.
-        const cmakeCache = await readFile(
-          resolve(`../core/cef/.build/dist/${target}/release/CMakeCache.txt`),
-          "utf8",
-        );
-        const archiveName = /^MUON_CEF_PACKAGE:STRING=(.+)$/m
-          .exec(cmakeCache)?.[1]
-          ?.trim();
-        if (!archiveName)
-          throw new Error("Build the Windows distribution before NSIS e2e.");
-        const localCache =
-          process.env.MUON_CACHE_DIR ??
-          (process.env.XDG_CACHE_HOME
-            ? join(process.env.XDG_CACHE_HOME, "muon")
-            : join(homedir(), ".cache", "muon"));
         const remoteCache = joinWindowsPath(remoteRoot, "cache");
-        await writeRemoteFile(
-          windowsAgent,
-          joinWindowsPath(remoteCache, "artifacts", "cef", archiveName),
-          await readFile(join(localCache, "artifacts", "cef", archiveName)),
-        );
+        if (target === "windows-amd64") {
+          expect(
+            await windowsAgent.files.exists(
+              joinWindowsPath(shortDirectory, "cef-bundle", "cef.tar.gz"),
+            ),
+          ).toBe(true);
+        } else {
+          // Seed the real CEF archive obtained when building this target. The
+          // launcher must still verify, extract and prepare a fresh runtime.
+          const cmakeCache = await readFile(
+            resolve(`../core/cef/.build/dist/${target}/release/CMakeCache.txt`),
+            "utf8",
+          );
+          const archiveName = /^MUON_CEF_PACKAGE:STRING=(.+)$/m
+            .exec(cmakeCache)?.[1]
+            ?.trim();
+          if (!archiveName)
+            throw new Error("Build the Windows distribution before NSIS e2e.");
+          const localCache =
+            process.env.MUON_CACHE_DIR ??
+            (process.env.XDG_CACHE_HOME
+              ? join(process.env.XDG_CACHE_HOME, "muon")
+              : join(homedir(), ".cache", "muon"));
+          await writeRemoteFile(
+            windowsAgent,
+            joinWindowsPath(remoteCache, "artifacts", "cef", archiveName),
+            await readFile(join(localCache, "artifacts", "cef", archiveName)),
+          );
+        }
         await execFileAsync(process.execPath, ["build-windows-cdp-relay.mjs"], {
           cwd: resolve("../core/cef-test"),
         });
@@ -1536,6 +1546,7 @@ Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $env:APPDATA ${quote
                 await muon.fs.writeFile(${JSON.stringify(dataPath)}, new TextEncoder().encode('日本語😀'));
                 return { body: document.body.textContent.trim(),
                   target: (await muon.environments.getRuntimeInfo()).target,
+                  update: await muon.launcher.getCefUpdateState(),
                   pid: await muon.environments.getProcessId(),
                   data: new TextDecoder().decode(await muon.fs.readFile(${JSON.stringify(dataPath)})) };
               }`,
@@ -1557,6 +1568,7 @@ Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $env:APPDATA ${quote
             expect(value).toMatchObject({
               body: "nsis e2e",
               target,
+              update: { mode: "manual", phase: "pinned" },
               data: "日本語😀",
             });
             const processPath = await runWindowsPowerShell(

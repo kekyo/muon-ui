@@ -2205,6 +2205,7 @@ lastCatalogUpdateUnix=0
     "ready-trigger",
     "ready-refresh",
     "paused-download",
+    "shared-download",
   ])(
     "prepares and activates only authorized CEF updates offline in %s mode",
     async (scenario) => {
@@ -2284,7 +2285,13 @@ async function run() {
   const results = [];
   await call("started " + version + " fake-api-hash");
   for (const op of JSON.parse(process.env.TEST_COMMANDS)) {
-    if (op.startsWith("pause ")) {
+    if (op.startsWith("contend ")) {
+      socket.write("2 prepare " + op.slice(8) + "\\n");
+      await receive("0");
+      await receive("0");
+      await fetch(new URL("/resume", process.env.MUON_CEF_CATALOG_URL));
+      results.push(await receive("2"));
+    } else if (op.startsWith("pause ")) {
       socket.write("2 prepare " + op.slice(6) + "\\n");
       const url = new URL(process.env.MUON_CEF_CATALOG_URL);
       await fetch(new URL("/started", url));
@@ -2311,7 +2318,7 @@ run().catch(e => {console.error(e); process.exitCode=1; socket.destroy()});
       await chmod(core, 0o755);
       let catalog = fixture.catalogPath;
       let simulateFailure = "";
-      const run = async (...commands: string[]) =>
+      const runAt = async (home: string, ...commands: string[]) =>
         JSON.parse(
           (
             await execFileAsync(launcher, [], {
@@ -2319,7 +2326,7 @@ run().catch(e => {console.error(e); process.exitCode=1; socket.destroy()});
               env: {
                 ...process.env,
                 DISPLAY: "",
-                XDG_STATE_HOME: stateHome,
+                XDG_STATE_HOME: home,
                 MUON_CEF_CATALOG_URL: catalog,
                 SIMULATE_FAILURE: simulateFailure,
                 MUON_CACHE_DIR: fixture.cacheDir,
@@ -2329,11 +2336,14 @@ run().catch(e => {console.error(e); process.exitCode=1; socket.destroy()});
             })
           ).stdout,
         );
+      const run = async (...commands: string[]) =>
+        await runAt(stateHome, ...commands);
       const current = async () =>
         await readFile(join(runtime, "libcef.so"), "utf8");
-      if (scenario === "paused-download") {
+      if (scenario === "paused-download" || scenario === "shared-download") {
         const data = await readFile(next.archivePath);
         const index = await readFile(fixture.catalogPath);
+        let downloads = 0;
         let notifyStarted!: () => void;
         let resumeDownload!: () => void;
         const started = new Promise<void>((resolve) => {
@@ -2345,6 +2355,7 @@ run().catch(e => {console.error(e); process.exitCode=1; socket.destroy()});
         const server = createServer((request, response) => {
           if (request.url === "/catalog") response.end(index);
           else if (request.url === "/" + next.fileName) {
+            if (++downloads > 1) resumeDownload();
             notifyStarted();
             void resume.then(() => response.end(data));
           } else if (request.url === "/started") {
@@ -2366,6 +2377,20 @@ run().catch(e => {console.error(e); process.exitCode=1; socket.destroy()});
             throw new Error("No server address");
           catalog = `http://127.0.0.1:${address.port}/catalog`;
           const [offered] = await run("check");
+          if (scenario === "shared-download") {
+            const other = await createTemporaryDirectory("muon-second-app-");
+            const [second] = await runAt(other, "check");
+            const first = run("prepare " + offered.candidate.id);
+            await Promise.race([started, first]);
+            const responses = await Promise.all([
+              first,
+              runAt(other, "contend " + second.candidate.id),
+            ]);
+            expect(downloads).toBe(1);
+            for (const [response] of responses)
+              expect(response.phase).toBe("ready");
+            return;
+          }
           const [progress, prepared] = await run(
             "pause " + offered.candidate.id,
           );

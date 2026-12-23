@@ -801,8 +801,25 @@ static int run_worker(MuonUpdate *u) {
   char *id = muon_duplicate_string(get(u, "operationId"));
   char digest[65];
   MuonCefArtifact artifact = {0};
-  const char *error = check ? check_catalog(u, &artifact)
-                            : prepare_candidate(u, &artifact, digest);
+  // Catalog selection must read the catalog this worker just fetched. A
+  // second application can reuse an archive after its first reader has
+  // verified and unpacked it. Never hold the application lock while waiting.
+  const char *key = check ? "catalog" : get(u, "sha1");
+  char *cache_lock = key && (check || (strlen(key) == 40 &&
+      strspn(key, "0123456789abcdefABCDEF") == 40))
+      ? muon_path_join3(u->cache, "cef-locks", key) : NULL;
+  const char *error = "integrity";
+  if (cache_lock) {
+    if (muon_acquire_lock_with_progress(cache_lock, progress, u,
+          MUON_PREPARE_PROGRESS_PHASE_DOWNLOADING, "Waiting for CEF cache...")) {
+      error = errno == ENOSPC ? "disk-full" : "worker";
+    } else {
+      error = check ? check_catalog(u, &artifact)
+                    : prepare_candidate(u, &artifact, digest);
+      muon_release_lock(cache_lock);
+    }
+    free(cache_lock);
+  }
   int result = -1;
   if (muon_acquire_lock(u->lock)) goto done;
   if (reload(u) || !equal(id, get(u, "operationId"))) goto unlock;

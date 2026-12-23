@@ -1082,13 +1082,14 @@ declare global {
     /** Cancel an active check or preparation, leaving existing reservations intact. */
     readonly cancelCefUpdate: (operationId: string) => Promise<boolean>;
     /**
-     * Return launcher settings used by the next muon-launcher startup.
+     * Read the effective launcher settings for this installation.
      *
      * @returns A promise for the effective launcher settings.
      */
     readonly getSettings: () => Promise<MuonLauncherSettings>;
     /**
-     * Update launcher settings used by the next muon-launcher startup.
+     * Save launcher settings. Changing the CEF mode or selection policy
+     * invalidates earlier candidate IDs and activation reservations.
      *
      * @param settings - Partial settings to persist. Null values clear explicit settings.
      * @returns A promise that resolves when settings are written.
@@ -1097,7 +1098,8 @@ declare global {
       settings?: MuonLauncherSettingsPatch,
     ) => Promise<void>;
     /**
-     * Request a CEF catalog refresh on the next muon-launcher startup.
+     * Request a refresh of the CEF and applicable Node.js catalogs on the
+     * next launch. Downloads and activation still follow the CEF update mode.
      *
      * @returns A promise that resolves when the refresh request is persisted.
      */

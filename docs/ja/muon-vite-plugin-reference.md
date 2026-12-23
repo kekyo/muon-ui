@@ -242,6 +242,7 @@ Node.jsサービスを定義すると、`muon build`と`muon pack`はサービ�
 | `configPath`       | `string`            | 自動探索                       | ランタイムとランチャーに埋め込むmuon設定ファイルです。                          |
 | `iconPath`         | `string`            | `muon.json`またはmuon既定アイコン | 静的アプリアイコンとして使うPNGファイルです。                                |
 | `distributionFiles` | `readonly string[]` | `package.json` の `files`        | 配布ディレクトリ直下へ追加コピーするファイルリストです。                    |
+| `includeCef` | `boolean` | `false` | デスクトップ版に[初回起動用のCEF](./cef-download-and-update.md)を同梱します。 |
 | `windowsResource`  | `object`            | `windows.resource`             | Windows launcherとNSIS installer/uninstallerに埋め込むresource metadataです。   |
 | `windowsCodeSigning` | `object \| false`  | `windows.codeSigning`          | Windows実行ファイルに対する外部コードサイニングコマンドです。              |
 | `linuxDesktop`     | `object`            | `linux.desktop`                | Linux desktop entryとicon用metadataです。                                      |

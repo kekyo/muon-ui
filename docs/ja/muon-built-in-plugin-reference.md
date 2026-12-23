@@ -269,26 +269,56 @@ await window.muon.browser.recycle();
 
 ## muon.launcher名前空間
 
-`window.muon.launcher` は、次回 `muon-launcher` 起動時に使われるruntime catalog更新設定を扱います。
-設定はruntimeディレクトリの `muon-launcher.ini` に保存され、現在実行中のCEFやNode.jsサービスには影響しません。
+`window.muon.launcher` で、配布アプリのCEF更新を確認し、準備と適用予約のタイミングを制御できます。
+初回起動時の同梱、バージョンの選び方、4種類の更新モードについては[CEFバイナリ更新の詳細](./cef-binary-update-details-advanced-topics.md)を参照してください。
 
-| 関数                    | 引数                                                                           | 戻り値                           | 説明                                                                 |
-| :---------------------- | :----------------------------------------------------------------------------- | :------------------------------- | :------------------------------------------------------------------- |
-| `getSettings()`         | なし                                                                           | `Promise<MuonLauncherSettings>` | 現在有効なlauncher設定を返します。                                  |
-| `setSettings(settings)` | `MuonLauncherSettingsPatch`                                                   | `Promise<void>`                  | 次回起動時に使うCEF version policyやruntime catalog更新間隔を保存します。`null` を指定した項目は明示設定を削除します。 |
-| `triggerUpdate()`       | なし                                                                           | `Promise<void>`                  | 次回 `muon-launcher` 起動時に、適用対象のCEFとNode.jsのcatalog更新を試行するよう要求します。 |
+| 関数 | 戻り値 | 動作 |
+| --- | --- | --- |
+| `getSettings()` | `Promise<MuonLauncherSettings>` | 有効な設定を取得します。 |
+| `setSettings(settings)` | `Promise<void>` | `MuonLauncherSettingsPatch` で指定した設定を保存します。`null` はその項目を既定値に戻します。 |
+| `triggerUpdate()` | `Promise<void>` | 次回起動時にCEFと必要なNode.jsのカタログを更新するよう予約します。 |
+| `getCefUpdateState()` | `Promise<MuonCefUpdateState>` | 通信を行わず現在の状態を取得します。 |
+| `watchCefUpdate(listener)` | `Promise<{ close(): Promise<void> }>` | 現在の状態と以後の変化を通知します。`await subscription.close()` で購読を終了できます。 |
+| `checkCefUpdate()` | `Promise<MuonCefUpdateState>` | 今すぐ更新を確認します。その後の自動処理は更新モードに従います。 |
+| `prepareCefUpdate(candidateId)` | `Promise<MuonCefUpdateState>` | 指定した候補をバックグラウンドでダウンロードし、検証して展開します。 |
+| `scheduleCefUpdate(candidateId)` | `Promise<boolean>` | 次回起動時の適用を予約します。新たに予約を保存できた場合だけ `true` を返します。 |
+| `cancelCefUpdate(operationId)` | `Promise<boolean>` | 指定した確認処理や準備処理を中止できた場合に `true` を返します。 |
 
-```js
-await window.muon.launcher.setSettings({
-  cefVersionPolicy: "compat-latest",
-  catalogRefreshIntervalSeconds: 604800,
-});
-await window.muon.launcher.triggerUpdate();
+各関数を使用するページには、プラグインの権限設定で該当する関数の呼び出しを許可してください。
+設定で自動処理の範囲を広げる場合は、その処理を行う権限も必要です。
+`cefVersionPolicy` と `cefExactVersion` はCEF専用です。Node.jsのバージョンはサービスの要件に従って決まります。
+
+### アプリの都合に合わせて更新を案内する
+
+`muon.json` で `launcher.defaultVersionPolicy` を `compat-latest`、`launcher.cefUpdateMode` を `prepare-only` にした例です。
+ファイルの保存が完了したときなどに `offerCefUpdate()` を呼びます。`askCefUpdate()` はアプリが用意する確認ダイアログです。
+
+```ts
+async function offerCefUpdate() {
+  const { launcher, browser } = window.muon;
+  const state = await launcher.getCefUpdateState();
+  if (state.phase !== "ready" || !state.candidate) return;
+
+  const { id, version } = state.candidate;
+  const choice = await askCefUpdate(state.currentVersion, version);
+  if (choice !== "restart" && choice !== "next-start") return;
+
+  const scheduled = await launcher.scheduleCefUpdate(id);
+  if (scheduled && choice === "restart") await browser.recycle();
+}
 ```
 
-- `cefVersionPolicy` と `cefExactVersion` はCEF専用です。Node.jsのversionは、ビルド時にlauncherへ埋め込まれたNode runtime requirementから選択され、このAPIにはNode.js用のversion policy設定はありません。
-- `catalogRefreshIntervalSeconds` と `triggerUpdate()` は、次回のruntime準備で適用対象となるcatalogに共通で作用します。Node.js catalogは、アプリが実行にNode.jsを必要とする場合だけ適用対象になります。
-- catalog更新やruntimeの置き換えは実行中に行われません。現在のCEFとすべてのNode.jsサービスはそのまま動作し、変更は次回のlauncher起動時に反映されます。
+「今すぐ再起動して更新」なら `restart`、「次回起動時に更新」なら `next-start` を返します。
+「今回は見送る」を選んだ場合やダイアログを閉じた場合は予約しません。確認中に候補が変わった場合や、別の画面で予約済みの場合も再起動しません。
+予約の保存に失敗するとPromiseが拒否されるため、呼び出し側でエラーを表示できます。
+
+### ダウンロード前に確認する
+
+`check-only` では、状態が `available` のときに `candidate.version` と `candidate.sizeBytes` を表示できます。
+`manual` では、先に `await launcher.checkCefUpdate()` を呼びます。利用者の同意を得たら `await launcher.prepareCefUpdate(candidate.id)` を呼び、戻り値の `phase` が `ready` になったことを確認してから予約します。
+
+進捗は `watchCefUpdate()` で購読できます。ダウンロード中は `receivedBytes` と、総量が分かる場合は `totalBytes` を参照できます。
+ページを閉じると購読が終了します。アプリが動いていれば準備は続くため、新しいページでも状態を取得できます。
 
 ## muon.environments名前空間
 

@@ -251,6 +251,7 @@ static void clear_candidate(MuonUpdate *u) {
   put(u, "candidate", NULL);
   set(u, "sha1", NULL);
   set(u, "digest", NULL);
+  set(u, "reservedPhase", NULL);
   set(u, "file", NULL);
   set(u, "error", NULL);
   set(u, "operationId", NULL);
@@ -538,6 +539,16 @@ fail:
   return NULL;
 }
 
+// A catalog refresh may run while a prepared candidate awaits consent.
+// Neither the refresh nor its cancellation can revoke the existing decision.
+static int restore_prepared_phase(MuonUpdate *u) {
+  const char *previous = get(u, "reservedPhase");
+  if (!equal(previous, "ready") && !equal(previous, "scheduled")) return 0;
+  set(u, "phase", previous);
+  set(u, "reservedPhase", NULL);
+  return 1;
+}
+
 int muon_update_begin(MuonUpdate *u, int allow_activation) {
   u->retry = !allow_activation;
   if (muon_acquire_lock(u->lock)) return -1;
@@ -545,11 +556,13 @@ int muon_update_begin(MuonUpdate *u, int allow_activation) {
   if (!result && u->exclusive && get(u, "operationId")) {
     // No previous launcher can own this transfer once the lease is exclusive.
     set(u, "operationId", NULL);
-    set(u, "phase", "cancelled");
+    if (!restore_prepared_phase(u)) {
+      set(u, "phase", "cancelled");
+      muon_remove_recursive(u->payload);
+    }
     char *temp = muon_path_join(u->root, "extracting");
     if (temp) muon_remove_recursive(temp);
     free(temp);
-    muon_remove_recursive(u->payload);
   }
   if (!result && u->settings.update_requested && !u->settings.cef_refreshed)
     u->launch_refresh = u->settings.refresh_id;
@@ -790,14 +803,16 @@ static int run_worker(MuonUpdate *u) {
   if (muon_acquire_lock(u->lock)) goto done;
   if (reload(u) || !equal(id, get(u, "operationId"))) goto unlock;
   set(u, "operationId", NULL);
+  const int retained = check && restore_prepared_phase(u);
   if (error) {
     if (equal(error, "incompatible")) exclude(u);
-    set(u, "phase", "failed");
+    if (!retained) set(u, "phase", "failed");
     set(u, "error", error);
     if (!check) muon_remove_recursive(u->payload);
     count(u, "retryAfter", time(NULL) + 3600);
   } else if (check) {
-    offer(u, &artifact);
+    if (retained) count(u, "checked", (unsigned long long)time(NULL));
+    else offer(u, &artifact);
     u->settings.cef_last_catalog_update_unix = number(u, "checked");
     if (refresh && u->settings.refresh_id == refresh) {
       u->settings.cef_refreshed = 1;
@@ -978,7 +993,8 @@ static void finish_operation(MuonUpdate *u, int cancel) {
   reap(u, cancel);
   if (!muon_acquire_lock(u->lock)) {
     if (!reload(u) && equal(id, get(u, "operationId"))) {
-      set(u, "phase", cancel ? "cancelled" : "failed");
+      if (!restore_prepared_phase(u))
+        set(u, "phase", cancel ? "cancelled" : "failed");
       set(u, "operationId", NULL);
       if (!cancel) set(u, "error", "worker");
       save(u);
@@ -1000,8 +1016,12 @@ static int start_operation(MuonUpdate *u, int request, const char *id) {
   }
   if (u->worker || muon_acquire_lock(u->lock)) return -1;
   int result = -1;
-  if (reload(u) || get(u, "operationId") || phase(u, "scheduled") ||
-      phase(u, "ready") || (id && !equal(field(candidate(u), "id"), id))) goto done;
+  if (reload(u) || get(u, "operationId") ||
+      (id && !equal(field(candidate(u), "id"), id))) goto done;
+  if (phase(u, "scheduled") || phase(u, "ready")) {
+    if (id || !u->launch_refresh) goto done;
+    set(u, "reservedPhase", get(u, "phase"));
+  }
   char operation[64];
   next_id(u, operation);
   set(u, "phase", id ? "downloading" : "checking");
@@ -1010,7 +1030,7 @@ static int start_operation(MuonUpdate *u, int request, const char *id) {
   set(u, "error", NULL);
   if (save(u)) goto done;
   if (spawn_worker(u)) {
-    set(u, "phase", "failed");
+    if (!restore_prepared_phase(u)) set(u, "phase", "failed");
     set(u, "operationId", NULL);
     set(u, "error", "worker");
     save(u);
@@ -1080,7 +1100,10 @@ static int started(MuonUpdate *u, char *version) {
     if (result) return -1;
   }
   u->started = 1;
-  if (u->launch_refresh) start_operation(u, 0, NULL);
+  if (u->launch_refresh) {
+    start_operation(u, 0, NULL);
+    u->launch_refresh = 0;
+  }
   else plan_next(u);
   return 0;
 }

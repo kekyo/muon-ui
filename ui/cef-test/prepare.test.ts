@@ -2202,6 +2202,8 @@ lastCatalogUpdateUnix=0
     "shared-app-change",
     "settings",
     "trigger",
+    "ready-trigger",
+    "paused-download",
   ])(
     "prepares and activates only authorized CEF updates offline in %s mode",
     async (scenario) => {
@@ -2281,7 +2283,14 @@ async function run() {
   const results = [];
   await call("started " + version + " fake-api-hash");
   for (const op of JSON.parse(process.env.TEST_COMMANDS)) {
-    if (op.startsWith("cancel ")) {
+    if (op.startsWith("pause ")) {
+      socket.write("2 prepare " + op.slice(6) + "\\n");
+      const url = new URL(process.env.MUON_CEF_CATALOG_URL);
+      await fetch(new URL("/started", url));
+      results.push(await call("get"));
+      await fetch(new URL("/resume", url));
+      results.push(await receive("2"));
+    } else if (op.startsWith("cancel ")) {
       socket.write("2 prepare " + op.slice(7) + "\\n");
       const state = await receive("0");
       results.push(await call("cancel " + state.operationId));
@@ -2321,6 +2330,54 @@ run().catch(e => {console.error(e); process.exitCode=1; socket.destroy()});
         );
       const current = async () =>
         await readFile(join(runtime, "libcef.so"), "utf8");
+      if (scenario === "paused-download") {
+        const data = await readFile(next.archivePath);
+        const index = await readFile(fixture.catalogPath);
+        let notifyStarted!: () => void;
+        let resumeDownload!: () => void;
+        const started = new Promise<void>((resolve) => {
+          notifyStarted = resolve;
+        });
+        const resume = new Promise<void>((resolve) => {
+          resumeDownload = resolve;
+        });
+        const server = createServer((request, response) => {
+          if (request.url === "/catalog") response.end(index);
+          else if (request.url === "/" + next.fileName) {
+            notifyStarted();
+            void resume.then(() => response.end(data));
+          } else if (request.url === "/started") {
+            void started.then(() => response.end());
+          } else if (request.url === "/resume") {
+            resumeDownload();
+            response.end();
+          } else {
+            response.writeHead(404).end();
+          }
+        });
+        try {
+          await new Promise<void>((resolve, reject) => {
+            server.once("error", reject);
+            server.listen(0, "127.0.0.1", resolve);
+          });
+          const address = server.address();
+          if (!address || typeof address === "string")
+            throw new Error("No server address");
+          catalog = `http://127.0.0.1:${address.port}/catalog`;
+          const [offered] = await run("check");
+          const [progress, prepared] = await run(
+            "pause " + offered.candidate.id,
+          );
+          expect(progress.phase).toBe("downloading");
+          expect(prepared.phase).toBe("ready");
+          expect(await current()).toBe("cef library\n");
+        } finally {
+          notifyStarted();
+          resumeDownload();
+          await closeServer(server);
+        }
+        return;
+      }
       if (scenario === "settings") {
         const denied = 'settings 0 {"cefUpdateMode":"auto"}';
         const allowed =
@@ -2393,6 +2450,13 @@ run().catch(e => {console.error(e); process.exitCode=1; socket.destroy()});
           access(join(fixture.cacheDir, "artifacts/cef", next.fileName)),
         ).rejects.toThrow();
         expect((await run("prepare " + id))[0].phase).toBe("ready");
+      }
+      if (scenario === "ready-trigger") {
+        expect(await run("trigger")).toEqual([true]);
+        expect((await run("await ready"))[0].candidate.id).toBe(id);
+        expect(
+          await readFile(join(runtime, "muon-launcher.ini"), "utf8"),
+        ).toContain("requested=false");
       }
       await rm(fixture.cacheDir, { recursive: true, force: true });
       await rm(fixture.catalogPath);

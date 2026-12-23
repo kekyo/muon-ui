@@ -67,6 +67,22 @@ try {
   );
   const packageDirectory = join(consumer, "node_modules/muon-ui");
   for (const target of targets) {
+    const reference: LinuxDependencyManifest = JSON.parse(
+      await readFile(
+        join(
+          packageDirectory,
+          "dist/runtime",
+          target,
+          "linux-dependencies.json",
+        ),
+        "utf8",
+      ),
+    );
+    assert.equal(reference.audit.target, target);
+    assert.deepEqual(
+      reference.debian.depends.filter((entry) => /^libc6(?: |$)/.test(entry)),
+      ["libc6 (>= 2.34)"],
+    );
     const { stdout } = await execute(
       process.execPath,
       [
@@ -113,18 +129,6 @@ try {
       JSON.parse(await readFile(join(payload, "muon-install.json"), "utf8")),
       { type: "appimage", runtimeMode: "user" },
     );
-    const reference: LinuxDependencyManifest = JSON.parse(
-      await readFile(
-        join(
-          packageDirectory,
-          "dist/runtime",
-          target,
-          "linux-dependencies.json",
-        ),
-        "utf8",
-      ),
-    );
-    assert.equal(reference.audit.target, target);
     await access(join(payload, "cef-bundle", "cef.tar.gz"));
     const deb = result.artifacts.find((artifact) => artifact.type === "deb")!;
     const bundledDeb = await execute("dpkg-deb", ["--contents", deb.path]);
@@ -135,7 +139,6 @@ try {
     const clauses = new Set(depends.stdout.trim().split(/,\s*/));
     for (const clause of reference.debian.depends)
       assert(clauses.has(clause), `Missing Debian dependency: ${clause}`);
-    assert.match(depends.stdout, /libc6 \(>= /);
     assert.match(depends.stdout, /libgtk-3-0 \(>= /);
     assert.match(depends.stdout, /libglib2.0-0 \(>= 2\.7[34]/);
     const portable = result.artifacts.find(

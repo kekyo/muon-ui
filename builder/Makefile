@@ -47,6 +47,14 @@ endif
 
 PREPARE_OBJECTS := $(OUT_DIR)/prepare.o $(OUT_DIR)/prepare_cef.o $(OUT_DIR)/prepare_node.o $(OUT_DIR)/launcher_config.o $(OUT_DIR)/common.o $(OUT_DIR)/sha1.o $(OUT_DIR)/sha2.o $(OUT_DIR)/yyjson.o $(OUT_DIR)/cef_update.o
 
+# Only muon-builder creates archives. Keep libarchive's writer and its
+# GLIBC_2.36 dependencies out of the dynamically linked Linux tools.
+ifneq ($(suffix $(LAUNCHER_TARGET)),.exe)
+$(OUT_DIR)/prepare.o $(OUT_DIR)/common.o: override CFLAGS += -ffunction-sections
+override LAUNCHER_LDFLAGS += -Wl,--gc-sections
+override PLUGIN_INSPECTOR_LDFLAGS += -Wl,--gc-sections
+endif
+
 $(OUT_DIR)/prepare.o: src/cef_update.h
 $(OUT_DIR)/cef_update.o: src/cef_update.c src/cef_update.h src/prepare_cef.h src/launcher_config.h src/common.h
 	mkdir -p "$(OUT_DIR)"

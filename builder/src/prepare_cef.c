@@ -641,37 +641,70 @@ static int collect_policy_candidates(const char *cache_dir,
   return result;
 }
 
-static char *extract_platform_api_hash(const char *content,
-                                       int api_version,
-                                       const char *target) {
-  char pattern[64];
-  snprintf(pattern, sizeof(pattern), "CEF_API_HASH_%d", api_version);
-  const char *line = strstr(content, pattern);
-  if (line == NULL) {
-    return NULL;
-  }
-  const char *line_end = strchr(line, '\n');
-  if (line_end == NULL) {
-    line_end = line + strlen(line);
-  }
-  const int hash_index = strncmp(target, "windows", 7) == 0 ? 0 : 2;
-  int current_index = 0;
-  for (const char *cursor = line; cursor < line_end; cursor += 1) {
-    if (*cursor != '"') {
-      continue;
+// Generated cef_api_versions.h repeats the macro in a branch for each OS.
+// Accept only the generator's simple platform conditions, never a positional
+// match or a partial match on the API number.
+int muon_cef_header_matches(const char *content,
+                            const MuonCefReference *reference) {
+  const char *platform = strncmp(reference->target, "windows", 7) == 0
+                             ? "OS_WIN" : "OS_LINUX";
+  char macro[64];
+  const size_t length = (size_t)snprintf(macro, sizeof(macro),
+                                        "#define CEF_API_HASH_%d",
+                                        reference->api_version);
+  int active = -1;
+  const char *hash = NULL;
+  size_t hash_size = 0;
+  for (const char *line = content; *line; ) {
+    const char *end = line + strcspn(line, "\r\n");
+    const char *next = end + strspn(end, "\r\n");
+    line += strspn(line, " \t");
+    while (end > line && isspace((unsigned char)end[-1])) --end;
+    if (strncmp(line, "#if", 3) == 0 || strncmp(line, "#el", 3) == 0 ||
+        strncmp(line, "#endif", 6) == 0) {
+      active = -1;
+      const char *os = NULL;
+      if (strncmp(line, "#if defined(", 12) == 0) os = line + 12;
+      if (strncmp(line, "#elif defined(", 14) == 0) os = line + 14;
+      if (os != NULL && os < end && end[-1] == ')') {
+        size_t n = (size_t)(end - os - 1);
+        if ((n == 6 && (memcmp(os, "OS_WIN", n) == 0 ||
+                        memcmp(os, "OS_MAC", n) == 0)) ||
+            (n == 8 && memcmp(os, "OS_LINUX", n) == 0)) {
+          active = n == strlen(platform) && memcmp(os, platform, n) == 0;
+        }
+      }
+    } else if (strncmp(line, macro, length) == 0 &&
+               isspace((unsigned char)line[length])) {
+      const char *value = line + length;
+      value += strspn(value, " \t");
+      if (active < 0 || end - value < 3 || *value != '"' || end[-1] != '"' ||
+          memchr(value + 1, '"', (size_t)(end - value - 2)) != NULL) {
+        muon_print_error("Invalid CEF API hash definition: %s\n", macro);
+        return 0;
+      }
+      if (active) {
+        if (hash != NULL) {
+          muon_print_error("Duplicate CEF API hash: %s %s\n", macro, platform);
+          return 0;
+        }
+        hash = value + 1;
+        hash_size = (size_t)(end - hash - 1);
+      }
     }
-    const char *start = cursor + 1;
-    const char *end = strchr(start, '"');
-    if (end == NULL || end > line_end) {
-      return NULL;
-    }
-    if (current_index == hash_index) {
-      return muon_substring(start, (size_t)(end - start));
-    }
-    current_index += 1;
-    cursor = end;
+    line = next;
   }
-  return NULL;
+  if (hash == NULL) {
+    muon_print_error("Missing CEF API hash: %s %s\n", macro, platform);
+    return 0;
+  }
+  if (hash_size != strlen(reference->api_hash) ||
+      memcmp(hash, reference->api_hash, hash_size) != 0) {
+    muon_print_error("CEF archive API hash mismatch: expected %s, got %.*s\n",
+                     reference->api_hash, (int)hash_size, hash);
+    return 0;
+  }
+  return 1;
 }
 
 static int archive_matches_reference_api(const char *archive_path,
@@ -683,21 +716,8 @@ static int archive_matches_reference_api(const char *archive_path,
                      archive_path);
     return 0;
   }
-  char *api_hash =
-      extract_platform_api_hash(api_versions, reference->api_version,
-                                reference->target);
+  const int matches = muon_cef_header_matches(api_versions, reference);
   free(api_versions);
-  if (api_hash == NULL) {
-    muon_print_error("CEF archive does not contain API hash: version=%d\n",
-                     reference->api_version);
-    return 0;
-  }
-  const int matches = strcmp(api_hash, reference->api_hash) == 0;
-  if (!matches) {
-    muon_print_error("CEF archive API hash mismatch: expected %s, got %s\n",
-                     reference->api_hash, api_hash);
-  }
-  free(api_hash);
   return matches;
 }
 

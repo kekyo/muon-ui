@@ -89,6 +89,7 @@ interface FakeCefArchiveOptions {
   archiveFileName?: string;
   archiveRootName?: string;
   apiHash?: string;
+  apiHeader?: string;
   libcefContent?: string;
 }
 
@@ -237,7 +238,16 @@ const createFakeCefArchive = async (
   await writeFile(join(entry, "Resources", "locales", "en-US.pak"), "locale\n");
   await writeFile(
     join(entry, "include", "cef_api_versions.h"),
-    `#define CEF_API_HASH_14700 "windows-${apiHash}" "mac-${apiHash}" "${apiHash}"\n`,
+    options.apiHeader ??
+      `#define CEF_API_VERSION_14700 14700
+#if defined(OS_WIN)
+#define CEF_API_HASH_14700 "windows-${apiHash}"
+#elif defined(OS_MAC)
+#define CEF_API_HASH_14700 "mac-${apiHash}"
+#elif defined(OS_LINUX)
+#define CEF_API_HASH_14700 "${apiHash}"
+#endif
+`,
   );
   await writeFile(join(entry, "cmake", "cef-config.cmake"), "cmake\n");
   await writeFile(
@@ -2171,6 +2181,52 @@ lastCatalogUpdateUnix=0
       readFile(join(result.stagePath ?? "", "libcef.so"), "utf8"),
     ).resolves.toBe("compatible cef library\n");
   });
+
+  it.each([
+    [
+      "absent Linux branch",
+      '#if defined(OS_WIN)\n#define CEF_API_HASH_14700 "fake-api-hash"\n#endif',
+      /missing.*API hash/i,
+    ],
+    [
+      "longer API number",
+      '#if defined(OS_LINUX)\n#define CEF_API_HASH_147001 "fake-api-hash"\n#endif',
+      /missing.*API hash/i,
+    ],
+    [
+      "duplicate Linux definition",
+      '#if defined(OS_LINUX)\n#define CEF_API_HASH_14700 "fake-api-hash"\n#define CEF_API_HASH_14700 "other"\n#endif',
+      /duplicate.*API hash/i,
+    ],
+    [
+      "unrecognized format",
+      '#define CEF_API_HASH_14700 "win" "mac" "fake-api-hash"',
+      /invalid.*API hash/i,
+    ],
+  ] as const)(
+    "rejects an exact CEF archive with %s",
+    async (_, apiHeader, error) => {
+      const archive = await createFakeCefArchive(createTemporaryDirectory, {
+        archiveFileName: "bad-header.tar.bz2",
+        apiHeader,
+      });
+      const fixture = await createPrepareFixture(undefined, [
+        { version: "candidate", chromiumVersion: "150.0.0.0", archive },
+      ]);
+      await writeLauncherIni(
+        fixture.muonPath,
+        "[cef]\nversionPolicy=exact\nexactVersion=candidate\n",
+      );
+      await expect(
+        prepareFixture(fixture, {
+          cefPath: undefined,
+          stageDir: fixture.stageDir,
+          force: false,
+          quiet: false,
+        }),
+      ).rejects.toThrow(error);
+    },
+  );
 
   it("rejects exact CEF artifacts with an incompatible API hash", async () => {
     const incompatible = await createFakeCefArchive(createTemporaryDirectory, {

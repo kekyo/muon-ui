@@ -58,6 +58,15 @@ typedef struct {
 } MuonCefReference;
 
 /**
+ * Check the unique platform-specific definition in a CEF API header.
+ * @param content NUL-terminated text of include/cef_api_versions.h.
+ * @param reference Required target, API number and hash.
+ * @return Nonzero only on an unambiguous match.
+ */
+int muon_cef_header_matches(const char *content,
+                            const MuonCefReference *reference);
+
+/**
  * Sets quiet mode for CEF preparation diagnostics.
  *
  * @param quiet Non-zero to suppress diagnostic output.

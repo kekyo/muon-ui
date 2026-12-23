@@ -21,6 +21,7 @@
 #endif
 
 #include "prepare.h"
+#include "cef_update.h"
 #include "prepare_cef.h"
 #include "prepare_node.h"
 #include "launcher_config.h"
@@ -55,6 +56,8 @@ typedef struct {
   char *cef_path;
   char bundle_digest[SHA256_DIGEST_STRING_LENGTH];
   unsigned long long bundle_size;
+  int deployed;
+  char cef_update_mode[16];
   char *stage_dir;
   const MuonSystemStage *system_stage;
   char *output_dir;
@@ -475,6 +478,24 @@ static int extract_archive(
     const char *destination, size_t *file_count,
     MuonPrepareProgressCallback progress_callback, void *progress_user_data,
     char *sandbox_sha256) {
+  if (options->deployed && !options->bundle_size) {
+    // Resolve the bootstrap archive lazily, only after a runtime cache miss.
+    MuonCefReference ref;
+    MuonCefArtifact artifact = {0};
+    char *source = NULL;
+    if (muon_update_reference(&ref) ||
+        muon_prepare_ensure_cef_archive_cache_for_policy_progress(
+            options->cache_dir, &ref, "tested", NULL, 0, &artifact, &source,
+            progress_callback, progress_user_data)) return -1;
+    PrepareOptions initial = *options;
+    initial.bundle_size = artifact.size;
+    initial.bundle_digest[0] = 0;
+    int result = extract_archive(&initial, source, destination, file_count,
+                                  progress_callback, progress_user_data, sandbox_sha256);
+    free(source);
+    muon_prepare_free_cef_artifact(&artifact);
+    return result;
+  }
   if (*options->bundle_digest) {
     char digest[SHA256_DIGEST_STRING_LENGTH];
     unsigned long long size;
@@ -516,6 +537,10 @@ static int extract_archive(
   const int has_release = muon_path_exists(release_path);
   const int has_resources = muon_path_exists(resource_path);
   int result = 0;
+  if (options->deployed && has_release && has_resources &&
+      muon_update_record_files(destination, release_path, resource_path,
+                               get_embedded_runtime_info()->cef_reference_version))
+    result = -1;
   if (sandbox_sha256 != NULL) {
     // Record the verified CEF executable before merging Release, Resources
     // and the application payload. Only those bytes may become setuid.
@@ -561,7 +586,7 @@ static int extract_archive(
   return result;
 }
 
-static char *default_cache_dir(void) {
+char *muon_default_cache_dir(void) {
   static const char *const names[] = {
       "MUON_CACHE_DIR",
 #ifdef _WIN32
@@ -606,6 +631,7 @@ static int apply_launcher_config(PrepareOptions *options,
   free(options->cef_version_policy);
   free(options->cef_exact_version);
   options->cef_version_policy = policy;
+  strcpy(options->cef_update_mode, config->cef_update_mode);
   options->cef_exact_version = exact_version;
   options->has_cef_version_policy = config->has_cef_version_policy;
   options->has_cef_exact_version = config->has_cef_exact_version;
@@ -620,7 +646,7 @@ static int apply_launcher_config(PrepareOptions *options,
   return 0;
 }
 
-static int read_launcher_config_with_embedded_default(
+int muon_launcher_read_settings(
     const char *runtime_dir,
     MuonLauncherConfig *config) {
   char *default_version_policy = NULL;
@@ -665,7 +691,7 @@ static int load_launcher_config_if_present(PrepareOptions *options) {
     return apply_embedded_default_policy_if_needed(options);
   }
   MuonLauncherConfig config;
-  if (read_launcher_config_with_embedded_default(config_dir, &config) != 0) {
+  if (muon_launcher_read_settings(config_dir, &config) != 0) {
     return -1;
   }
   const int result = apply_launcher_config(options, &config);
@@ -697,6 +723,7 @@ static int save_launcher_config_to_directory(const PrepareOptions *options,
       muon_duplicate_string(options->cef_version_policy);
   config.cef_exact_version = muon_duplicate_string(options->cef_exact_version);
   config.has_cef_version_policy = options->has_cef_version_policy;
+  strcpy(config.cef_update_mode, options->cef_update_mode);
   config.has_cef_exact_version = options->has_cef_exact_version;
   config.catalog_refresh_interval_seconds =
       options->catalog_refresh_interval_seconds;
@@ -809,6 +836,13 @@ static MuonCefReference create_cef_reference(
   return reference;
 }
 
+int muon_update_reference(MuonCefReference *reference) {
+  const MuonRuntimeInfo *info = get_embedded_runtime_info();
+  if (!info) return -1;
+  *reference = create_cef_reference(info);
+  return 0;
+}
+
 static int ensure_cef_archive_cache(const PrepareOptions *options,
                                     const MuonRuntimeInfo *runtime_info,
                                     char **cef_path) {
@@ -895,6 +929,16 @@ static int prepare_cef_archive_input(
     }
     if (*options->bundle_digest) {
       *cef_path = muon_path_join3(options->muon_path, "cef-bundle", "cef.tar.gz");
+      return *cef_path ? 0 : -1;
+    }
+    if (options->deployed) {
+      SHA256_CTX context;
+      uint8_t digest[SHA256_DIGEST_LENGTH];
+      SHA256_Init(&context);
+      muon_sha256_update_string(&context, runtime_info->cef_reference_artifact.sha1);
+      SHA256_Final(digest, &context);
+      muon_sha256_digest_to_hex(digest, options->bundle_digest);
+      *cef_path = muon_duplicate_string(runtime_info->cef_reference_artifact.file_name);
       return *cef_path ? 0 : -1;
     }
   }
@@ -990,8 +1034,9 @@ static int prepare_runtime_archive_inputs(
       node_task->result != 0) {
     return -1;
   }
-  clear_catalog_update_request_if_satisfied(
-      options, &cef_catalog, &node_task->catalog);
+  if (!options->deployed)
+    clear_catalog_update_request_if_satisfied(
+        options, &cef_catalog, &node_task->catalog);
   return 0;
 }
 
@@ -1989,7 +2034,7 @@ static int parse_runtime_arguments(int argc, char **argv, int start_index,
     return -1;
   }
   if (options->cache_dir == NULL) {
-    options->cache_dir = default_cache_dir();
+    options->cache_dir = muon_default_cache_dir();
     options->owns_cache_dir = 1;
   }
   if (options->target == NULL) {
@@ -2049,7 +2094,7 @@ static int parse_buildtime_arguments(int argc, char **argv, int start_index,
     return -1;
   }
   if (options->cache_dir == NULL) {
-    options->cache_dir = default_cache_dir();
+    options->cache_dir = muon_default_cache_dir();
     options->owns_cache_dir = 1;
   }
   if (options->target == NULL) {
@@ -2066,6 +2111,13 @@ static int parse_buildtime_arguments(int argc, char **argv, int start_index,
              : 0;
 }
 
+static int is_deployed_launcher(void) {
+  char *id = NULL;
+  int deployed = !muon_launcher_get_embedded_app_id(&id) && id && *id;
+  free(id);
+  return deployed;
+}
+
 int muon_prepare_in_place_with_progress(
     const char *muon_path, const char *target, const char *cache_dir, int force,
     int quiet, MuonPrepareProgressCallback progress_callback,
@@ -2078,6 +2130,7 @@ int muon_prepare_in_place_with_progress(
   PrepareRuntimeTransaction transaction = {0};
   char *cef_path = NULL;
   int exit_code = 1;
+  options.deployed = !force && is_deployed_launcher();
   options.muon_path = muon_duplicate_path_string(muon_path);
   options.target =
       target == NULL || target[0] == '\0'
@@ -2085,7 +2138,7 @@ int muon_prepare_in_place_with_progress(
           : muon_duplicate_string(target);
   options.cache_dir =
       cache_dir == NULL || cache_dir[0] == '\0'
-          ? default_cache_dir()
+          ? muon_default_cache_dir()
           : muon_duplicate_path_string(cache_dir);
   options.force = force;
   options.quiet = quiet;
@@ -2121,7 +2174,7 @@ int muon_prepare_in_place_with_progress(
     goto cleanup_paths;
   }
   MuonLauncherConfig launcher_config;
-  if (read_launcher_config_with_embedded_default(options.muon_path,
+  if (muon_launcher_read_settings(options.muon_path,
                                                  &launcher_config) != 0) {
     goto cleanup_paths;
   }
@@ -2190,6 +2243,7 @@ static int prepare_staged(
   int exit_code = 1;
   options.muon_path = muon_duplicate_path_string(muon_path);
   options.stage_dir = muon_duplicate_path_string(stage_dir);
+  options.deployed = !system_stage && !force && is_deployed_launcher();
   options.system_stage = system_stage;
   options.target =
       target == NULL || target[0] == '\0'
@@ -2197,7 +2251,7 @@ static int prepare_staged(
           : muon_duplicate_string(target);
   options.cache_dir =
       cache_dir == NULL || cache_dir[0] == '\0'
-          ? default_cache_dir()
+          ? muon_default_cache_dir()
           : muon_duplicate_path_string(cache_dir);
   options.force = force;
   options.quiet = quiet;
@@ -2456,7 +2510,7 @@ static int run_bundle_cef_command(int argc, char **argv) {
   ref.artifact_file_name = yyjson_get_str(yyjson_obj_get(file, "fileName"));
   ref.artifact_url = yyjson_get_str(yyjson_obj_get(file, "url"));
   ref.artifact_sha1 = yyjson_get_str(yyjson_obj_get(file, "sha1"));
-  char *default_cache = cache ? NULL : default_cache_dir();
+  char *default_cache = cache ? NULL : muon_default_cache_dir();
   if (!cache) cache = default_cache;
   int result = 1, locked = 0;
   char *archive = NULL, *directory = NULL, *compressed = NULL, *marker = NULL;

@@ -208,6 +208,8 @@ export const buildTestMuonBuilder = async (
     "LAUNCHER_LDFLAGS=",
     `LDLIBS=${libarchiveLib} ${bzip2Lib} ${zlibLib} -pthread`,
     "LAUNCHER_LDLIBS=-lxcb",
+    prepareExecutablePath,
+    launcherExecutablePath,
   ]);
 
   return {

@@ -4,6 +4,7 @@
 // https://github.com/kekyo/muon-ui
 
 #include <ctype.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -330,6 +331,25 @@ static int set_artifact_from_reference(const MuonCefReference *reference,
   return 0;
 }
 
+int muon_cef_artifact_from_candidate(const MuonCefReference *reference,
+                                      const char *version, const char *name,
+                                      const char *sha1, unsigned long long size,
+                                      MuonCefArtifact *artifact) {
+  if (!strcmp(version, reference->version))
+    return set_artifact_from_reference(reference, artifact);
+  if (!name || !*name || *name == '.' || strpbrk(name, "/\\:") ||
+      !sha1 || strlen(sha1) != 40 || !size) return -1;
+  artifact->version = muon_duplicate_string(version);
+  artifact->target = muon_duplicate_string(reference->target);
+  artifact->distribution = muon_duplicate_string(reference->distribution);
+  artifact->file_name = muon_duplicate_string(name);
+  artifact->url = resolve_artifact_url(name);
+  artifact->sha1 = muon_duplicate_string(sha1);
+  artifact->size = size;
+  return artifact->version && artifact->target && artifact->distribution &&
+         artifact->file_name && artifact->url && artifact->sha1 ? 0 : -1;
+}
+
 static int set_artifact_from_file(const char *version, const char *target,
                                   const char *distribution,
                                   yyjson_val *file_object,
@@ -338,7 +358,8 @@ static int set_artifact_from_file(const char *version, const char *target,
   char *sha1 = muon_json_copy_string(file_object, "sha1");
   unsigned long long size = 0;
   char *url = file_name == NULL ? NULL : resolve_artifact_url(file_name);
-  if (file_name == NULL || sha1 == NULL || url == NULL ||
+  if (file_name == NULL || !*file_name || *file_name == '.' ||
+      strpbrk(file_name, "/\\:") || sha1 == NULL || url == NULL ||
       muon_json_get_uint64(file_object, "size", &size) != 0) {
     free(file_name);
     free(sha1);
@@ -641,6 +662,57 @@ static int collect_policy_candidates(const char *cache_dir,
   return result;
 }
 
+static const char *chromium_for_version(const MuonCefCandidateList *list,
+                                         const char *version) {
+  const char *suffix = strstr(version, "+chromium-");
+  if (suffix) return suffix + strlen("+chromium-");
+  for (size_t i = 0; i < list->count; ++i)
+    if (!strcmp(list->values[i].artifact.version, version))
+      return list->values[i].chromium_version;
+  return NULL;
+}
+
+static int candidate_is_newer(const MuonCefCandidate *candidate,
+                              const MuonCefCandidateList *list, const char *version) {
+  if (!strcmp(candidate->artifact.version, version)) return 0;
+  const char *chromium = chromium_for_version(list, version);
+  int comparison = chromium
+      ? compare_numbered_versions(candidate->chromium_version, chromium) : 0;
+  if (!comparison)
+    comparison = compare_numbered_versions(candidate->artifact.version, version);
+  return comparison > 0;
+}
+
+int muon_cef_check_candidate(const char *cache, const MuonCefReference *reference,
+                             const char *policy, const char *exact,
+                             const char *current, const char *excluded,
+                             MuonCefArtifact *artifact) {
+  memset(artifact, 0, sizeof(*artifact));
+  if (!strcmp(policy, "tested") || !strcmp(policy, "exact")) {
+    const char *pin = !strcmp(policy, "tested") ? reference->version : exact;
+    if (!strcmp(pin, current)) return 0;
+    if (!strcmp(pin, reference->version))
+      return set_artifact_from_reference(reference, artifact);
+    return muon_prepare_resolve_cef_artifact(cache, pin, reference->target,
+                                             reference->distribution, artifact);
+  }
+  MuonCefCandidateList list;
+  if (collect_policy_candidates(cache, reference,
+                                !strcmp(policy, "same-major-latest"), &list))
+    return -1;
+  for (size_t i = 0; i < list.count; ++i) {
+    MuonCefCandidate *candidate = &list.values[i];
+    if (!candidate_is_newer(candidate, &list, current) ||
+        !candidate_is_newer(candidate, &list, reference->version) ||
+        (excluded && strstr(excluded, candidate->artifact.sha1))) continue;
+    *artifact = candidate->artifact;
+    memset(&candidate->artifact, 0, sizeof(candidate->artifact));
+    break;
+  }
+  free_candidate_list(&list);
+  return 0;
+}
+
 // Generated cef_api_versions.h repeats the macro in a branch for each OS.
 // Accept only the generator's simple platform conditions, never a positional
 // match or a partial match on the API number.
@@ -911,6 +983,7 @@ int muon_prepare_ensure_cef_artifact_cache_progress(
     result = 0;
   } else {
     muon_remove_recursive(temporary_path);
+    if (!copy_result) errno = EBADMSG;
   }
   free(artifacts_dir);
   free(temporary_path);

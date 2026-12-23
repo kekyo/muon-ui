@@ -2180,6 +2180,238 @@ lastCatalogUpdateUnix=0
     },
   );
 
+  it.each([
+    "auto",
+    "prepare-only",
+    "check-only",
+    "manual",
+    "corrupt",
+    "rollback",
+    "changed",
+    "portable",
+    "portable-rollback",
+    "cancel",
+    "concurrent",
+    "interrupted",
+    "retain",
+  ])(
+    "prepares and activates only authorized CEF updates offline in %s mode",
+    async (scenario) => {
+      const mode = ["auto", "prepare-only", "check-only", "manual"].includes(
+        scenario,
+      )
+        ? scenario
+        : ["changed", "concurrent"].includes(scenario)
+          ? "auto"
+          : "manual";
+      const next = await createFakeCefArchive(createTemporaryDirectory, {
+        archiveFileName: "cef-next.tar.bz2",
+        archiveRootName: "cef_binary_fake-cef.2_linux64_minimal",
+        libcefContent: "next cef library\n",
+      });
+      const fixture = await createPrepareFixture(undefined, [
+        { version: "fake-cef.2", chromiumVersion: "102", archive: next },
+        {
+          version: "fake-cef",
+          chromiumVersion: "100",
+          archive: getEmbeddedCefArchive(),
+        },
+      ]);
+      const stateHome = await createTemporaryDirectory("muon-cef-update-");
+      const appId = "scope.update";
+      const launcher = await writeEmbeddedLauncher(fixture, {
+        launcher: {
+          appId,
+          defaultVersionPolicy: "compat-latest",
+          cefUpdateMode: mode,
+        },
+      });
+      const portable = scenario.startsWith("portable");
+      if (portable) {
+        await writeFile(
+          join(fixture.muonPath, "muon-install.json"),
+          JSON.stringify({ type: "portable", runtimeMode: "in-place" }),
+        );
+        await mkdir(join(fixture.muonPath, "profile"));
+        await writeFile(join(fixture.muonPath, "profile/preserve"), "keep");
+      }
+      const runtime = portable
+        ? fixture.muonPath
+        : getLinuxPortableStateRuntimePath(stateHome, appId);
+      const updateRoot = join(
+        portable ? runtime : dirname(runtime),
+        "cef-update",
+      );
+      const core = join(fixture.muonPath, "muon-core");
+      await writeFile(
+        core,
+        `#!${process.execPath}
+const { Socket } = require("node:net");
+const { readFileSync } = require("node:fs");
+const { createInterface } = require("node:readline");
+const socket = new Socket({fd: Number(process.env.MUON_UPDATE_CHANNEL)});
+const lines = createInterface({input:socket})[Symbol.asyncIterator]();
+async function receive(id) {
+  for (;;) {
+    const line = (await lines.next()).value;
+    if (line.startsWith(id + " ")) return JSON.parse(line.slice(line.indexOf(" ") + 1));
+  }
+}
+async function run() {
+  const call = async (op) => { socket.write("1 " + op + "\\n"); return await receive("1"); };
+  const version = readFileSync("libcef.so","utf8").startsWith("next") ? "fake-cef.2" : "fake-cef";
+  if (process.env.TEST_CASE.endsWith("rollback") && version === "fake-cef.2") process.exit(11);
+  const results = [];
+  await call("started " + version + " fake-api-hash");
+  for (const op of JSON.parse(process.env.TEST_COMMANDS)) {
+    if (op.startsWith("cancel ")) {
+      socket.write("2 prepare " + op.slice(7) + "\\n");
+      const state = await receive("0");
+      results.push(await call("cancel " + state.operationId));
+    } else if (op.startsWith("await ")) {
+      let state = await call("get");
+      while (state.phase !== op.slice(6) && state.phase !== "failed")
+        state = await receive("0");
+      results.push(state);
+    } else results.push(await call(op));
+  }
+  console.log(JSON.stringify(results));
+  socket.end();
+}
+run().catch(e => {console.error(e); process.exitCode=1; socket.destroy()});
+`,
+      );
+      await chmod(core, 0o755);
+      const run = async (...commands: string[]) =>
+        JSON.parse(
+          (
+            await execFileAsync(launcher, [], {
+              timeout: 10000,
+              env: {
+                ...process.env,
+                DISPLAY: "",
+                XDG_STATE_HOME: stateHome,
+                MUON_CEF_CATALOG_URL: fixture.catalogPath,
+                MUON_CACHE_DIR: fixture.cacheDir,
+                TEST_COMMANDS: JSON.stringify(commands),
+                TEST_CASE: scenario,
+              },
+            })
+          ).stdout,
+        );
+      const current = async () =>
+        await readFile(join(runtime, "libcef.so"), "utf8");
+      if (mode === "manual") {
+        expect((await run("get"))[0]).toMatchObject({ phase: "idle", mode });
+        await expect(
+          access(join(fixture.cacheDir, "cef-catalog.json")),
+        ).rejects.toThrow();
+      }
+      const expected =
+        mode === "auto"
+          ? "scheduled"
+          : mode === "prepare-only"
+            ? "ready"
+            : "available";
+      const [state] = await run(
+        mode === "manual" ? "check" : "await " + expected,
+      );
+      expect(state).toMatchObject({
+        mode,
+        currentVersion: "fake-cef",
+        phase: expected,
+        candidate: { version: "fake-cef.2", sizeBytes: next.size },
+      });
+      const id = state.candidate.id;
+      if (scenario === "cancel") {
+        expect((await run("cancel " + id))[0]).toBe(true);
+        expect((await run("get"))[0]).toMatchObject({ phase: "cancelled" });
+      }
+      if (scenario === "retain")
+        expect((await run("check"))[0].candidate.id).toBe(id);
+      if (scenario === "interrupted") {
+        const file = join(updateRoot, "state.json");
+        const record = JSON.parse(await readFile(file, "utf8"));
+        await writeFile(
+          file,
+          JSON.stringify({
+            ...record,
+            operationId: "orphan",
+            phase: "downloading",
+          }),
+        );
+        expect((await run("get"))[0].phase).toBe("cancelled");
+      }
+      if (expected === "available") {
+        await expect(
+          access(join(fixture.cacheDir, "artifacts/cef", next.fileName)),
+        ).rejects.toThrow();
+        expect((await run("prepare " + id))[0].phase).toBe("ready");
+      }
+      await rm(fixture.cacheDir, { recursive: true, force: true });
+      await rm(fixture.catalogPath);
+      if (mode !== "auto") {
+        expect(
+          await run("schedule stale", "schedule " + id, "schedule " + id),
+        ).toEqual([false, true, false]);
+      }
+      expect(await current()).toBe("cef library\n");
+      if (scenario === "changed") {
+        await writeLauncherIni(runtime, "[cef]\nupdateMode=manual\n");
+        expect((await run("get"))[0]).toMatchObject({
+          phase: "ready",
+          mode: "manual",
+          candidate: { id: expect.not.stringMatching(id) },
+        });
+        expect(await current()).toBe("cef library\n");
+        return;
+      }
+      if (scenario === "concurrent") {
+        const hold = await execFileAsync(
+          "flock",
+          ["--shared", join(updateRoot, "in-use"), launcher],
+          {
+            env: {
+              ...process.env,
+              TEST_CASE: scenario,
+              TEST_COMMANDS: '["get"]',
+              XDG_STATE_HOME: stateHome,
+              MUON_CACHE_DIR: fixture.cacheDir,
+              DISPLAY: "",
+            },
+            timeout: 10000,
+          },
+        );
+        expect(JSON.parse(hold.stdout)[0]).toMatchObject({
+          phase: "scheduled",
+          blockedReason: "in-use",
+        });
+      }
+      if (portable)
+        expect(await readFile(join(runtime, "profile/preserve"), "utf8")).toBe(
+          "keep",
+        );
+      if (scenario === "corrupt" || scenario.endsWith("rollback")) {
+        if (scenario === "corrupt")
+          await writeFile(join(updateRoot, "payload/libcef.so"), "corrupt");
+        expect((await run("get"))[0]).toMatchObject({
+          currentVersion: "fake-cef",
+          lastActivation: {
+            candidateId: id,
+            status: scenario === "corrupt" ? "failed" : "rolled-back",
+          },
+        });
+        expect(await current()).toBe("cef library\n");
+        return;
+      }
+      expect((await run("get"))[0]).toMatchObject({
+        currentVersion: "fake-cef.2",
+        lastActivation: { status: "applied", candidateId: id },
+      });
+      expect(await current()).toBe("next cef library\n");
+    },
+  );
+
   it("selects the latest same-major CEF artifact with a matching API hash", async () => {
     const latestSameMajor = await createFakeCefArchive(
       createTemporaryDirectory,
@@ -5231,7 +5463,7 @@ exit 17
   });
 
   it.each(["standalone", "appimage"])(
-    "uses embedded defaultVersionPolicy for %s when launcher ini omits versionPolicy",
+    "defers the embedded %s version policy until the first browser starts",
     async (installType) => {
       const compatible = await createFakeCefArchive(createTemporaryDirectory, {
         archiveFileName: "cef-launcher-compatible.tar.bz2",
@@ -5306,7 +5538,18 @@ exit 17
 
       await expect(
         readFile(join(stateRuntimePath, "libcef.so"), "utf8"),
-      ).resolves.toBe("launcher compatible cef library\n");
+      ).resolves.toBe("cef library\n");
+      await expect(
+        access(join(fixture.cacheDir, "cef-catalog.json")),
+      ).rejects.toThrow();
+      expect(
+        JSON.parse(
+          await readFile(
+            join(dirname(stateRuntimePath), "cef-update/state.json"),
+            "utf8",
+          ),
+        ),
+      ).toMatchObject({ policy: "compat-latest", phase: "idle" });
       await expect(
         access(join(fixture.muonPath, "libcef.so")),
       ).rejects.toThrow();

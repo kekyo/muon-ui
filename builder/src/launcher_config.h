@@ -12,6 +12,8 @@
 #define MUON_LAUNCHER_DEFAULT_CATALOG_REFRESH_INTERVAL_SECONDS 604800ULL
 
 typedef struct {
+  /** Optional user override. An empty value inherits launcher.cefUpdateMode. */
+  char cef_update_mode[16];
   /** Effective CEF version selection policy. */
   char *cef_version_policy;
   /** Whether cef_version_policy was explicitly present in the ini file. */
@@ -46,6 +48,8 @@ int muon_launcher_config_read_with_default(const char *runtime_dir,
 int muon_launcher_config_write(const char *runtime_dir,
                                 const MuonLauncherConfig *config);
 int muon_launcher_config_validate(const MuonLauncherConfig *config);
+int muon_launcher_valid_update_mode(const char *mode);
+int muon_launcher_read_settings(const char *runtime_dir, MuonLauncherConfig *config);
 /**
  * Reads the embedded muon.json launcher.defaultVersionPolicy from this
  * executable.

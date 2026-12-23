@@ -766,7 +766,14 @@ void muon_launcher_config_free(MuonLauncherConfig *config) {
   memset(config, 0, sizeof(*config));
 }
 
+int muon_launcher_valid_update_mode(const char *mode) {
+  return mode && (!strcmp(mode, "auto") || !strcmp(mode, "manual") ||
+                  !strcmp(mode, "prepare-only") || !strcmp(mode, "check-only"));
+}
+
 int muon_launcher_config_validate(const MuonLauncherConfig *config) {
+  if (*config->cef_update_mode && !muon_launcher_valid_update_mode(config->cef_update_mode))
+    return -1;
   if (config->cef_version_policy == NULL ||
       !is_valid_policy(config->cef_version_policy)) {
     muon_print_error("Invalid CEF version policy in muon-launcher.ini.\n");
@@ -786,6 +793,11 @@ int muon_launcher_config_validate(const MuonLauncherConfig *config) {
 
 static int apply_entry(MuonLauncherConfig *config, const char *section,
                        const char *key, const char *value) {
+  if (!strcmp(section, "cef") && !strcmp(key, "updateMode")) {
+    if (!muon_launcher_valid_update_mode(value)) return -1;
+    strcpy(config->cef_update_mode, value);
+    return 0;
+  }
   if (strcmp(section, "cef") == 0 && strcmp(key, "versionPolicy") == 0) {
     if (!is_valid_policy(value)) {
       muon_print_error("Invalid CEF version policy: %s\n", value);
@@ -938,6 +950,8 @@ int muon_launcher_config_write(const char *runtime_dir,
                "\n"
                "[cef]\n",
                config->catalog_refresh_interval_seconds);
+  if (*config->cef_update_mode)
+    size += snprintf(NULL, 0, "updateMode=%s\n", config->cef_update_mode);
   if (config->has_cef_version_policy) {
     size += snprintf(NULL, 0, "versionPolicy=%s\n",
                      config->cef_version_policy);
@@ -990,6 +1004,8 @@ int muon_launcher_config_write(const char *runtime_dir,
       "\n"
       "[cef]\n",
       config->catalog_refresh_interval_seconds);
+  if (*config->cef_update_mode)
+    MUON_WRITE_LAUNCHER_CONFIG("updateMode=%s\n", config->cef_update_mode);
   if (config->has_cef_version_policy) {
     MUON_WRITE_LAUNCHER_CONFIG("versionPolicy=%s\n",
                                 config->cef_version_policy);

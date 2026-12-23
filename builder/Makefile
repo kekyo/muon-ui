@@ -45,7 +45,12 @@ QUICKJS_FLAGS += -msse2 -mfpmath=sse
 endif
 endif
 
-PREPARE_OBJECTS := $(OUT_DIR)/prepare.o $(OUT_DIR)/prepare_cef.o $(OUT_DIR)/prepare_node.o $(OUT_DIR)/launcher_config.o $(OUT_DIR)/common.o $(OUT_DIR)/sha1.o $(OUT_DIR)/sha2.o $(OUT_DIR)/yyjson.o
+PREPARE_OBJECTS := $(OUT_DIR)/prepare.o $(OUT_DIR)/prepare_cef.o $(OUT_DIR)/prepare_node.o $(OUT_DIR)/launcher_config.o $(OUT_DIR)/common.o $(OUT_DIR)/sha1.o $(OUT_DIR)/sha2.o $(OUT_DIR)/yyjson.o $(OUT_DIR)/cef_update.o
+
+$(OUT_DIR)/prepare.o: src/cef_update.h
+$(OUT_DIR)/cef_update.o: src/cef_update.c src/cef_update.h src/prepare_cef.h src/launcher_config.h src/common.h
+	mkdir -p "$(OUT_DIR)"
+	$(CC) $(CPPFLAGS) $(SHA2_CPPFLAGS) $(CFLAGS) -c -o "$@" "$<"
 PREPARE_RESOURCE_OBJECTS := $(OUT_DIR)/muon_prepare_resource.o $(OUT_DIR)/engraver.o
 
 ifneq ($(strip $(PREPARE_WINDOWS_RESOURCE_OBJECTS)),)

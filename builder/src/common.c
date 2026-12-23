@@ -387,7 +387,7 @@ static int muon_close(int descriptor) { return _close(descriptor); }
 
 static int muon_getpid(void) { return _getpid(); }
 
-static int muon_lstat(const char *path, struct stat *entry) {
+int muon_lstat(const char *path, struct stat *entry) {
   return muon_stat(path, entry);
 }
 
@@ -491,7 +491,7 @@ static int muon_close(int descriptor) { return close(descriptor); }
 
 static int muon_getpid(void) { return (int)getpid(); }
 
-static int muon_lstat(const char *path, struct stat *entry) {
+int muon_lstat(const char *path, struct stat *entry) {
   return lstat(path, entry);
 }
 

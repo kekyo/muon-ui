@@ -132,6 +132,20 @@ cat >"${LAUNCHER_STATE_HARNESS}" <<'HARNESS_EOF'
 #undef main
 #undef wmain
 
+MuonUpdate *muon_update_open(const char *runtime, const char *cache,
+                             const char *app, int portable) {
+  (void)runtime; (void)cache; (void)app; (void)portable;
+  return (MuonUpdate *)(uintptr_t)1;
+}
+int muon_update_begin(MuonUpdate *u, int apply) { (void)u; (void)apply; return 0; }
+int muon_update_connect(MuonUpdate *u) { (void)u; return 0; }
+void muon_update_serve(MuonUpdate *u) { (void)u; }
+int muon_update_finish(MuonUpdate *u, int code) { (void)u; (void)code; return 0; }
+void muon_update_close(MuonUpdate *u) { (void)u; }
+#ifdef _WIN32
+int muon_update_worker(const char *handle) { (void)handle; return 1; }
+#endif
+
 char *muon_substring(const char *start, size_t length) {
   char *result = (char *)malloc(length + 1);
   if (result == NULL) {

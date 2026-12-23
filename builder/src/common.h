@@ -123,6 +123,7 @@ FILE *muon_fopen(const char *path, const char *mode);
  * @return 0 on success, or -1 with errno set on failure.
  */
 int muon_stat(const char *path, struct stat *entry);
+int muon_lstat(const char *path, struct stat *entry);
 
 /**
  * Updates platform file mode bits using a UTF-8 path.

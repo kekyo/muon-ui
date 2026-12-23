@@ -66,6 +66,17 @@ typedef struct {
 int muon_cef_header_matches(const char *content,
                             const MuonCefReference *reference);
 
+/** Resolve at most one candidate. An empty artifact means no upgrade. */
+int muon_cef_check_candidate(const char *cache, const MuonCefReference *reference,
+                             const char *policy, const char *exact,
+                             const char *current, const char *excluded,
+                             MuonCefArtifact *artifact);
+/** Reconstruct a previously selected archive using the configured source. */
+int muon_cef_artifact_from_candidate(const MuonCefReference *reference,
+                                      const char *version, const char *name,
+                                      const char *sha1, unsigned long long size,
+                                      MuonCefArtifact *artifact);
+
 /**
  * Sets quiet mode for CEF preparation diagnostics.
  *

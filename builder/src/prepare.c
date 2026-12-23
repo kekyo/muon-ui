@@ -21,6 +21,7 @@
 #endif
 
 #include "prepare.h"
+#include "cef_update.h"
 #include "prepare_cef.h"
 #include "prepare_node.h"
 #include "launcher_config.h"
@@ -53,6 +54,11 @@ typedef struct {
 typedef struct {
   char *muon_path;
   char *cef_path;
+  char bundle_digest[SHA256_DIGEST_STRING_LENGTH];
+  unsigned long long bundle_size;
+  int deployed;
+  int runtime_in_use;
+  char cef_update_mode[16];
   char *stage_dir;
   const MuonSystemStage *system_stage;
   char *output_dir;
@@ -72,6 +78,9 @@ typedef struct {
   unsigned long long node_last_catalog_update_unix;
   int update_requested;
   unsigned long long update_requested_at_unix;
+  unsigned long long refresh_id;
+  int node_refreshed;
+  int cef_refreshed;
   int write_launcher_config;
   int force;
   int quiet;
@@ -469,9 +478,43 @@ static char *sanitize_key(const char *value) {
 }
 
 static int extract_archive(
-    const char *archive_path, const char *destination, size_t *file_count,
+    const PrepareOptions *options, const char *archive_path,
+    const char *destination, size_t *file_count,
     MuonPrepareProgressCallback progress_callback, void *progress_user_data,
     char *sandbox_sha256) {
+  if (options->deployed && *options->bundle_digest) {
+    const char *current = options->stage_dir ? options->stage_dir : destination;
+    int inherited = muon_update_inherit(current, destination, file_count);
+    if (inherited != 0) return inherited > 0 ? 0 : -1;
+  }
+  if (options->deployed && !options->bundle_size) {
+    // Resolve the bootstrap archive lazily, only after a runtime cache miss.
+    MuonCefReference ref;
+    MuonCefArtifact artifact = {0};
+    char *source = NULL;
+    if (muon_update_reference(&ref) ||
+        muon_prepare_ensure_cef_archive_cache_for_policy_progress(
+            options->cache_dir, &ref, "tested", NULL, 0, &artifact, &source,
+            progress_callback, progress_user_data)) return -1;
+    PrepareOptions initial = *options;
+    initial.bundle_size = artifact.size;
+    initial.bundle_digest[0] = 0;
+    int result = extract_archive(&initial, source, destination, file_count,
+                                  progress_callback, progress_user_data, sandbox_sha256);
+    free(source);
+    muon_prepare_free_cef_artifact(&artifact);
+    return result;
+  }
+  if (*options->bundle_digest) {
+    char digest[SHA256_DIGEST_STRING_LENGTH];
+    unsigned long long size;
+    if (muon_get_file_size(archive_path, &size) || size != options->bundle_size ||
+        muon_sha256_file_hex(archive_path, digest) ||
+        strcmp(digest, options->bundle_digest)) {
+      muon_print_error("Missing or damaged CEF bundle: %s\n", archive_path);
+      return -1;
+    }
+  }
   if (muon_ensure_directory(destination) != 0) {
     return -1;
   }
@@ -503,6 +546,12 @@ static int extract_archive(
   const int has_release = muon_path_exists(release_path);
   const int has_resources = muon_path_exists(resource_path);
   int result = 0;
+  if (options->deployed && has_release && has_resources) {
+    MuonCefReference reference;
+    if (muon_update_reference(&reference) ||
+        muon_update_record_files(destination, release_path, resource_path,
+                                 reference.version)) result = -1;
+  }
   if (sandbox_sha256 != NULL) {
     // Record the verified CEF executable before merging Release, Resources
     // and the application payload. Only those bytes may become setuid.
@@ -548,7 +597,7 @@ static int extract_archive(
   return result;
 }
 
-static char *default_cache_dir(void) {
+char *muon_default_cache_dir(void) {
   static const char *const names[] = {
       "MUON_CACHE_DIR",
 #ifdef _WIN32
@@ -593,6 +642,7 @@ static int apply_launcher_config(PrepareOptions *options,
   free(options->cef_version_policy);
   free(options->cef_exact_version);
   options->cef_version_policy = policy;
+  strcpy(options->cef_update_mode, config->cef_update_mode);
   options->cef_exact_version = exact_version;
   options->has_cef_version_policy = config->has_cef_version_policy;
   options->has_cef_exact_version = config->has_cef_exact_version;
@@ -604,10 +654,13 @@ static int apply_launcher_config(PrepareOptions *options,
       config->node_last_catalog_update_unix;
   options->update_requested = config->update_requested;
   options->update_requested_at_unix = config->update_requested_at_unix;
+  options->refresh_id = config->refresh_id;
+  options->node_refreshed = config->node_refreshed;
+  options->cef_refreshed = config->cef_refreshed;
   return 0;
 }
 
-static int read_launcher_config_with_embedded_default(
+int muon_launcher_read_settings(
     const char *runtime_dir,
     MuonLauncherConfig *config) {
   char *default_version_policy = NULL;
@@ -652,7 +705,7 @@ static int load_launcher_config_if_present(PrepareOptions *options) {
     return apply_embedded_default_policy_if_needed(options);
   }
   MuonLauncherConfig config;
-  if (read_launcher_config_with_embedded_default(config_dir, &config) != 0) {
+  if (muon_launcher_read_settings(config_dir, &config) != 0) {
     return -1;
   }
   const int result = apply_launcher_config(options, &config);
@@ -684,6 +737,7 @@ static int save_launcher_config_to_directory(const PrepareOptions *options,
       muon_duplicate_string(options->cef_version_policy);
   config.cef_exact_version = muon_duplicate_string(options->cef_exact_version);
   config.has_cef_version_policy = options->has_cef_version_policy;
+  strcpy(config.cef_update_mode, options->cef_update_mode);
   config.has_cef_exact_version = options->has_cef_exact_version;
   config.catalog_refresh_interval_seconds =
       options->catalog_refresh_interval_seconds;
@@ -693,6 +747,9 @@ static int save_launcher_config_to_directory(const PrepareOptions *options,
       options->node_last_catalog_update_unix;
   config.update_requested = options->update_requested;
   config.update_requested_at_unix = options->update_requested_at_unix;
+  config.refresh_id = options->refresh_id;
+  config.node_refreshed = options->node_refreshed;
+  config.cef_refreshed = options->cef_refreshed;
   if (config.cef_version_policy == NULL || config.cef_exact_version == NULL) {
     muon_launcher_config_free(&config);
     return -1;
@@ -796,6 +853,13 @@ static MuonCefReference create_cef_reference(
   return reference;
 }
 
+int muon_update_reference(MuonCefReference *reference) {
+  const MuonRuntimeInfo *info = get_embedded_runtime_info();
+  if (!info) return -1;
+  *reference = create_cef_reference(info);
+  return 0;
+}
+
 static int ensure_cef_archive_cache(const PrepareOptions *options,
                                     const MuonRuntimeInfo *runtime_info,
                                     char **cef_path) {
@@ -874,6 +938,34 @@ static void *run_node_prepare_thread(void *argument) {
 static int prepare_cef_archive_input(
     PrepareOptions *options, const MuonRuntimeInfo *runtime_info,
     int cef_is_archive, char **cef_path, CatalogRefreshOutcome *catalog) {
+  if (cef_is_archive && !*cef_path && !options->force) {
+    const int check_system_update = options->system_stage &&
+        options->system_stage->installed_sandbox_sha256 && policy_uses_catalog(options);
+    if (muon_launcher_cef_bundle(runtime_info->target, runtime_info->cef_reference_version,
+                                 options->bundle_digest, &options->bundle_size)) {
+      muon_print_error("Invalid embedded CEF bundle metadata.\n");
+      return -1;
+    }
+    if (check_system_update) {
+      // A valid bundle bootstraps a system installation. Later checks use
+      // only the installed policy and the helper's private download cache.
+      options->bundle_digest[0] = '\0';
+      options->bundle_size = 0;
+    } else if (*options->bundle_digest) {
+      *cef_path = muon_path_join3(options->muon_path, "cef-bundle", "cef.tar.gz");
+      return *cef_path ? 0 : -1;
+    }
+    if (options->deployed) {
+      SHA256_CTX context;
+      uint8_t digest[SHA256_DIGEST_LENGTH];
+      SHA256_Init(&context);
+      muon_sha256_update_string(&context, runtime_info->cef_reference_artifact.sha1);
+      SHA256_Final(digest, &context);
+      muon_sha256_digest_to_hex(digest, options->bundle_digest);
+      *cef_path = muon_duplicate_string(runtime_info->cef_reference_artifact.file_name);
+      return *cef_path ? 0 : -1;
+    }
+  }
   const int catalog_required =
       strcmp(options->cef_version_policy, "exact") == 0;
   catalog->applicable =
@@ -966,8 +1058,16 @@ static int prepare_runtime_archive_inputs(
       node_task->result != 0) {
     return -1;
   }
-  clear_catalog_update_request_if_satisfied(
-      options, &cef_catalog, &node_task->catalog);
+  if (options->deployed && options->update_requested) {
+    if (!node_required || node_task->catalog.updated) options->node_refreshed = 1;
+    if (options->node_refreshed && options->cef_refreshed) {
+      options->update_requested = 0;
+      options->refresh_id = options->update_requested_at_unix = 0;
+      options->node_refreshed = options->cef_refreshed = 0;
+    }
+  } else if (!options->deployed)
+    clear_catalog_update_request_if_satisfied(
+        options, &cef_catalog, &node_task->catalog);
   return 0;
 }
 
@@ -1128,6 +1228,8 @@ static int staging_root_entry_is_generated_runtime_state(const char *name) {
     return 1;
   }
   static const char *const generated_entries[] = {
+      "cef-bundle",
+      "cef-update",
       ".muon-ready.json",
       ".muon-runtime-ready.json",
       ".muon-cef-ready.json",
@@ -1476,6 +1578,23 @@ static char *create_runtime_ready_content(const char *muon_fingerprint,
   return result;
 }
 
+int muon_system_runtime_matches(const char *source, const char *runtime,
+                                const char *sandbox_sha256) {
+  char fingerprint[SHA256_DIGEST_STRING_LENGTH];
+  if (!*sandbox_sha256 || fingerprint_staging_muon_source(source, fingerprint))
+    return 0;
+  char *file = muon_path_join(runtime, ".muon-runtime-ready.json");
+  yyjson_doc *doc = file ? muon_json_read_file(file) : NULL;
+  free(file);
+  if (!doc) return 0;
+  yyjson_val *marker = yyjson_doc_get_root(doc);
+  int matches = yyjson_is_true(yyjson_obj_get(marker, "ready")) &&
+      yyjson_equals_str(yyjson_obj_get(marker, "muonFingerprint"), fingerprint) &&
+      yyjson_equals_str(yyjson_obj_get(marker, "systemSandboxSha256"), sandbox_sha256);
+  yyjson_doc_free(doc);
+  return matches;
+}
+
 static int prepare_staging_locked(
     const PrepareOptions *options, const MuonRuntimeInfo *runtime_info,
     const char *cef_path, int cef_is_archive, const char *node_archive_path,
@@ -1485,10 +1604,13 @@ static int prepare_staging_locked(
   char cef_fingerprint[SHA256_DIGEST_STRING_LENGTH];
   if (fingerprint_staging_muon_source(options->muon_path, muon_fingerprint) !=
           0 ||
-      fingerprint_staging_cef_source(cef_path, cef_is_archive,
-                                     cef_fingerprint) != 0) {
+      (!*options->bundle_digest &&
+       fingerprint_staging_cef_source(cef_path, cef_is_archive,
+                                      cef_fingerprint) != 0)) {
     return -1;
   }
+  if (*options->bundle_digest)
+    memcpy(cef_fingerprint, options->bundle_digest, sizeof(cef_fingerprint));
   const char *node_fingerprint =
       node_archive_path == NULL ? kEmptyFingerprint : node_artifact->sha256;
   if (node_fingerprint == NULL) {
@@ -1526,6 +1648,10 @@ static int prepare_staging_locked(
         result, options->stage_dir, options->muon_path, cef_path, 1);
     goto cleanup;
   }
+  if (options->runtime_in_use) {
+    muon_print_error("The runtime is in use. Close other windows and services before updating.\n");
+    goto cleanup;
+  }
   temporary_directory =
       system_stage ? muon_path_join(system_stage->workspace, "runtime")
                    : muon_create_temporary_path(transaction->parent,
@@ -1552,7 +1678,7 @@ static int prepare_staging_locked(
                    (unsigned long long)muon_file_count);
   char sandbox_sha256[SHA256_DIGEST_STRING_LENGTH] = {0};
   if ((cef_is_archive
-           ? extract_archive(cef_path, temporary_directory, &cef_file_count,
+           ? extract_archive(options, cef_path, temporary_directory, &cef_file_count,
                              get_prepare_progress_callback(options),
                              get_prepare_progress_user_data(options),
                              system_stage ? sandbox_sha256 : NULL)
@@ -1599,7 +1725,8 @@ static int prepare_staging_locked(
     // place on any failure up to and including the atomic exchange.
     if (set_prepare_result(result, options->stage_dir, options->muon_path,
                            cef_path, 0) != 0 ||
-        system_stage->publish(temporary_directory, options->stage_dir, 0) != 0) {
+        system_stage->publish(temporary_directory, system_stage->pending
+            ? system_stage->pending : options->stage_dir, 0) != 0) {
       goto cleanup;
     }
     prepare_result = 0;
@@ -1633,7 +1760,9 @@ static int prepare_runtime_in_place_locked(
     const char *cef_path, int cef_is_archive, const char *node_archive_path,
     const MuonNodeArtifact *node_artifact, PrepareResult *result) {
   char cef_fingerprint[SHA256_DIGEST_STRING_LENGTH];
-  if ((cef_is_archive
+  if (*options->bundle_digest)
+    memcpy(cef_fingerprint, options->bundle_digest, sizeof(cef_fingerprint));
+  else if ((cef_is_archive
            ? muon_fingerprint_path_recursive(cef_path, "", cef_fingerprint)
            : fingerprint_cef_source(cef_path, cef_fingerprint)) != 0) {
     return -1;
@@ -1664,6 +1793,10 @@ static int prepare_runtime_in_place_locked(
     return set_result;
   }
   int prepare_result = -1;
+  if (options->runtime_in_use) {
+    muon_print_error("The runtime is in use. Close other windows and services before updating.\n");
+    goto cleanup;
+  }
   if (muon_remove_recursive(ready_path) != 0) {
     goto cleanup;
   }
@@ -1671,7 +1804,7 @@ static int prepare_runtime_in_place_locked(
   prepare_report_progress(options, MUON_PREPARE_PROGRESS_PHASE_INSTALLING,
                           "Installing CEF runtime...", 0, 0, 0);
   if ((cef_is_archive
-           ? extract_archive(cef_path, options->muon_path, &cef_file_count,
+           ? extract_archive(options, cef_path, options->muon_path, &cef_file_count,
                              get_prepare_progress_callback(options),
                              get_prepare_progress_user_data(options), NULL)
            : copy_cef_source(cef_path, options->muon_path,
@@ -1900,6 +2033,8 @@ static void print_usage(void) {
       "[--stage-dir <path>] [--target <target>] [--cache-dir <path>] "
       "[--node-runtime-requirement <json>] "
       "[--force] [--quiet|-q] [--json]\n"
+      "       muon-builder bundle-cef --reference <json> --target <target> "
+      "--output-dir <path> [--cache-dir <path>] --json\n"
       "       muon-builder buildtime --version <cefVersion> --target <target> "
       "--output-dir <path> [--cache-dir <path>] [--force] [--quiet|-q] "
       "[--json]\n"
@@ -1956,7 +2091,7 @@ static int parse_runtime_arguments(int argc, char **argv, int start_index,
     return -1;
   }
   if (options->cache_dir == NULL) {
-    options->cache_dir = default_cache_dir();
+    options->cache_dir = muon_default_cache_dir();
     options->owns_cache_dir = 1;
   }
   if (options->target == NULL) {
@@ -2016,7 +2151,7 @@ static int parse_buildtime_arguments(int argc, char **argv, int start_index,
     return -1;
   }
   if (options->cache_dir == NULL) {
-    options->cache_dir = default_cache_dir();
+    options->cache_dir = muon_default_cache_dir();
     options->owns_cache_dir = 1;
   }
   if (options->target == NULL) {
@@ -2033,9 +2168,16 @@ static int parse_buildtime_arguments(int argc, char **argv, int start_index,
              : 0;
 }
 
+int muon_launcher_is_deployed(void) {
+  char *id = NULL;
+  int deployed = !muon_launcher_get_embedded_app_id(&id) && id && *id;
+  free(id);
+  return deployed;
+}
+
 int muon_prepare_in_place_with_progress(
     const char *muon_path, const char *target, const char *cache_dir, int force,
-    int quiet, MuonPrepareProgressCallback progress_callback,
+    int quiet, int runtime_in_use, MuonPrepareProgressCallback progress_callback,
     void *progress_user_data) {
   setvbuf(stderr, NULL, _IONBF, 0);
   muon_set_quiet(0);
@@ -2045,6 +2187,8 @@ int muon_prepare_in_place_with_progress(
   PrepareRuntimeTransaction transaction = {0};
   char *cef_path = NULL;
   int exit_code = 1;
+  options.runtime_in_use = runtime_in_use;
+  options.deployed = !force && muon_launcher_is_deployed();
   options.muon_path = muon_duplicate_path_string(muon_path);
   options.target =
       target == NULL || target[0] == '\0'
@@ -2052,7 +2196,7 @@ int muon_prepare_in_place_with_progress(
           : muon_duplicate_string(target);
   options.cache_dir =
       cache_dir == NULL || cache_dir[0] == '\0'
-          ? default_cache_dir()
+          ? muon_default_cache_dir()
           : muon_duplicate_path_string(cache_dir);
   options.force = force;
   options.quiet = quiet;
@@ -2088,7 +2232,7 @@ int muon_prepare_in_place_with_progress(
     goto cleanup_paths;
   }
   MuonLauncherConfig launcher_config;
-  if (read_launcher_config_with_embedded_default(options.muon_path,
+  if (muon_launcher_read_settings(options.muon_path,
                                                  &launcher_config) != 0) {
     goto cleanup_paths;
   }
@@ -2140,14 +2284,14 @@ cleanup_paths:
 int muon_prepare_in_place(const char *muon_path, const char *target,
                           const char *cache_dir, int force, int quiet) {
   return muon_prepare_in_place_with_progress(muon_path, target, cache_dir,
-                                             force, quiet, NULL, NULL);
+                                             force, quiet, 0, NULL, NULL);
 }
 
 static int prepare_staged(
     const char *muon_path, const char *stage_dir, const char *target,
     const char *cache_dir, int force, int quiet,
     MuonPrepareProgressCallback progress_callback, void *progress_user_data,
-    const MuonSystemStage *system_stage) {
+    const MuonSystemStage *system_stage, int runtime_in_use) {
   setvbuf(stderr, NULL, _IONBF, 0);
   muon_set_quiet(0);
   PrepareOptions options = {0};
@@ -2157,6 +2301,8 @@ static int prepare_staged(
   int exit_code = 1;
   options.muon_path = muon_duplicate_path_string(muon_path);
   options.stage_dir = muon_duplicate_path_string(stage_dir);
+  options.runtime_in_use = runtime_in_use;
+  options.deployed = !system_stage && !force && muon_launcher_is_deployed();
   options.system_stage = system_stage;
   options.target =
       target == NULL || target[0] == '\0'
@@ -2164,7 +2310,7 @@ static int prepare_staged(
           : muon_duplicate_string(target);
   options.cache_dir =
       cache_dir == NULL || cache_dir[0] == '\0'
-          ? default_cache_dir()
+          ? muon_default_cache_dir()
           : muon_duplicate_path_string(cache_dir);
   options.force = force;
   options.quiet = quiet;
@@ -2231,16 +2377,16 @@ cleanup_paths:
 
 int muon_prepare_staged_with_progress(
     const char *muon_path, const char *stage_dir, const char *target,
-    const char *cache_dir, int force, int quiet,
+    const char *cache_dir, int force, int quiet, int runtime_in_use,
     MuonPrepareProgressCallback progress_callback, void *progress_user_data) {
   return prepare_staged(muon_path, stage_dir, target, cache_dir, force, quiet,
-                        progress_callback, progress_user_data, NULL);
+                        progress_callback, progress_user_data, NULL, runtime_in_use);
 }
 
 int muon_prepare_system_runtime(const char *source, const char *runtime,
                                 const char *target, const char *cache,
                                 const MuonSystemStage *stage) {
-  return prepare_staged(source, runtime, target, cache, 0, 0, NULL, NULL, stage);
+  return prepare_staged(source, runtime, target, cache, 0, 0, NULL, NULL, stage, 0);
 }
 
 static int run_runtime_command(int argc, char **argv, int start_index) {
@@ -2392,6 +2538,110 @@ cleanup_artifact:
   return exit_code;
 }
 
+// Use the target's reference, even when this builder runs on another OS.
+static int run_bundle_cef_command(int argc, char **argv) {
+  const char *input = NULL, *target = NULL, *output = NULL, *cache = NULL;
+  for (int i = 2; i < argc; ++i) {
+    if (!strcmp(argv[i], "--json") || !strcmp(argv[i], "--quiet")) continue;
+    if (i + 1 >= argc) return 1;
+    const char *key = argv[i++];
+    if (!strcmp(key, "--reference")) input = argv[i];
+    else if (!strcmp(key, "--target")) target = argv[i];
+    else if (!strcmp(key, "--output-dir")) output = argv[i];
+    else if (!strcmp(key, "--cache-dir")) cache = argv[i];
+    else return 1;
+  }
+  const char *platform = muon_cef_target_from_public_target(target);
+  if (!platform || !input || !output) {
+    print_usage();
+    return 1;
+  }
+  yyjson_doc *doc = muon_json_read_file(input);
+  if (!doc) return 1;
+  yyjson_val *root = yyjson_doc_get_root(doc);
+  yyjson_val *file = yyjson_obj_get(root, "artifact");
+  const char *source_hash = yyjson_get_str(yyjson_obj_get(file, "sha256"));
+  MuonCefReference ref = {0};
+  ref.version = yyjson_get_str(yyjson_obj_get(root, "version"));
+  ref.distribution = "minimal";
+  ref.target = platform;
+  ref.api_hash = yyjson_get_str(yyjson_obj_get(root, "apiHash"));
+  ref.artifact_file_name = yyjson_get_str(yyjson_obj_get(file, "fileName"));
+  ref.artifact_url = yyjson_get_str(yyjson_obj_get(file, "url"));
+  ref.artifact_sha1 = yyjson_get_str(yyjson_obj_get(file, "sha1"));
+  char *default_cache = cache ? NULL : muon_default_cache_dir();
+  if (!cache) cache = default_cache;
+  int result = 1, locked = 0;
+  char *archive = NULL, *directory = NULL, *compressed = NULL, *marker = NULL;
+  char *lock = NULL, *header = NULL, *bundle = NULL, *temp = NULL;
+  char hash[SHA256_DIGEST_STRING_LENGTH];
+  MuonCefArtifact artifact = {0};
+  unsigned long long size = 0;
+  if (!cache || !ref.version || !ref.api_hash || !ref.artifact_file_name ||
+      !ref.artifact_url || !ref.artifact_sha1 || !source_hash ||
+      !yyjson_equals_str(yyjson_obj_get(root, "target"), target) ||
+      strpbrk(ref.artifact_file_name, "/\\:") || ref.artifact_file_name[0] == '.' ||
+      muon_json_get_int(root, "apiVersion", &ref.api_version) ||
+      muon_json_get_uint64(file, "size", &ref.artifact_size) ||
+      !ref.artifact_size || !ref.api_version || !*ref.api_hash) {
+    muon_print_error("Invalid CEF reference for %s: %s\n", target, input);
+    goto done;
+  }
+  if (muon_prepare_ensure_cef_archive_cache_for_policy(
+          cache, &ref, "tested", NULL, 0, &artifact, &archive) != 0) goto done;
+  if (muon_sha256_file_hex(archive, hash) || strcmp(source_hash, hash)) {
+    muon_print_error("CEF reference SHA-256 mismatch for %s\n", target);
+    goto done;
+  }
+  // Include the complete target contract, including its expected API hash.
+  char key[SHA256_DIGEST_STRING_LENGTH];
+  if (muon_sha256_file_hex(input, key)) goto done;
+  directory = muon_path_join3(cache, "cef-bundles-v1", key);
+  if (!directory || muon_ensure_directory(directory)) goto done;
+  compressed = muon_path_join(directory, "cef.tar.gz");
+  marker = muon_path_join(directory, "sha256");
+  lock = muon_path_join(directory, "lock");
+  bundle = muon_path_join(output, "cef.tar.gz");
+  if (!compressed || !marker || !bundle || !lock || muon_acquire_lock(lock)) goto done;
+  locked = 1;
+  if (!muon_path_exists(compressed) || !muon_path_exists(marker) ||
+      muon_sha256_file_hex(compressed, hash) || !muon_ready_file_matches(marker, hash)) {
+    temp = muon_create_temporary_path(directory, "bundle");
+    if (!temp || muon_repack_cef(archive, temp, &header) ||
+        !muon_cef_header_matches(header, &ref) ||
+        muon_sha256_file_hex(temp, hash) || muon_atomic_replace(temp, compressed) ||
+        muon_write_text_file(marker, hash)) goto done;
+  }
+  if (muon_ensure_directory(output) || muon_copy_file(compressed, bundle, 0644) ||
+      muon_get_file_size(bundle, &size)) goto done;
+  yyjson_mut_doc *response = yyjson_mut_doc_new(NULL);
+  yyjson_mut_val *data = response ? yyjson_mut_obj(response) : NULL;
+  if (data && yyjson_mut_obj_add_str(response, data, "target", target) &&
+      yyjson_mut_obj_add_str(response, data, "version", ref.version) &&
+      yyjson_mut_obj_add_str(response, data, "sha256", hash) &&
+      yyjson_mut_obj_add_uint(response, data, "size", size)) {
+    yyjson_mut_doc_set_root(response, data);
+    result = print_json_document(response) != 0;
+  }
+  yyjson_mut_doc_free(response);
+done:
+  if (temp && muon_path_exists(temp)) muon_remove_recursive(temp);
+  if (locked) muon_release_lock(lock);
+  if (result) muon_print_error("Could not bundle CEF for %s\n", target);
+  free(temp);
+  free(header);
+  free(default_cache);
+  free(compressed);
+  free(marker);
+  free(lock);
+  free(bundle);
+  free(directory);
+  free(archive);
+  muon_prepare_free_cef_artifact(&artifact);
+  yyjson_doc_free(doc);
+  return result;
+}
+
 int muon_prepare_main(int argc, char **argv) {
   setvbuf(stderr, NULL, _IONBF, 0);
   muon_set_quiet(is_quiet_requested(argc, argv));
@@ -2407,6 +2657,8 @@ int muon_prepare_main(int argc, char **argv) {
   if (strcmp(argv[1], "buildtime") == 0) {
     return run_buildtime_command(argc, argv, 2);
   }
+  if (strcmp(argv[1], "bundle-cef") == 0)
+    return run_bundle_cef_command(argc, argv);
   muon_print_error("Unknown command: %s\n", argv[1]);
   print_usage();
   return 1;

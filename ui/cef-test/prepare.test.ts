@@ -89,6 +89,7 @@ interface FakeCefArchiveOptions {
   archiveFileName?: string;
   archiveRootName?: string;
   apiHash?: string;
+  apiHeader?: string;
   libcefContent?: string;
 }
 
@@ -229,6 +230,8 @@ const createFakeCefArchive = async (
   await mkdir(join(entry, "include"), { recursive: true });
   await mkdir(join(entry, "cmake"), { recursive: true });
   await mkdir(join(entry, "libcef_dll_wrapper"), { recursive: true });
+  await writeFile(join(entry, "LICENSE.txt"), "CEF license\n");
+  await writeFile(join(entry, "CREDITS.html"), "CEF credits\n");
   await writeFile(
     join(entry, "Release", "libcef.so"),
     options.libcefContent ?? "cef library\n",
@@ -237,7 +240,16 @@ const createFakeCefArchive = async (
   await writeFile(join(entry, "Resources", "locales", "en-US.pak"), "locale\n");
   await writeFile(
     join(entry, "include", "cef_api_versions.h"),
-    `#define CEF_API_HASH_14700 "windows-${apiHash}" "mac-${apiHash}" "${apiHash}"\n`,
+    options.apiHeader ??
+      `#define CEF_API_VERSION_14700 14700
+#if defined(OS_WIN)
+#define CEF_API_HASH_14700 "windows-${apiHash}"
+#elif defined(OS_MAC)
+#define CEF_API_HASH_14700 "mac-${apiHash}"
+#elif defined(OS_LINUX)
+#define CEF_API_HASH_14700 "${apiHash}"
+#endif
+`,
   );
   await writeFile(join(entry, "cmake", "cef-config.cmake"), "cmake\n");
   await writeFile(
@@ -1086,7 +1098,7 @@ int main(int argc, char **argv) {
     return 64;
   }
   return muon_prepare_in_place_with_progress(
-      argv[1], argv[2], argv[3], 0, 1, on_progress, NULL);
+      argv[1], argv[2], argv[3], 0, 1, 0, on_progress, NULL);
 }
 `,
   );
@@ -2062,6 +2074,621 @@ lastCatalogUpdateUnix=0
     ).resolves.toBe("cef library\n");
   });
 
+  it.each(["linux-amd64", "windows-amd64"])(
+    "bundles a pinned %s archive without consulting the catalog",
+    async (target) => {
+      const fixture = await createPrepareFixture();
+      const archive = getEmbeddedCefArchive();
+      const ref = join(fixture.projectPath, "cef-reference.json");
+      const output = join(fixture.muonPath, "cef-bundle");
+      const reference = {
+        target,
+        version: "fake-cef",
+        apiVersion: 14700,
+        apiHash:
+          target === "linux-amd64" ? "fake-api-hash" : "windows-fake-api-hash",
+        artifact: {
+          fileName: archive.fileName,
+          url: archive.archivePath,
+          size: archive.size,
+          sha1: archive.sha1,
+          sha256: createHash("sha256")
+            .update(await readFile(archive.archivePath))
+            .digest("hex"),
+        },
+      };
+      await writeFile(ref, JSON.stringify(reference));
+      const bundle = async () =>
+        await execFileAsync(
+          prepareExecutablePath,
+          [
+            "bundle-cef",
+            "--target",
+            target,
+            "--reference",
+            ref,
+            "--output-dir",
+            output,
+            "--cache-dir",
+            fixture.cacheDir,
+            "--json",
+          ],
+          { env: { ...process.env, MUON_CEF_CATALOG_URL: "/missing-catalog" } },
+        );
+      const { stdout } = await bundle();
+      const path = join(output, "cef.tar.gz");
+      const payload = await readFile(path);
+      const descriptor = JSON.parse(stdout);
+      expect(descriptor).toEqual({
+        target,
+        version: "fake-cef",
+        size: payload.length,
+        sha256: createHash("sha256").update(payload).digest("hex"),
+      });
+      const files = (await execFileAsync("tar", ["-tzf", path])).stdout;
+      expect(files).toContain("/Release/libcef.so");
+      expect(files).toContain("/LICENSE.txt");
+      expect(files).not.toContain("/include/");
+      await writeFile(ref, JSON.stringify({ ...reference, apiHash: "wrong" }));
+      await expect(bundle()).rejects.toThrow();
+      await writeFile(
+        ref,
+        JSON.stringify({
+          ...reference,
+          artifact: { ...reference.artifact, sha256: "0".repeat(64) },
+        }),
+      );
+      await expect(bundle()).rejects.toThrow(/SHA-256/);
+      if (target !== "linux-amd64") return;
+
+      const appId = "scope.offline";
+      const launcher = await writeEmbeddedLauncher(fixture, {
+        launcher: {
+          appId,
+          defaultVersionPolicy: "compat-latest",
+          cefBundle: descriptor,
+        },
+      });
+      const stateHome = await createTemporaryDirectory("muon-offline-");
+      const runtime = getLinuxPortableStateRuntimePath(stateHome, appId);
+      await writeFile(
+        join(fixture.muonPath, "muon-core"),
+        "#!/bin/sh\ncat libcef.so\n",
+      );
+      await chmod(join(fixture.muonPath, "muon-core"), 0o755);
+      const start = async () =>
+        await execFileAsync(launcher, [], {
+          env: {
+            ...process.env,
+            MUON_CACHE_DIR: join(stateHome, "cache"),
+            MUON_CEF_CATALOG_URL: "/missing-catalog",
+            DISPLAY: "",
+            XDG_STATE_HOME: stateHome,
+          },
+        });
+      expect((await start()).stdout).toBe("cef library\n");
+      await expect(
+        access(join(stateHome, "cache/artifacts/cef", archive.fileName)),
+      ).rejects.toThrow();
+      await expect(access(join(runtime, "cef-bundle"))).rejects.toThrow();
+      expect(
+        await readFile(join(runtime, "cef-licenses/LICENSE.txt"), "utf8"),
+      ).toBe("CEF license\n");
+      await rm(runtime, { recursive: true });
+      await writeFile(path, Buffer.alloc(payload.length));
+      await expect(start()).rejects.toThrow(/CEF bundle/);
+    },
+  );
+
+  it.each([
+    "auto",
+    "prepare-only",
+    "check-only",
+    "manual",
+    "corrupt",
+    "rollback",
+    "changed",
+    "portable",
+    "portable-rollback",
+    "recycle",
+    "portable-recycle",
+    "both-failed",
+    "source-changed",
+    "cancel",
+    "cancel-refresh",
+    "concurrent",
+    "interrupted",
+    "retain",
+    "app-change",
+    "shared-app-change",
+    "settings",
+    "trigger",
+    "ready-trigger",
+    "ready-refresh",
+    "ready-interval",
+    "interrupted-interval",
+    "resume-auto",
+    "paused-download",
+    "shared-download",
+  ])(
+    "prepares and activates only authorized CEF updates offline in %s mode",
+    async (scenario) => {
+      const mode = ["auto", "prepare-only", "check-only", "manual"].includes(
+        scenario,
+      )
+        ? scenario
+        : ["changed", "concurrent"].includes(scenario)
+          ? "auto"
+          : scenario.endsWith("-interval")
+            ? "check-only"
+            : "manual";
+      const next = await createFakeCefArchive(createTemporaryDirectory, {
+        archiveFileName: "cef-next.tar.bz2",
+        archiveRootName: "cef_binary_fake-cef.2_linux64_minimal",
+        libcefContent: "next cef library\n",
+      });
+      const fixture = await createPrepareFixture(undefined, [
+        { version: "fake-cef.2", chromiumVersion: "102", archive: next },
+        {
+          version: "fake-cef",
+          chromiumVersion: "100",
+          archive: getEmbeddedCefArchive(),
+        },
+      ]);
+      const stateHome = await createTemporaryDirectory("muon-cef-update-");
+      const appId = "scope.update";
+      const launcher = await writeEmbeddedLauncher(fixture, {
+        launcher: {
+          appId,
+          defaultVersionPolicy: "compat-latest",
+          cefUpdateMode: mode,
+        },
+      });
+      const portable = scenario.startsWith("portable");
+      if (portable) {
+        await writeFile(
+          join(fixture.muonPath, "muon-install.json"),
+          JSON.stringify({ type: "portable", runtimeMode: "in-place" }),
+        );
+        await mkdir(join(fixture.muonPath, "profile"));
+        await writeFile(join(fixture.muonPath, "profile/preserve"), "keep");
+      }
+      const runtime = portable
+        ? fixture.muonPath
+        : getLinuxPortableStateRuntimePath(stateHome, appId);
+      const updateRoot = join(
+        portable ? runtime : dirname(runtime),
+        "cef-update",
+      );
+      const core = join(fixture.muonPath, "muon-core");
+      await writeFile(
+        core,
+        `#!${process.execPath}
+const { Socket } = require("node:net");
+const { readFileSync } = require("node:fs");
+const { createInterface } = require("node:readline");
+const socket = new Socket({fd: Number(process.env.MUON_UPDATE_CHANNEL)});
+const lines = createInterface({input:socket})[Symbol.asyncIterator]();
+async function receive(id) {
+  for (;;) {
+    const line = (await lines.next()).value;
+    if (line.startsWith(id + " ")) return JSON.parse(line.slice(line.indexOf(" ") + 1));
+  }
+}
+async function run() {
+  const call = async (op) => { socket.write("1 " + op + "\\n"); return await receive("1"); };
+  const version = readFileSync("libcef.so","utf8").startsWith("next") ? "fake-cef.2" : "fake-cef";
+  if (process.env.TEST_CASE === "both-failed" && process.env.SIMULATE_FAILURE) process.exit(11);
+  if (process.env.TEST_CASE.endsWith("recycle") && version === "fake-cef.2") {
+    const fs = require("node:fs");
+    const marker = process.env.XDG_STATE_HOME + "/recycled";
+    if (!fs.existsSync(marker)) {
+      fs.writeFileSync(marker, "ok");
+      process.exit(88);
+    }
+  }
+  if (process.env.TEST_CASE.endsWith("rollback") && version === "fake-cef.2") process.exit(11);
+  const results = [];
+  await call("started " + version + " fake-api-hash");
+  for (const op of JSON.parse(process.env.TEST_COMMANDS)) {
+    if (op.startsWith("contend ")) {
+      socket.write("2 prepare " + op.slice(8) + "\\n");
+      await receive("0");
+      await receive("0");
+      await fetch(new URL("/resume", process.env.MUON_CEF_CATALOG_URL));
+      results.push(await receive("2"));
+    } else if (op.startsWith("pause ")) {
+      socket.write("2 prepare " + op.slice(6) + "\\n");
+      const url = new URL(process.env.MUON_CEF_CATALOG_URL);
+      await fetch(new URL("/started", url));
+      results.push(await call("get"));
+      await fetch(new URL("/resume", url));
+      results.push(await receive("2"));
+    } else if (op.startsWith("cancel ")) {
+      socket.write("2 " + op.slice(7) + "\\n");
+      await fetch(new URL("/started", process.env.MUON_CEF_CATALOG_URL));
+      const state = await call("get");
+      results.push(await call("cancel " + state.operationId));
+    } else if (op.startsWith("await ")) {
+      let state = await call("get");
+      while (state.phase !== op.slice(6) && state.phase !== "failed")
+        state = await receive("0");
+      results.push(state);
+    } else results.push(await call(op));
+  }
+  console.log(JSON.stringify(results));
+  socket.end();
+}
+run().catch(e => {console.error(e); process.exitCode=1; socket.destroy()});
+`,
+      );
+      await chmod(core, 0o755);
+      let catalog = fixture.catalogPath;
+      let simulateFailure = "";
+      const runAt = async (home: string, ...commands: string[]) =>
+        JSON.parse(
+          (
+            await execFileAsync(launcher, [], {
+              timeout: 10000,
+              env: {
+                ...process.env,
+                DISPLAY: "",
+                XDG_STATE_HOME: home,
+                MUON_CEF_CATALOG_URL: catalog,
+                SIMULATE_FAILURE: simulateFailure,
+                MUON_CACHE_DIR: fixture.cacheDir,
+                TEST_COMMANDS: JSON.stringify(commands),
+                TEST_CASE: scenario,
+              },
+            })
+          ).stdout,
+        );
+      const run = async (...commands: string[]) =>
+        await runAt(stateHome, ...commands);
+      const current = async () =>
+        await readFile(join(runtime, "libcef.so"), "utf8");
+      if (
+        scenario === "paused-download" ||
+        scenario === "shared-download" ||
+        scenario === "cancel" ||
+        scenario === "cancel-refresh"
+      ) {
+        const data = await readFile(next.archivePath);
+        const index = await readFile(fixture.catalogPath);
+        let downloads = 0;
+        let pauseCatalog = false;
+        let notifyStarted!: () => void;
+        let resumeDownload!: () => void;
+        const started = new Promise<void>((resolve) => {
+          notifyStarted = resolve;
+        });
+        const resume = new Promise<void>((resolve) => {
+          resumeDownload = resolve;
+        });
+        const server = createServer((request, response) => {
+          if (request.url === "/catalog" && pauseCatalog) {
+            notifyStarted();
+            void resume.then(() => response.end(index));
+          } else if (request.url === "/catalog") response.end(index);
+          else if (request.url === "/" + next.fileName) {
+            if (scenario === "cancel-refresh") {
+              response.end(data);
+              return;
+            }
+            if (++downloads > 1) resumeDownload();
+            notifyStarted();
+            void resume.then(() => response.end(data));
+          } else if (request.url === "/started") {
+            void started.then(() => response.end());
+          } else if (request.url === "/resume") {
+            resumeDownload();
+            response.end();
+          } else {
+            response.writeHead(404).end();
+          }
+        });
+        try {
+          await new Promise<void>((resolve, reject) => {
+            server.once("error", reject);
+            server.listen(0, "127.0.0.1", resolve);
+          });
+          const address = server.address();
+          if (!address || typeof address === "string")
+            throw new Error("No server address");
+          catalog = `http://127.0.0.1:${address.port}/catalog`;
+          const [offered] = await run("check");
+          if (scenario === "cancel" || scenario === "cancel-refresh") {
+            const prepare = "prepare " + offered.candidate.id;
+            if (scenario === "cancel-refresh") {
+              expect((await run(prepare))[0].phase).toBe("ready");
+              pauseCatalog = true;
+            }
+            expect(
+              await run("cancel " + (pauseCatalog ? "check" : prepare)),
+            ).toEqual([true]);
+            resumeDownload();
+            expect((await run("get"))[0]).toMatchObject({
+              phase: pauseCatalog ? "ready" : "cancelled",
+              candidate: { id: offered.candidate.id },
+            });
+            expect((await run(prepare))[0].phase).toBe("ready");
+            expect(await current()).toBe("cef library\n");
+            return;
+          }
+          if (scenario === "shared-download") {
+            const other = await createTemporaryDirectory("muon-second-app-");
+            const [second] = await runAt(other, "check");
+            const first = run("prepare " + offered.candidate.id);
+            await Promise.race([started, first]);
+            const responses = await Promise.all([
+              first,
+              runAt(other, "contend " + second.candidate.id),
+            ]);
+            expect(downloads).toBe(1);
+            for (const [response] of responses)
+              expect(response.phase).toBe("ready");
+            return;
+          }
+          const [progress, prepared] = await run(
+            "pause " + offered.candidate.id,
+          );
+          expect(progress.phase).toBe("downloading");
+          expect(prepared.phase).toBe("ready");
+          expect(await current()).toBe("cef library\n");
+        } finally {
+          notifyStarted();
+          resumeDownload();
+          await closeServer(server);
+        }
+        return;
+      }
+      if (scenario === "settings") {
+        const denied = 'settings 0 {"cefUpdateMode":"auto"}';
+        const allowed =
+          'settings 7 {"cefUpdateMode":"check-only","catalogRefreshIntervalSeconds":0}';
+        expect(await run(denied, allowed)).toEqual([null, true]);
+        expect((await run("get"))[0]).toMatchObject({
+          phase: "idle",
+          mode: "check-only",
+        });
+        expect(await run('settings 0 {"cefUpdateMode":null}', "get")).toEqual([
+          true,
+          expect.objectContaining({ mode: "manual" }),
+        ]);
+        return;
+      }
+      if (scenario === "trigger") {
+        const file = join(runtime, "muon-launcher.ini");
+        expect(await run("trigger")).toEqual([true]);
+        expect(await readFile(file, "utf8")).toContain("requested=true");
+        expect((await run("await available"))[0].mode).toBe("manual");
+        expect(await readFile(file, "utf8")).toContain("requested=false");
+        await expect(
+          access(join(fixture.cacheDir, "artifacts/cef", next.fileName)),
+        ).rejects.toThrow();
+        return;
+      }
+      if (mode === "manual") {
+        expect((await run("get"))[0]).toMatchObject({ phase: "idle", mode });
+        await expect(
+          access(join(fixture.cacheDir, "cef-catalog.json")),
+        ).rejects.toThrow();
+      }
+      const expected =
+        mode === "auto"
+          ? "scheduled"
+          : mode === "prepare-only"
+            ? "ready"
+            : "available";
+      const [state] = await run(
+        mode === "manual" ? "check" : "await " + expected,
+      );
+      expect(state).toMatchObject({
+        mode,
+        currentVersion: "fake-cef",
+        phase: expected,
+        candidate: { version: "fake-cef.2", sizeBytes: next.size },
+      });
+      const id = state.candidate.id;
+      if (scenario === "retain")
+        expect((await run("check"))[0].candidate.id).toBe(id);
+      if (scenario === "interrupted" || scenario === "interrupted-interval") {
+        const file = join(updateRoot, "state.json");
+        const record = JSON.parse(await readFile(file, "utf8"));
+        // Simulate interruption between creating a lock directory and
+        // recording its owner. Neither the app nor its cache has a live owner.
+        await mkdir(join(updateRoot, "lock"), { recursive: true });
+        await mkdir(join(fixture.cacheDir, "cef-locks", next.sha1), {
+          recursive: true,
+        });
+        await writeFile(
+          file,
+          JSON.stringify({
+            ...record,
+            checked: 1,
+            operationId: "orphan",
+            phase: "downloading",
+          }),
+        );
+        if (scenario === "interrupted-interval") {
+          expect((await run("await available"))[0].candidate.id).toBe(id);
+          return;
+        }
+        expect((await run("get"))[0].phase).toBe("cancelled");
+      }
+      if (expected === "available") {
+        await expect(
+          access(join(fixture.cacheDir, "artifacts/cef", next.fileName)),
+        ).rejects.toThrow();
+        expect((await run("prepare " + id))[0].phase).toBe("ready");
+      }
+      if (scenario === "ready-trigger") {
+        expect(await run("trigger")).toEqual([true]);
+        expect((await run("await ready"))[0].candidate.id).toBe(id);
+        expect(
+          await readFile(join(runtime, "muon-launcher.ini"), "utf8"),
+        ).toContain("requested=false");
+      }
+      if (scenario === "resume-auto") {
+        const [changed, scheduled] = await run(
+          'settings 7 {"cefUpdateMode":"auto"}',
+          "get",
+        );
+        expect(changed).toBe(true);
+        expect(scheduled).toMatchObject({
+          phase: "scheduled",
+          candidate: { id: expect.not.stringMatching(id) },
+        });
+        expect(await current()).toBe("cef library\n");
+        return;
+      }
+      if (scenario === "ready-refresh" || scenario === "ready-interval") {
+        expect((await run("check"))[0]).toMatchObject({
+          phase: "ready",
+          candidate: { id },
+        });
+        const original = JSON.parse(await readFile(catalog, "utf8"));
+        const newest = original.linux64.versions[0];
+        newest.cef_version = "fake-cef.3";
+        newest.chromium_version = "103";
+        newest.files[0].name = "cef-newest.tar.bz2";
+        await writeFile(catalog, JSON.stringify(original));
+        if (scenario === "ready-interval") {
+          const path = join(updateRoot, "state.json");
+          const previous = JSON.parse(await readFile(path, "utf8"));
+          await writeFile(path, JSON.stringify({ ...previous, checked: 1 }));
+        }
+        const [updated, scheduled] = await run(
+          scenario === "ready-interval" ? "await available" : "check",
+          "schedule " + id,
+        );
+        expect(updated).toMatchObject({
+          phase: "available",
+          candidate: {
+            id: expect.not.stringMatching(id),
+            version: "fake-cef.3",
+          },
+        });
+        expect(scheduled).toBe(false);
+        expect(await current()).toBe("cef library\n");
+        return;
+      }
+      await rm(fixture.cacheDir, { recursive: true, force: true });
+      await rm(fixture.catalogPath);
+      if (mode !== "auto") {
+        expect(
+          await run("schedule stale", "schedule " + id, "schedule " + id),
+        ).toEqual([false, true, false]);
+      }
+      expect(await current()).toBe("cef library\n");
+      if (scenario === "source-changed") {
+        catalog += ".other";
+        expect((await run("get"))[0]).toMatchObject({
+          currentVersion: "fake-cef",
+          phase: "idle",
+        });
+        expect(await run("schedule " + id)).toEqual([false]);
+        return;
+      }
+      if (scenario === "both-failed") {
+        simulateFailure = "yes";
+        await expect(run("get")).rejects.toThrow();
+        simulateFailure = "";
+        expect((await run("get"))[0]).toMatchObject({
+          currentVersion: "fake-cef",
+          lastActivation: { status: "failed", candidateId: id },
+        });
+        return;
+      }
+      if (scenario === "changed") {
+        await writeLauncherIni(runtime, "[cef]\nupdateMode=manual\n");
+        expect((await run("get"))[0]).toMatchObject({
+          phase: "ready",
+          mode: "manual",
+          candidate: { id: expect.not.stringMatching(id) },
+        });
+        expect(await current()).toBe("cef library\n");
+        return;
+      }
+      if (scenario === "concurrent") {
+        const hold = await execFileAsync(
+          "flock",
+          ["--shared", join(updateRoot, "in-use"), launcher],
+          {
+            env: {
+              ...process.env,
+              TEST_CASE: scenario,
+              TEST_COMMANDS: '["get"]',
+              XDG_STATE_HOME: stateHome,
+              MUON_CEF_CATALOG_URL: catalog,
+              MUON_CACHE_DIR: fixture.cacheDir,
+              DISPLAY: "",
+            },
+            timeout: 10000,
+          },
+        );
+        expect(JSON.parse(hold.stdout)[0]).toMatchObject({
+          phase: "scheduled",
+          blockedReason: "in-use",
+        });
+      }
+      if (portable)
+        expect(await readFile(join(runtime, "profile/preserve"), "utf8")).toBe(
+          "keep",
+        );
+      if (scenario === "corrupt" || scenario.endsWith("rollback")) {
+        if (scenario === "corrupt")
+          await writeFile(join(updateRoot, "payload/libcef.so"), "corrupt");
+        expect((await run("get"))[0]).toMatchObject({
+          currentVersion: "fake-cef",
+          lastActivation: {
+            candidateId: id,
+            status: scenario === "corrupt" ? "failed" : "rolled-back",
+          },
+        });
+        expect(await current()).toBe("cef library\n");
+        return;
+      }
+      expect((await run("get"))[0]).toMatchObject({
+        currentVersion: "fake-cef.2",
+        lastActivation: { status: "applied", candidateId: id },
+      });
+      expect(await current()).toBe("next cef library\n");
+      if (scenario.endsWith("app-change")) {
+        await writeFile(
+          join(fixture.muonPath, "assets/app.txt"),
+          "updated assets",
+        );
+        if (scenario === "shared-app-change") {
+          await expect(
+            execFileAsync(
+              "flock",
+              ["--shared", join(updateRoot, "in-use"), launcher],
+              {
+                env: {
+                  ...process.env,
+                  TEST_CASE: scenario,
+                  TEST_COMMANDS: '["get"]',
+                  XDG_STATE_HOME: stateHome,
+                  MUON_CACHE_DIR: fixture.cacheDir,
+                  DISPLAY: "",
+                },
+              },
+            ),
+          ).rejects.toThrow(/in use/);
+          expect(await readFile(join(runtime, "assets/app.txt"), "utf8")).toBe(
+            "app asset\n",
+          );
+        }
+        expect((await run("get"))[0].currentVersion).toBe("fake-cef.2");
+        expect(await current()).toBe("next cef library\n");
+        expect(await readFile(join(runtime, "assets/app.txt"), "utf8")).toBe(
+          "updated assets",
+        );
+      }
+    },
+  );
+
   it("selects the latest same-major CEF artifact with a matching API hash", async () => {
     const latestSameMajor = await createFakeCefArchive(
       createTemporaryDirectory,
@@ -2171,6 +2798,52 @@ lastCatalogUpdateUnix=0
       readFile(join(result.stagePath ?? "", "libcef.so"), "utf8"),
     ).resolves.toBe("compatible cef library\n");
   });
+
+  it.each([
+    [
+      "absent Linux branch",
+      '#if defined(OS_WIN)\n#define CEF_API_HASH_14700 "fake-api-hash"\n#endif',
+      /missing.*API hash/i,
+    ],
+    [
+      "longer API number",
+      '#if defined(OS_LINUX)\n#define CEF_API_HASH_147001 "fake-api-hash"\n#endif',
+      /missing.*API hash/i,
+    ],
+    [
+      "duplicate Linux definition",
+      '#if defined(OS_LINUX)\n#define CEF_API_HASH_14700 "fake-api-hash"\n#define CEF_API_HASH_14700 "other"\n#endif',
+      /duplicate.*API hash/i,
+    ],
+    [
+      "unrecognized format",
+      '#define CEF_API_HASH_14700 "win" "mac" "fake-api-hash"',
+      /invalid.*API hash/i,
+    ],
+  ] as const)(
+    "rejects an exact CEF archive with %s",
+    async (_, apiHeader, error) => {
+      const archive = await createFakeCefArchive(createTemporaryDirectory, {
+        archiveFileName: "bad-header.tar.bz2",
+        apiHeader,
+      });
+      const fixture = await createPrepareFixture(undefined, [
+        { version: "candidate", chromiumVersion: "150.0.0.0", archive },
+      ]);
+      await writeLauncherIni(
+        fixture.muonPath,
+        "[cef]\nversionPolicy=exact\nexactVersion=candidate\n",
+      );
+      await expect(
+        prepareFixture(fixture, {
+          cefPath: undefined,
+          stageDir: fixture.stageDir,
+          force: false,
+          quiet: false,
+        }),
+      ).rejects.toThrow(error);
+    },
+  );
 
   it("rejects exact CEF artifacts with an incompatible API hash", async () => {
     const incompatible = await createFakeCefArchive(createTemporaryDirectory, {
@@ -5067,7 +5740,7 @@ exit 17
   });
 
   it.each(["standalone", "appimage"])(
-    "uses embedded defaultVersionPolicy for %s when launcher ini omits versionPolicy",
+    "defers the embedded %s version policy until the first browser starts",
     async (installType) => {
       const compatible = await createFakeCefArchive(createTemporaryDirectory, {
         archiveFileName: "cef-launcher-compatible.tar.bz2",
@@ -5142,7 +5815,18 @@ exit 17
 
       await expect(
         readFile(join(stateRuntimePath, "libcef.so"), "utf8"),
-      ).resolves.toBe("launcher compatible cef library\n");
+      ).resolves.toBe("cef library\n");
+      await expect(
+        access(join(fixture.cacheDir, "cef-catalog.json")),
+      ).rejects.toThrow();
+      expect(
+        JSON.parse(
+          await readFile(
+            join(dirname(stateRuntimePath), "cef-update/state.json"),
+            "utf8",
+          ),
+        ),
+      ).toMatchObject({ policy: "compat-latest", phase: "idle" });
       await expect(
         access(join(fixture.muonPath, "libcef.so")),
       ).rejects.toThrow();

@@ -48,6 +48,9 @@ export type MuonBuildTarget = MuonTarget;
 export interface MuonBuildOptions {
   /** Set to false to suppress all per-service QuickJS bytecode requests. */
   quickjsBytecode?: boolean;
+
+  /** Include the target's tested CEF runtime for offline startup. Defaults to false. */
+  includeCef?: boolean;
   /** Requests the signed release path used by Android packaging. @internal */
   androidRelease?: boolean;
   /** Android application metadata and prebuilt plugins. */

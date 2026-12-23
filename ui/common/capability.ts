@@ -287,6 +287,12 @@ const defaultMuonCapabilityFunctionPaths = [
   "muon.launcher.getSettings",
   "muon.launcher.setSettings",
   "muon.launcher.triggerUpdate",
+  "muon.launcher.getCefUpdateState",
+  "muon.launcher.watchCefUpdate",
+  "muon.launcher.checkCefUpdate",
+  "muon.launcher.prepareCefUpdate",
+  "muon.launcher.scheduleCefUpdate",
+  "muon.launcher.cancelCefUpdate",
 ] as const;
 
 const normalizePath = (path: string): string =>
@@ -1387,6 +1393,8 @@ const createModuleSource = (rule: ResolvedRule): string => {
         exportName === "removeTray"),
   );
   const exports = exportedFunctions.map(([exportName, functionPath]) => {
+    if (rule.backend === "cef" && rule.namespace === "muon.launcher")
+      return `export const ${exportName} = __muonLauncher[${JSON.stringify(exportName)}];`;
     if (rule.namespace === "muon.services") {
       return (
         "export const " +
@@ -1463,6 +1471,7 @@ if (typeof __muonCall !== "function") {
 ${rule.backend === "cef" && rule.namespace === "muon.notifications" ? `${__MUON_NOTIFICATION_RENDERER_SOURCE__}\nconst __muonNotifications = MuonNotificationRenderer.createMuonCefNotificationsApi(async (name, args) => await __muonCall(${JSON.stringify(rule.id)}, 'muon.notifications.' + name, args));\n` : ""}
 ${rule.backend === "cef" && rule.namespace === "muon.server" ? `${__MUON_SERVER_RENDERER_SOURCE__}\nconst __muonServer = MuonServerRenderer.createMuonCefServerApi(async (json, body, owner) => await __muonCall(${JSON.stringify(rule.id)}, 'muon.server.createServer', [json, body, owner]));\n` : ""}
 ${rule.namespace === "muon.services" ? __MUON_SERVICE_RENDERER_SOURCE__ + "\nconst __muonServices = MuonServiceRenderer.createMuonServicesApi(async (name, json) => await __muonCall(" + JSON.stringify(rule.id) + ', "muon.services." + name, ' + (rule.backend === "cef" ? '[json, ""]' : "[json]") + "));\n" : ""}
+${rule.backend === "cef" && rule.namespace === "muon.launcher" ? `${__MUON_SERVICE_RENDERER_SOURCE__}\nconst __muonLauncher = MuonServiceRenderer.createMuonLauncherApi(async (name, args) => await __muonCall(${JSON.stringify(rule.id)}, 'muon.launcher.' + name, args));\n` : ""}
 ${usesBrowserContextMenuHelpers ? `${createBrowserContextMenuHelpers()}\n\n` : ""}
 ${usesBrowserTrayHelpers ? `${createBrowserTrayHelpers()}\n\n` : ""}
 ${exports.join("\n\n")}

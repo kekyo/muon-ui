@@ -376,6 +376,56 @@ const runMuonPrepareCommand = async (
   return stdout;
 };
 
+/** Create a verified, target-specific startup bundle using the host builder. */
+export const bundleMuonCef = async (
+  packageDirectory: string,
+  target: MuonDesktopTarget,
+  outputPath: string,
+  environment: NodeJS.ProcessEnv,
+): Promise<Record<string, unknown>> => {
+  const reference = join(
+    packageDirectory,
+    "native",
+    target,
+    "cef-reference.json",
+  );
+  await access(reference);
+  const result = JSON.parse(
+    await runMuonPrepareCommand({
+      environment,
+      cwd: undefined,
+      prepareExecutablePath: undefined,
+      quiet: false,
+      parseProgressJson: false,
+      args: [
+        "bundle-cef",
+        "--reference",
+        reference,
+        "--target",
+        target,
+        "--output-dir",
+        join(outputPath, "cef-bundle"),
+        "--json",
+      ],
+    }),
+  );
+  if (
+    result?.target !== target ||
+    typeof result.version !== "string" ||
+    !Number.isSafeInteger(result.size) ||
+    result.size <= 0 ||
+    typeof result.sha256 !== "string" ||
+    !/^[a-f0-9]{64}$/u.test(result.sha256)
+  )
+    throw new Error(`Invalid CEF bundle descriptor for ${target}`);
+  return {
+    target,
+    version: result.version,
+    size: result.size,
+    sha256: result.sha256,
+  };
+};
+
 /**
  * Invokes the native muon-builder executable and returns the prepared runtime.
  *

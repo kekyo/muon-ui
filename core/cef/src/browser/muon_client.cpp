@@ -5,6 +5,7 @@
  */
 
 #include "browser/muon_client.h"
+#include "plugins/builtin/muon_builtin_launcher.h"
 
 #include "browser/muon_browser_background_color.h"
 #include "browser/muon_browser_view_delegate.h"
@@ -1437,6 +1438,7 @@ void MuonClient::OnAfterCreated(CefRefPtr<CefBrowser> browser) {
     AppendMuonCloseDebugLog(log.str());
   }
   browsers_by_id_[browser->GetIdentifier()] = browser;
+  NotifyMuonLauncherStarted();
   const auto browser_view = CefBrowserView::GetForBrowser(browser);
   if (browser_view) {
     RegisterMuonTitleBarBrowserViewBrowser(
@@ -3862,6 +3864,7 @@ void MuonClient::InvokeRpcPlugin(const MuonRpcCallRequest& request,
   auto bound_request = request;
   BindMuonNotificationWatchOwner(bound_request, plugin_runtime_->GetFunctions());
   BindMuonServiceOwner(bound_request, plugin_runtime_->GetFunctions());
+  BindMuonLauncherCaller(bound_request, plugin_runtime_->GetFunctions());
   BindMuonServerOwner(bound_request, plugin_runtime_->GetFunctions());
   plugin_runtime_->Invoke(
       bound_request,

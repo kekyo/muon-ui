@@ -54,13 +54,14 @@ int muon_prepare_in_place(const char *muon_path, const char *target,
  * @param cache_dir Cache directory. Pass NULL to use the default cache.
  * @param force Non-zero to refresh runtime caches and rebuild placement.
  * @param quiet Non-zero to suppress diagnostic text output.
+ * @param runtime_in_use Refuse replacement if an existing process holds the runtime.
  * @param progress_callback Callback receiving progress events, or NULL.
  * @param progress_user_data Opaque value passed to progress_callback.
  * @return 0 when the runtime is ready; non-zero on failure.
  */
 int muon_prepare_in_place_with_progress(
     const char *muon_path, const char *target, const char *cache_dir, int force,
-    int quiet, MuonPrepareProgressCallback progress_callback,
+    int quiet, int runtime_in_use, MuonPrepareProgressCallback progress_callback,
     void *progress_user_data);
 
 /**
@@ -74,13 +75,14 @@ int muon_prepare_in_place_with_progress(
  * @param cache_dir Cache directory. Pass NULL to use the default cache.
  * @param force Non-zero to refresh runtime caches and rebuild placement.
  * @param quiet Non-zero to suppress diagnostic text output.
+ * @param runtime_in_use Refuse replacement if an existing process holds the runtime.
  * @param progress_callback Callback receiving progress events, or NULL.
  * @param progress_user_data Opaque value passed to progress_callback.
  * @return 0 when the staged runtime is ready; non-zero on failure.
  */
 int muon_prepare_staged_with_progress(
     const char *muon_path, const char *stage_dir, const char *target,
-    const char *cache_dir, int force, int quiet,
+    const char *cache_dir, int force, int quiet, int runtime_in_use,
     MuonPrepareProgressCallback progress_callback, void *progress_user_data);
 
 /** Private staging area owned by the privileged Linux helper. */
@@ -89,11 +91,17 @@ typedef struct {
   const char *workspace;
   /** Digest of the installed sandbox, or NULL when a rebuild is required. */
   const char *installed_sandbox_sha256;
+  /** Root-only destination for a scheduled update, or NULL on normal startup. */
+  const char *pending;
   /** Set and check permissions before publication. Return zero on success. */
   int (*finalize)(const char *directory, const char *sandbox_sha256);
   /** Publish a complete tree or just the updated launcher configuration. */
   int (*publish)(const char *directory, const char *runtime, int config_only);
 } MuonSystemStage;
+
+/** Check a protected system tree against the installed application and sandbox. */
+int muon_system_runtime_matches(const char *source, const char *runtime,
+                                const char *sandbox_sha256);
 
 /**
  * Prepares an installed system runtime while the helper holds the cache lock.

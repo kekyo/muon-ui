@@ -32,6 +32,8 @@ set(MUON_CEF_PACKAGE_URL "" CACHE STRING
   "CEF binary package URL used to generate muon runtime metadata.")
 set(MUON_CEF_SHA1 "" CACHE STRING
   "CEF binary package SHA1 used to generate muon runtime metadata.")
+set(MUON_CEF_SHA256 "" CACHE STRING
+  "Digest of the tested CEF archive for application bundling.")
 set(MUON_CEF_SIZE "0" CACHE STRING
   "CEF binary package size used to generate muon runtime metadata.")
 set(MUON_TARGET_NAME "" CACHE STRING
@@ -888,6 +890,7 @@ set(APP_SOURCES
   src/network/muon_network_request_handler.cpp
   src/plugins/builtin/muon_builtin.cpp
   src/plugins/builtin/muon_builtin_launcher.cpp
+  src/plugins/builtin/muon_update_channel.cpp
   src/plugins/builtin/muon_builtin_environment_helpers.cpp
   src/plugins/builtin/muon_builtin_environments.cpp
   src/plugins/builtin/muon_builtin_notifications.cpp
@@ -1223,6 +1226,10 @@ configure_file(
   "${MUON_RUNTIME_INFO_HEADER_PATH}"
   @ONLY
   )
+configure_file(
+  "${CMAKE_CURRENT_SOURCE_DIR}/cmake/cef-reference.json.in"
+  "${MUON_GENERATED_INCLUDE_DIR}/cef-reference.json"
+  @ONLY)
 list(APPEND APP_HEADERS
   "${MUON_DEFAULT_TITLE_BAR_ICON_HEADER_PATH}"
   "${MUON_CORE_VERSION_HEADER_PATH}"
@@ -1292,7 +1299,7 @@ else()
     OUTPUT "${MUON_SERVICE_RENDERER_DIR}/muon_service_renderer_generated.h"
     COMMAND npm run build:service-renderer --workspace muon-core
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../.."
-    DEPENDS renderer/services.ts service-renderer.vite.config.ts
+    DEPENDS renderer/services.ts renderer/launcher.ts service-renderer.vite.config.ts
       ../common/renderer/services.ts ../common/build-service-renderer.mts
       ../../sdk/src/service-connection.ts ../../sdk/src/service-interface.ts
       ../../sdk/src/service-values.ts

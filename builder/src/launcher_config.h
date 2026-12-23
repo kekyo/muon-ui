@@ -12,6 +12,8 @@
 #define MUON_LAUNCHER_DEFAULT_CATALOG_REFRESH_INTERVAL_SECONDS 604800ULL
 
 typedef struct {
+  /** Optional user override. An empty value inherits launcher.cefUpdateMode. */
+  char cef_update_mode[16];
   /** Effective CEF version selection policy. */
   char *cef_version_policy;
   /** Whether cef_version_policy was explicitly present in the ini file. */
@@ -30,6 +32,10 @@ typedef struct {
   int update_requested;
   /** Catalog update request Unix timestamp. */
   unsigned long long update_requested_at_unix;
+  /** One durable request may cover both the Node.js and CEF catalogs. */
+  unsigned long long refresh_id;
+  int node_refreshed;
+  int cef_refreshed;
 } MuonLauncherConfig;
 
 void muon_launcher_config_init_defaults(MuonLauncherConfig *config);
@@ -46,6 +52,8 @@ int muon_launcher_config_read_with_default(const char *runtime_dir,
 int muon_launcher_config_write(const char *runtime_dir,
                                 const MuonLauncherConfig *config);
 int muon_launcher_config_validate(const MuonLauncherConfig *config);
+int muon_launcher_valid_update_mode(const char *mode);
+int muon_launcher_read_settings(const char *runtime_dir, MuonLauncherConfig *config);
 /**
  * Reads the embedded muon.json launcher.defaultVersionPolicy from this
  * executable.
@@ -60,6 +68,20 @@ int muon_launcher_get_embedded_default_version_policy(char **policy);
  * When the embedded config has no appId, *app_id is set to NULL.
  */
 int muon_launcher_get_embedded_app_id(char **app_id);
+
+/** Read a string from launcher, leaving *value NULL if absent. Caller frees it. */
+int muon_launcher_get_embedded_string(const char *key, char **value);
+
+/**
+ * Validate the optional embedded CEF bundle identity for this launcher.
+ * @param target Public target name.
+ * @param version Expected tested version.
+ * @param digest Output buffer of 65 bytes, empty if bundling is disabled.
+ * @param size Output archive size in bytes.
+ * @return Zero for valid or absent metadata, negative for invalid metadata.
+ */
+int muon_launcher_cef_bundle(const char *target, const char *version,
+                             char digest[65], unsigned long long *size);
 
 /**
  * Reads launcher.notificationRegistration.activatorClsid for maintenance.

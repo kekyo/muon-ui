@@ -393,6 +393,16 @@ Object.defineProperties(namespace, properties);
 
 }  // namespace muon_internal
 
+MuonLoadedCef GetMuonLoadedCef() {
+  cef_version_info_t info = {};
+  info.size = sizeof(info);
+  cef_version_info_all(&info);
+  const auto* hash = cef_api_hash(CEF_API_VERSION, 0);
+  const auto* commit = cef_api_hash(CEF_API_VERSION, 2);
+  if (!hash || !commit || std::strlen(commit) < 7) return {};
+  return {muon_internal::CreateCefRuntimeVersion(info, commit), hash};
+}
+
 void InitializeMuonBuiltinEnvironments(
     const std::vector<MuonStringConfigEntry>& config) {
   muon_internal::g_config_values.clear();

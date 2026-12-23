@@ -1,22 +1,27 @@
 # CEFのダウンロードと更新
 
-CEFのバイナリアセットファイルは非常にサイズが大きいことで有名です。
-また、CEFに脆弱性が発見された場合はCEFバイナリが更新されることになり、muonアプリをそのまま配布しているとCEFバイナリの更新のためにmuonアプリ全体の更新に見舞われます。
+デスクトップ版のmuonではアプリを再配布せずにCEFを更新できます。
+配布物を小さくしたい場合は既定の設定でビルドします。利用者が初めて起動するときにランチャーがCEFを取得します。
 
-そこでデスクトップ版のmuonは、muonアプリの配布物のサイズ削減と、CEFバイナリの更新の簡略化のため、
-muonアプリ起動時に、必要なCEFバイナリをダウンロードして動作完了を整えます。
+初回起動時のCEFダウンロードを省くには、[配布用ビルド](./muon-cli-advanced-topics.md#配布用ビルド)で `--include-cef` を指定します。
+同梱した場合も、[更新方針と更新モード](./cef-binary-update-details-advanced-topics.md)の設定に従って、画面が開いた後にバックグラウンドで新しいCEFを準備できます。
+既定ではmuon-coreが検証に使ったバージョンに固定されます。新しい版を探すには `launcher.defaultVersionPolicy` に `same-major-latest` または `compat-latest` を指定してください。
+
+アプリが更新を案内するタイミングを決めるには、[muon.launcher](./muon-built-in-plugin-reference.md#muonlauncher名前空間) を使います。
+例えば `launcher.cefUpdateMode` を `prepare-only` にすると、ダウンロードと展開が完了した後、利用者が作業を保存してから適用を予約できます。
+自動更新の場合も切り替えは次回の起動時です。
+
 デスクトップアプリに[Node.jsサービス](services.md)を定義すると、各サービスの`package.json`にある`engines.node`を満たすNode.jsランタイムも準備します。
 `muon build`と`muon pack`は、サービスのコードと実行時の依存パッケージ、必要なNode.jsのバージョン条件を収録します。実行ファイルはランチャーが準備します。
 
-`npm run dev` する時、 `muon-core` をビルドする時、あるいはビルド後の生成物を配布して、エンドユーザーがmuonアプリを起動する場合に、必要なCEFのバイナリがローカルに存在しない場合は、CEFの公式配布サイトから自動的にダウンロードされます。
-これには少し時間がかかりますが、ダウンロードされたCEF tarballはローカルにキャッシュされるので、次回以降はキャッシュを使用します。
-Node.jsランタイムが必要な場合も、開発時または配布後のランチャー起動時にNode.jsの公式配布サイトから取得され、同じmuonキャッシュを再利用します。
-CEFとNode.jsの両方が必要な場合は並行して準備されます。進行表示への通知は直列化されるため、同時ダウンロード中も一つの進行表示を安全に更新できます。
+## ダウンロードしたファイルの再利用
+
+開発時や配布後の起動時に取得したCEFとNode.jsのアーカイブはキャッシュに保存します。
 
 - ローカルのキャッシュは、Linuxでは `~/.cache/muon/` ディレクトリ内に、Windowsでは `$HOME\.cache\muon\` ディレクトリ内に配置されます。
-- `MUON_CACHE_DIR` 環境変数を指定すると、キャッシュディレクトリを上書き出来ます。
+- `MUON_CACHE_DIR` 環境変数を指定すると、キャッシュディレクトリを変更できます。
 
-キャッシュディレクトリには、カタログ、検証情報、ダウンロード済みアーカイブが配置されます:
+キャッシュにはカタログ、検証情報、ダウンロード済みアーカイブが入ります。
 
 ```text
 ~/.cache/muon/
@@ -39,7 +44,7 @@ Node.jsサービスを使う場合は、対象プラットフォーム向けの�
 いずれかのサービスが`engines.node`を指定している場合も、条件に合う最新のLTSを優先します。該当するLTSがなければ、条件を満たす全リリースから最新のものを選びます。
 
 `muon build` の出力や通常インストーラー用のruntimeでは、配布された `dist-muon/<target>` ディレクトリは読み取り専用の元データとして扱われます。
-エンドユーザーがアプリケーションを起動すると、`muon-launcher` は実行前にdist全体をユーザーステートディレクトリ配下の `runtime/` へステージングし、
+エンドユーザーがアプリケーションを起動すると、`muon-launcher` は実行に必要なアプリのファイルをユーザーステートディレクトリ配下の `runtime/` へステージングし、
 そこへCEFバイナリと、必要な場合はNode.jsランタイムを展開してから `muon-core` を起動します。
 Node.jsランタイムはアプリケーションルートと区別された `runtimes/node/` に配置され、内容は `LICENSE` と `bin/node`（Windowsでは `bin/node.exe`）だけです。
 公式アーカイブに含まれるnpmやCorepackなどのファイルはruntimeへ配置されません。
@@ -48,9 +53,7 @@ CEFプロファイルは同じアプリケーションステートルートの `
 - Linux: `$XDG_STATE_HOME/<appId>/runtime/` と `$XDG_STATE_HOME/<appId>/profile/`、または `$HOME/.local/state/<appId>/runtime/` と `$HOME/.local/state/<appId>/profile/`
 - Windows: `%LOCALAPPDATA%\<appId>.<arch>\runtime\` と `%LOCALAPPDATA%\<appId>.<arch>\profile\`。`<arch>` は `amd64` または `i686` です。
 
-起動時の準備では、ユーザーステートディレクトリの `muon-launcher.ini` に従ってCEFバージョンとカタログ更新を判断します。
-このファイルのCEFバージョンポリシーはCEF専用であり、Node.jsバージョンは埋め込まれたランタイム要件から決定されます。
-これらについての詳細は、別章を参照して下さい。
+ランチャーが保存するCEFの更新設定は、Node.jsのバージョン選択には影響しません。
 
 `muon pack --type zip` と `muon pack --type tgz` / `tar.gz` のポータブル配布物は例外です。
 展開した `<packageName>/<target>` 直下にあるアプリランチャーを起動すると、`muon-launcher` は同じディレクトリ直下へCEFと必要なNode.jsランタイムをin-placeで準備し、`muon-core` もそのディレクトリをカレントディレクトリとして起動します。

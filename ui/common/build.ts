@@ -83,6 +83,8 @@ export async function buildMuonApp(
 ): Promise<MuonBuildResult> {
   const targets = resolveBuildTargets(options);
   const desktop = targets.filter((target) => target !== "android");
+  if (desktop.length === 0 && options.includeCef)
+    throw new Error("--include-cef requires a desktop target.");
   const buildDesktop = async () =>
     await buildDesktopMuonApp({
       ...options,

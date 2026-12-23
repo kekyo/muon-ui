@@ -30,6 +30,9 @@ export type MuonLinuxSandboxMode = "disabled" | "setuid";
 export interface MuonPackOptions {
   /** Set to false to suppress all per-service QuickJS bytecode requests. */
   quickjsBytecode?: boolean;
+
+  /** Include the target's tested CEF runtime for offline startup. Defaults to false. */
+  includeCef?: boolean;
   /** Android options overriding Vite and muon.json settings. */
   android?: MuonAndroidOptions;
   /**

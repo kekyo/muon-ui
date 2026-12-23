@@ -13,6 +13,20 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+// Test counterpart of the immutable launcher metadata in an installed deb.
+int __wrap_muon_launcher_cef_bundle(const char *target, const char *version,
+                                   char digest[65], unsigned long long *size) {
+  (void)target;
+  (void)version;
+  FILE *info = fopen("/bundle-info", "r");
+  *digest = '\0';
+  *size = 0;
+  if (!info) return 0;
+  const int fields = fscanf(info, "%64s %llu", digest, size);
+  fclose(info);
+  return fields == 2 ? 0 : -1;
+}
+
 // Linked only into the chroot test. Interpose at the exact operation instead
 // of racing a second process against filesystem traversal.
 int __real_fchmod(int fd, mode_t mode);

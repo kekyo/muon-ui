@@ -153,6 +153,16 @@ for (const target of targets) {
   ];
 
   await assertExists(join(nativePath, descriptor.nativePrepare));
+  const reference = JSON.parse(
+    await readFile(join(nativePath, "cef-reference.json"), "utf8"),
+  );
+  if (
+    reference.target !== target ||
+    !/^[a-f0-9]{64}$/u.test(reference.artifact?.sha256)
+  )
+    throw new Error(`Invalid CEF bundle reference for ${target}`);
+  await assertMissing(join(nativePath, "cef-bundle"));
+  await assertMissing(join(runtimePath, "cef-bundle"));
   await assertExists(join(nativePath, descriptor.nativeLauncher));
   await assertExists(join(nativePath, descriptor.nativePluginInspector));
   await assertExists(join(nativePath, descriptor.nativeQuickJsCompiler));

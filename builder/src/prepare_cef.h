@@ -58,6 +58,28 @@ typedef struct {
 } MuonCefReference;
 
 /**
+ * Check the unique platform-specific definition in a CEF API header.
+ * @param content NUL-terminated text of include/cef_api_versions.h.
+ * @param reference Required target, API number and hash.
+ * @return Nonzero only on an unambiguous match.
+ */
+int muon_cef_header_matches(const char *content,
+                            const MuonCefReference *reference);
+
+/** Resolve at most one candidate. An empty artifact means no upgrade. */
+int muon_cef_check_candidate(const char *cache, const MuonCefReference *reference,
+                             const char *policy, const char *exact,
+                             const char *current, const char *excluded,
+                             MuonCefArtifact *artifact);
+/** Bind a pending update to its catalog without saving a potentially private URL. */
+int muon_cef_catalog_identity(char digest[65]);
+/** Reconstruct a previously selected archive using the configured source. */
+int muon_cef_artifact_from_candidate(const MuonCefReference *reference,
+                                      const char *version, const char *name,
+                                      const char *sha1, unsigned long long size,
+                                      MuonCefArtifact *artifact);
+
+/**
  * Sets quiet mode for CEF preparation diagnostics.
  *
  * @param quiet Non-zero to suppress diagnostic output.

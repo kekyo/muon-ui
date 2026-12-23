@@ -1249,9 +1249,19 @@ Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $env:APPDATA ${quote
         packageName,
       );
       const cdpPort = 19421;
+      // An optional local mirror with one compatible official Windows build
+      // keeps ordinary installer tests independent of the live catalog.
+      const updateCatalog =
+        target === "windows-amd64"
+          ? process.env.MUON_TEST_WINDOWS_CEF_UPDATE_CATALOG
+          : undefined;
       await writeFile(
         join(localRoot, "muon.json"),
         JSON.stringify({
+          launcher: {
+            cefUpdateMode: "manual",
+            defaultVersionPolicy: updateCatalog ? "compat-latest" : "tested",
+          },
           network: { allow: ["asset://main/**"] },
           plugin: {
             mode: "simple",
@@ -1319,6 +1329,7 @@ Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $env:APPDATA ${quote
           packageDirectory,
           packageName,
           packageVersion: "1.2.3",
+          includeCef: target === "windows-amd64",
           root: localRoot,
           targets: [target],
           types: ["nsis"],
@@ -1424,31 +1435,70 @@ Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $env:APPDATA ${quote
           "Unicode shortcut target",
         );
         expect(await windowsAgent.files.exists(installed.State)).toBe(false);
-        // Seed the real CEF archive obtained when building this target. The
-        // launcher must still verify, extract and prepare a fresh runtime.
-        const cmakeCache = await readFile(
-          resolve(`../core/cef/.build/dist/${target}/release/CMakeCache.txt`),
-          "utf8",
-        );
-        const archiveName = /^MUON_CEF_PACKAGE:STRING=(.+)$/m
-          .exec(cmakeCache)?.[1]
-          ?.trim();
-        if (!archiveName)
-          throw new Error("Build the Windows distribution before NSIS e2e.");
-        const localCache =
-          process.env.MUON_CACHE_DIR ??
-          (process.env.XDG_CACHE_HOME
-            ? join(process.env.XDG_CACHE_HOME, "muon")
-            : join(homedir(), ".cache", "muon"));
         const remoteCache = joinWindowsPath(remoteRoot, "cache");
-        await writeRemoteFile(
-          windowsAgent,
-          joinWindowsPath(remoteCache, "artifacts", "cef", archiveName),
-          await readFile(join(localCache, "artifacts", "cef", archiveName)),
-        );
+        if (target === "windows-amd64") {
+          expect(
+            await windowsAgent.files.exists(
+              joinWindowsPath(shortDirectory, "cef-bundle", "cef.tar.gz"),
+            ),
+          ).toBe(true);
+        } else {
+          // Seed the real CEF archive obtained when building this target. The
+          // launcher must still verify, extract and prepare a fresh runtime.
+          const cmakeCache = await readFile(
+            resolve(`../core/cef/.build/dist/${target}/release/CMakeCache.txt`),
+            "utf8",
+          );
+          const archiveName = /^MUON_CEF_PACKAGE:STRING=(.+)$/m
+            .exec(cmakeCache)?.[1]
+            ?.trim();
+          if (!archiveName)
+            throw new Error("Build the Windows distribution before NSIS e2e.");
+          const localCache =
+            process.env.MUON_CACHE_DIR ??
+            (process.env.XDG_CACHE_HOME
+              ? join(process.env.XDG_CACHE_HOME, "muon")
+              : join(homedir(), ".cache", "muon"));
+          await writeRemoteFile(
+            windowsAgent,
+            joinWindowsPath(remoteCache, "artifacts", "cef", archiveName),
+            await readFile(join(localCache, "artifacts", "cef", archiveName)),
+          );
+        }
         await execFileAsync(process.execPath, ["build-windows-cdp-relay.mjs"], {
           cwd: resolve("../core/cef-test"),
         });
+        const mirror = joinWindowsPath(remoteRoot, "mirror");
+        const catalog = joinWindowsPath(mirror, "catalog.json");
+        let updateVersion: string | undefined;
+        if (updateCatalog) {
+          const contents = await readFile(updateCatalog, "utf8");
+          const index = JSON.parse(contents) as {
+            windows64: {
+              versions: {
+                cef_version: string;
+                files: { name: string; type: string }[];
+              }[];
+            };
+          };
+          expect(index.windows64.versions).toHaveLength(1);
+          const build = index.windows64.versions[0]!;
+          const archive = build.files.find((file) => file.type === "minimal");
+          if (
+            !archive ||
+            !/^cef_binary_[a-z0-9.+_-]+_windows64_minimal\.tar\.bz2$/iu.test(
+              archive.name,
+            )
+          )
+            throw new Error("Expected a Windows minimal CEF archive.");
+          updateVersion = build.cef_version;
+          await writeRemoteTextFile(windowsAgent, catalog, contents);
+          await copyLocalFileToRemote(
+            windowsAgent,
+            resolve(updateCatalog, "..", archive.name),
+            joinWindowsPath(mirror, archive.name),
+          );
+        }
         const relayPath = joinWindowsPath(remoteRoot, "relay.exe");
         await copyLocalFileToRemote(
           windowsAgent,
@@ -1482,110 +1532,181 @@ Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $env:APPDATA ${quote
             { timeout: 30000, interval: 100 },
           );
           const script = `$ErrorActionPreference = 'Stop'; $app = Start-Process -FilePath ${quotePowerShellString(installed.Shortcut)} -Wait -PassThru; exit $app.ExitCode`;
-          launched = await windowsAgent.processes.launchManaged({
-            path: windowsPowerShellPath,
-            arguments: [
-              "-NoProfile",
-              "-EncodedCommand",
-              Buffer.from(script, "utf16le").toString("base64"),
-            ],
-            workingDirectory: remoteRoot,
-            environment: { MUON_CACHE_DIR: remoteCache },
-            captureStdout: true,
-            captureStderr: true,
-          });
-          const endpoint = `http://${network.cdpHost}:${port}`;
-          await vi.waitUntil(
-            async () => {
-              if (!(await launched!.rootSnapshot()).running)
-                throw new Error(
-                  `Shortcut launch failed: ${await launched!.stderrText()}`,
-                );
-              try {
-                const response = await fetch(endpoint + "/json/list", {
-                  signal: AbortSignal.timeout(1000),
-                });
-                const pages = (await response.json()) as { title: string }[];
-                return pages.some((page) => page.title === "nsis e2e");
-              } catch {
-                return false;
-              }
-            },
-            { timeout: 120000, interval: 250 },
-          );
-          const server = await createConnection({
-            browser: { cdpEndpoint: endpoint },
-          });
-          const client = new Client({
-            name: "muon-nsis-runtime",
-            version: "1.0.0",
-          });
-          try {
-            const [a, b] = InMemoryTransport.createLinkedPair();
-            await server.connect(b);
-            await client.connect(a);
-            const dataPath = joinWindowsPath(
-              directoryOfLength(300),
-              "配布😀.txt",
+          let originalVersion: string | undefined;
+          let candidateId: string | undefined;
+          for (const step of updateCatalog
+            ? ["prepare", "schedule", "applied"]
+            : ["pinned"]) {
+            launched = await windowsAgent.processes.launchManaged({
+              path: windowsPowerShellPath,
+              arguments: [
+                "-NoProfile",
+                "-EncodedCommand",
+                Buffer.from(script, "utf16le").toString("base64"),
+              ],
+              workingDirectory: remoteRoot,
+              environment: {
+                MUON_CACHE_DIR: remoteCache,
+                MUON_CEF_CATALOG_URL: catalog,
+              },
+              captureStdout: true,
+              captureStderr: true,
+            });
+            const endpoint = `http://${network.cdpHost}:${port}`;
+            await vi.waitUntil(
+              async () => {
+                if (!(await launched!.rootSnapshot()).running)
+                  throw new Error(
+                    `Shortcut launch failed: ${await launched!.stderrText()}`,
+                  );
+                try {
+                  const response = await fetch(endpoint + "/json/list", {
+                    signal: AbortSignal.timeout(1000),
+                  });
+                  const pages = (await response.json()) as { title: string }[];
+                  return pages.some((page) => page.title === "nsis e2e");
+                } catch {
+                  return false;
+                }
+              },
+              { timeout: 120000, interval: 250 },
             );
-            const result = await client.callTool({
-              name: "browser_evaluate",
-              arguments: {
-                function: `async () => {
+            const server = await createConnection({
+              browser: { cdpEndpoint: endpoint },
+            });
+            const client = new Client({
+              name: "muon-nsis-runtime",
+              version: "1.0.0",
+            });
+            try {
+              const [a, b] = InMemoryTransport.createLinkedPair();
+              await server.connect(b);
+              await client.connect(a);
+              const dataPath = joinWindowsPath(
+                directoryOfLength(300),
+                "配布😀.txt",
+              );
+              const result = await client.callTool({
+                name: "browser_evaluate",
+                arguments: {
+                  function: `async () => {
                 await muon.fs.mkdir(${JSON.stringify(win32.dirname(dataPath))}, {recursive: true});
                 await muon.fs.writeFile(${JSON.stringify(dataPath)}, new TextEncoder().encode('日本語😀'));
+                const runtime = await muon.environments.getRuntimeInfo();
+                const step = ${JSON.stringify(step)};
+                const initial = await muon.launcher.getCefUpdateState();
+                if (step === 'prepare') {
+                  const checked = await muon.launcher.checkCefUpdate();
+                  if (checked.phase !== 'available') throw new Error(JSON.stringify(checked));
+                  await muon.launcher.prepareCefUpdate(checked.candidate.id);
+                  localStorage.setItem("cef-test-id", checked.candidate.id);
+                }
+                if (step === 'schedule' && initial.phase === 'ready') {
+                  await muon.launcher.scheduleCefUpdate(initial.candidate.id);
+                }
                 return { body: document.body.textContent.trim(),
-                  target: (await muon.environments.getRuntimeInfo()).target,
+                  target: runtime.target,
+                  version: runtime.cefRuntime.version,
+                  original: runtime.cefReference.version,
+                  saved: localStorage.getItem("cef-test-id"),
+                  initial: initial.phase,
+                  update: await muon.launcher.getCefUpdateState(),
                   pid: await muon.environments.getProcessId(),
                   data: new TextDecoder().decode(await muon.fs.readFile(${JSON.stringify(dataPath)})) };
               }`,
-              },
+                },
+              });
+              const output = (
+                result.content as { type: string; text: string }[]
+              )
+                .filter((item) => item.type === "text")
+                .map((item) => item.text)
+                .join("\n");
+              expect(result.isError, output).not.toBe(true);
+              const match = /### Result\n([\s\S]*?)(?:\n###|$)/u.exec(output);
+              expect(match, output).not.toBeNull();
+              const value = JSON.parse(match![1]!) as {
+                body: string;
+                target: string;
+                version: string;
+                original: string;
+                update: { candidate?: { id: string } };
+                pid: number;
+                data: string;
+              };
+              expect(value).toMatchObject({
+                body: "nsis e2e",
+                target,
+                update: { mode: "manual", currentVersion: value.version },
+                data: "日本語😀",
+              });
+              if (step === "pinned") {
+                expect(value).toMatchObject({ update: { phase: "pinned" } });
+              } else if (step === "prepare") {
+                originalVersion = value.original;
+                candidateId = value.update.candidate?.id;
+                expect(candidateId).toBeTruthy();
+                expect(value).toMatchObject({
+                  initial: "idle",
+                  version: originalVersion,
+                  update: {
+                    phase: "ready",
+                    candidate: { version: updateVersion },
+                  },
+                });
+              } else if (step === "schedule") {
+                expect(value).toMatchObject({
+                  initial: "ready",
+                  version: originalVersion,
+                  saved: candidateId,
+                  update: {
+                    phase: "scheduled",
+                    candidate: { id: candidateId },
+                  },
+                });
+              } else {
+                expect(value).toMatchObject({
+                  version: updateVersion,
+                  saved: candidateId,
+                  update: {
+                    lastActivation: { status: "applied", candidateId },
+                  },
+                });
+              }
+              const processPath = await runWindowsPowerShell(
+                windowsAgent,
+                remoteRoot,
+                "runtime-process",
+                `(Get-Process -Id ${value.pid}).Path | ConvertTo-Json -Compress`,
+                30000,
+              );
+              expectWindowsCommandSucceeded(
+                processPath,
+                "prepared runtime process",
+              );
+              expect(JSON.parse(processPath.stdout)).toBe(
+                joinWindowsPath(installed.State, "runtime", "muon-core.exe"),
+              );
+              await client.callTool({
+                name: "browser_tabs",
+                arguments: { action: "close" },
+              });
+            } finally {
+              await client.close();
+              await server.close();
+            }
+            const exited = await launched.waitForExit({
+              timeoutMs: 30000,
+              intervalMs: 100,
             });
-            const output = (result.content as { type: string; text: string }[])
-              .filter((item) => item.type === "text")
-              .map((item) => item.text)
-              .join("\n");
-            expect(result.isError, output).not.toBe(true);
-            const match = /### Result\n([\s\S]*?)(?:\n###|$)/u.exec(output);
-            expect(match, output).not.toBeNull();
-            const value = JSON.parse(match![1]!) as {
-              body: string;
-              target: string;
-              pid: number;
-              data: string;
-            };
-            expect(value).toMatchObject({
-              body: "nsis e2e",
-              target,
-              data: "日本語😀",
-            });
-            const processPath = await runWindowsPowerShell(
-              windowsAgent,
-              remoteRoot,
-              "runtime-process",
-              `(Get-Process -Id ${value.pid}).Path | ConvertTo-Json -Compress`,
-              30000,
-            );
-            expectWindowsCommandSucceeded(
-              processPath,
-              "prepared runtime process",
-            );
-            expect(JSON.parse(processPath.stdout)).toBe(
-              joinWindowsPath(installed.State, "runtime", "muon-core.exe"),
-            );
-            await client.callTool({
-              name: "browser_tabs",
-              arguments: { action: "close" },
-            });
-          } finally {
-            await client.close();
-            await server.close();
+            expect(exited.root.exitCode, await launched.stderrText()).toBe(0);
+            await launched.releaseAsync();
+            launched = undefined;
+            if (step === "prepare") {
+              await removeRemoteDirectoryIfExists(windowsAgent, mirror);
+              await removeRemoteDirectoryIfExists(windowsAgent, remoteCache);
+            }
           }
-          const exited = await launched.waitForExit({
-            timeoutMs: 30000,
-            intervalMs: 100,
-          });
-          expect(exited.root.exitCode, await launched.stderrText()).toBe(0);
         } finally {
           await launched?.releaseAsync();
           await relay.releaseAsync();

@@ -6,6 +6,7 @@
 
 #include "muon_service_protocol.h"
 #include "muon_service_policy.h"
+#include "muon_runtime_lease.h"
 #include "muon_service_io_desktop.h"
 #include "muon_service_session_monitor.h"
 #include "muon_service_startup.h"
@@ -141,6 +142,7 @@ class ServiceProcess final {
 
   cardio::promise<void> Run(std::string config, sigset_t signals, std::string startup, muon_service_start_reason resident_reason) {
     try {
+      co_await RunMuonServiceFileWork([this] { runtime_lease_.Acquire(); });
       co_await MakeDirectory(std::filesystem::path(endpoint_).parent_path());
       co_await MakeDirectory(data_root_);
       LockEndpoint();
@@ -609,6 +611,7 @@ class ServiceProcess final {
   cardio::dispatcher_group_glib& group_;
   cardio::dispatcher_host_glib& dispatcher_;
   std::string endpoint_;
+  MuonRuntimeLease runtime_lease_;
   std::string data_root_;
   std::map<std::string, MuonNativeServiceSpec> specs_;
   std::map<std::string, MuonQuickJsServiceSpec> scripts_;

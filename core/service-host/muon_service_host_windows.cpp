@@ -6,6 +6,7 @@
 
 #include "muon_service_protocol.h"
 #include "muon_service_policy.h"
+#include "muon_runtime_lease.h"
 #include "muon_service_io_desktop.h"
 #include "muon_service_startup.h"
 #include "muon_service_plugins.h"
@@ -163,6 +164,7 @@ class ServiceProcess final {
     // the dispatcher alive even when no cardio I/O remains during that drain.
     cardio::fire_and_forget(KeepAlive());
     try {
+      co_await RunMuonServiceFileWork([this] { runtime_lease_.Acquire(); });
       security_ = LogonSecurity();
       // Acquire the singleton before loading factories or activating roots.
       listener_ = NewPipe(true);
@@ -628,6 +630,7 @@ class ServiceProcess final {
   cardio::dispatcher_group& group_;
   cardio::dispatcher_host_win32_auto& dispatcher_;
   std::wstring endpoint_;
+  MuonRuntimeLease runtime_lease_;
   std::filesystem::path data_root_;
   std::shared_ptr<void> security_;
   std::shared_ptr<Handle> listener_;

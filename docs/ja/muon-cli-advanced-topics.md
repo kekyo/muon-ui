@@ -72,6 +72,18 @@ npx muon pack --no-quickjs-bytecode
 
 デスクトップアプリにNode.jsサービスを定義すると、`muon build`と`muon pack`はサービスのコードと実行時の依存パッケージを収録します。配布用のランチャーは、起動時に各サービスのバージョン条件を満たすNode.jsを準備します。更新は次回の起動時に反映されます。
 
+デスクトップ版で初回起動時のCEFダウンロードを省くには、`--include-cef` を指定してビルドまたはパッケージ作成を行います。
+
+```bash
+npx muon build --target linux-amd64 --include-cef
+npx muon pack --target windows-amd64 --type nsis --include-cef
+```
+
+ビルド時に対象のCEFを取得し、配布物に `cef-bundle/cef.tar.gz` を加えます。
+既定では同梱しません。muon Viteプラグインの `build.includeCef` が `true` の場合も、`--no-include-cef` でその実行だけ同梱を無効にできます。
+同梱した場合も、[CEFの更新モード](./cef-binary-update-details-advanced-topics.md)を選べます。
+Node.jsサービスで使うランタイムは別途準備されます。
+
 ターゲットを絞るには `--target linux-amd64` のように指定します。
 `muon build --all` はすべてのデスクトップ向けにビルドし、Android SDKが見つかればAndroidも含めます。
 `muon pack --all` でrelease APKも生成するには、[署名設定](./android.md#release-apkへ署名する)が必要です。
@@ -117,7 +129,7 @@ chmod +x ./my-app-1.0.0-linux-amd64.AppImage
 ./my-app-1.0.0-linux-amd64.AppImage
 ```
 
-CEFは同梱しません。初回起動では既存のlauncherがCEFを取得し、Node.jsサービスを使うアプリでは必要なNode.jsも取得します。CEF選択ポリシーはdebと共通で、`tested`以外もそのまま使用できます。準備済みランタイムや有効な取得キャッシュは再利用しますが、未取得のバージョンを選ぶ場合や必要なカタログがない場合には通信が必要です。初回からのオフライン起動を保証する形式ではありません。
+AppImageにも `--include-cef` でCEFを同梱できます。指定を省くと、初回起動時にランチャーが必要なCEFを取得します。Node.jsサービスがある場合は別途Node.jsを準備します。CEFの選択方針と更新モードは通常のdebと共通です。
 
 取得アーカイブの共有キャッシュは`$XDG_CACHE_HOME/muon/`、未指定なら`~/.cache/muon/`に保存します。`MUON_CACHE_DIR`で別の保存先を指定できます。
 

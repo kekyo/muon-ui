@@ -110,6 +110,17 @@ static cardio::promise<void> Write(std::shared_ptr<PipeState> state, std::string
   }
 }
 
+MuonServiceTransport AdoptMuonLauncherTransport(std::uintptr_t endpoint) {
+  auto state = std::make_shared<PipeState>();
+  state->pipe = reinterpret_cast<HANDLE>(endpoint);
+  Check(SetHandleInformation(state->pipe, HANDLE_FLAG_INHERIT, 0) != 0,
+        "adopt launcher pipe");
+  return {
+      [state] { return Read(state); },
+      [state](std::string bytes) { return Write(state, std::move(bytes)); },
+      [state] { state->Close(); }};
+}
+
 cardio::promise<MuonServiceTransport> ConnectMuonServiceTransport(
     std::string endpoint, cardio::cancellation cancellation) {
   if (cancellation.is_cancellation_requested()) throw cardio::canceled_exception();

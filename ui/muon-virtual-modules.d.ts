@@ -3,6 +3,27 @@
 // Under MIT.
 // https://github.com/kekyo/muon-ui
 
+declare module "muon:launcher" {
+  /** Read effective launcher settings. */
+  export const getSettings: MuonLauncherApi["getSettings"];
+  /** Persist a partial settings change. */
+  export const setSettings: MuonLauncherApi["setSettings"];
+  /** Request catalog refresh on the next launch. */
+  export const triggerUpdate: MuonLauncherApi["triggerUpdate"];
+  /** Inspect the current CEF update. */
+  export const getCefUpdateState: MuonLauncherApi["getCefUpdateState"];
+  /** Observe CEF update changes. */
+  export const watchCefUpdate: MuonLauncherApi["watchCefUpdate"];
+  /** Check for a candidate. */
+  export const checkCefUpdate: MuonLauncherApi["checkCefUpdate"];
+  /** Prepare one candidate. */
+  export const prepareCefUpdate: MuonLauncherApi["prepareCefUpdate"];
+  /** Reserve a prepared candidate. */
+  export const scheduleCefUpdate: MuonLauncherApi["scheduleCefUpdate"];
+  /** Cancel an active operation. */
+  export const cancelCefUpdate: MuonLauncherApi["cancelCefUpdate"];
+}
+
 declare module "muon:services" {
   /** Acquire a page-owned reference, starting the configured service when necessary. */
   export const acquire: MuonServicesApi["acquire"];

@@ -608,15 +608,12 @@ int muon_launcher_get_embedded_app_id(char **app_id) {
   return 0;
 }
 
-int muon_launcher_get_embedded_notification_clsid(char **clsid) {
-  if (clsid == NULL) return -1;
-  *clsid = NULL;
+static int find_config_value(const char *const keys[], size_t depth_count,
+                             MuonLauncherTlvReader *out) {
   if (embedded_slot_is_empty()) return 0;
   MuonLauncherTlvReader reader = {
       kMuonLauncherEmbeddedConfigSlot, MUON_LAUNCHER_EMBEDDED_CONFIG_SLOT_SIZE, 0};
-  static const char *const keys[] = {
-      "launcher", "notificationRegistration", "activatorClsid"};
-  for (size_t depth = 0; depth < sizeof(keys) / sizeof(keys[0]); depth += 1) {
+  for (size_t depth = 0; depth < depth_count; depth += 1) {
     size_t count = 0;
     if (tlv_read_object_value_count(&reader, &count) != 0) return -1;
     int found = 0;
@@ -632,6 +629,53 @@ int muon_launcher_get_embedded_notification_clsid(char **clsid) {
     }
     if (!found) return 0;
   }
+  *out = reader;
+  return 1;
+}
+
+int muon_launcher_get_embedded_string(const char *key, char **value) {
+  const char *keys[] = {"launcher", key};
+  MuonLauncherTlvReader reader;
+  *value = NULL;
+  int found = find_config_value(keys, 2, &reader);
+  return found == 1 ? tlv_read_string_value(&reader, value) : found;
+}
+
+int muon_launcher_cef_bundle(const char *target, const char *version,
+                             char digest[65], unsigned long long *size) {
+  const char *keys[] = {"launcher", "cefBundle", NULL};
+  MuonLauncherTlvReader reader;
+  *digest = '\0';
+  *size = 0;
+  int found = find_config_value(keys, 2, &reader);
+  if (found != 1) return found;
+  const char *fields[] = {"target", "version", "sha256"};
+  const char *expected[] = {target, version, NULL};
+  for (size_t i = 0; i < 3; ++i) {
+    keys[2] = fields[i];
+    char *value = NULL;
+    if (find_config_value(keys, 3, &reader) != 1 ||
+        tlv_read_string_value(&reader, &value)) return -1;
+    int ok = expected[i] ? strcmp(expected[i], value) == 0
+                         : strlen(value) == 64 && strspn(value, "0123456789abcdef") == 64;
+    if (ok && !expected[i]) memcpy(digest, value, 65);
+    free(value);
+    if (!ok) return -1;
+  }
+  keys[2] = "size";
+  return find_config_value(keys, 3, &reader) == 1 && reader.offset < reader.size &&
+         reader.bytes[reader.offset++] == 3 && !tlv_read_var_uint(&reader, size) &&
+         *size > 0 ? 0 : -1;
+}
+
+int muon_launcher_get_embedded_notification_clsid(char **clsid) {
+  if (clsid == NULL) return -1;
+  *clsid = NULL;
+  static const char *const keys[] = {
+      "launcher", "notificationRegistration", "activatorClsid"};
+  MuonLauncherTlvReader reader;
+  int found = find_config_value(keys, 3, &reader);
+  if (found != 1) return found;
   if (tlv_read_string_value(&reader, clsid) != 0) return -1;
   if ((*clsid)[0] == '\0') {
     free(*clsid);
@@ -722,7 +766,14 @@ void muon_launcher_config_free(MuonLauncherConfig *config) {
   memset(config, 0, sizeof(*config));
 }
 
+int muon_launcher_valid_update_mode(const char *mode) {
+  return mode && (!strcmp(mode, "auto") || !strcmp(mode, "manual") ||
+                  !strcmp(mode, "prepare-only") || !strcmp(mode, "check-only"));
+}
+
 int muon_launcher_config_validate(const MuonLauncherConfig *config) {
+  if (*config->cef_update_mode && !muon_launcher_valid_update_mode(config->cef_update_mode))
+    return -1;
   if (config->cef_version_policy == NULL ||
       !is_valid_policy(config->cef_version_policy)) {
     muon_print_error("Invalid CEF version policy in muon-launcher.ini.\n");
@@ -742,6 +793,11 @@ int muon_launcher_config_validate(const MuonLauncherConfig *config) {
 
 static int apply_entry(MuonLauncherConfig *config, const char *section,
                        const char *key, const char *value) {
+  if (!strcmp(section, "cef") && !strcmp(key, "updateMode")) {
+    if (!muon_launcher_valid_update_mode(value)) return -1;
+    strcpy(config->cef_update_mode, value);
+    return 0;
+  }
   if (strcmp(section, "cef") == 0 && strcmp(key, "versionPolicy") == 0) {
     if (!is_valid_policy(value)) {
       muon_print_error("Invalid CEF version policy: %s\n", value);
@@ -778,6 +834,12 @@ static int apply_entry(MuonLauncherConfig *config, const char *section,
   if (strcmp(section, "update") == 0 && strcmp(key, "requested") == 0) {
     return parse_bool(value, &config->update_requested);
   }
+  if (strcmp(section, "update") == 0 && strcmp(key, "id") == 0)
+    return parse_uint64(value, &config->refresh_id);
+  if (strcmp(section, "update") == 0 && strcmp(key, "nodeRefreshed") == 0)
+    return parse_bool(value, &config->node_refreshed);
+  if (strcmp(section, "update") == 0 && strcmp(key, "cefRefreshed") == 0)
+    return parse_bool(value, &config->cef_refreshed);
   if (strcmp(section, "update") == 0 && strcmp(key, "requestedAtUnix") == 0) {
     return parse_uint64(value, &config->update_requested_at_unix);
   }
@@ -894,6 +956,8 @@ int muon_launcher_config_write(const char *runtime_dir,
                "\n"
                "[cef]\n",
                config->catalog_refresh_interval_seconds);
+  if (*config->cef_update_mode)
+    size += snprintf(NULL, 0, "updateMode=%s\n", config->cef_update_mode);
   if (config->has_cef_version_policy) {
     size += snprintf(NULL, 0, "versionPolicy=%s\n",
                      config->cef_version_policy);
@@ -915,6 +979,7 @@ int muon_launcher_config_write(const char *runtime_dir,
                    config->node_last_catalog_update_unix,
                    config->update_requested ? "true" : "false",
                    config->update_requested_at_unix);
+  if (config->refresh_id) size += 96;
   if (size < 0) {
     free(path);
     free(temporary_path);
@@ -946,6 +1011,8 @@ int muon_launcher_config_write(const char *runtime_dir,
       "\n"
       "[cef]\n",
       config->catalog_refresh_interval_seconds);
+  if (*config->cef_update_mode)
+    MUON_WRITE_LAUNCHER_CONFIG("updateMode=%s\n", config->cef_update_mode);
   if (config->has_cef_version_policy) {
     MUON_WRITE_LAUNCHER_CONFIG("versionPolicy=%s\n",
                                 config->cef_version_policy);
@@ -967,6 +1034,9 @@ int muon_launcher_config_write(const char *runtime_dir,
       config->node_last_catalog_update_unix,
       config->update_requested ? "true" : "false",
       config->update_requested_at_unix);
+  if (config->refresh_id)
+    MUON_WRITE_LAUNCHER_CONFIG("id=%llu\nnodeRefreshed=%d\ncefRefreshed=%d\n",
+                               config->refresh_id, config->node_refreshed, config->cef_refreshed);
 #undef MUON_WRITE_LAUNCHER_CONFIG
   const int result = muon_write_text_file(temporary_path, content) == 0 &&
                              muon_atomic_replace(temporary_path, path) == 0

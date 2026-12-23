@@ -1,0 +1,13 @@
+{
+  "target": "@MUON_TARGET_NAME@",
+  "version": "@MUON_CEF_VERSION@",
+  "apiVersion": @MUON_CEF_API_VERSION@,
+  "apiHash": "@MUON_CEF_API_HASH@",
+  "artifact": {
+    "fileName": "@MUON_CEF_PACKAGE@",
+    "url": "@MUON_CEF_PACKAGE_URL@",
+    "size": @MUON_CEF_SIZE@,
+    "sha1": "@MUON_CEF_SHA1@",
+    "sha256": "@MUON_CEF_SHA256@"
+  }
+}

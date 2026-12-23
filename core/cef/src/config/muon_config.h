@@ -561,6 +561,8 @@ struct MuonConfig {
    * Default CEF version selection policy used when launcher settings omit one.
    */
   std::string default_version_policy = "tested";
+  /** How far the launcher may advance CEF updates without a page request. */
+  std::string cef_update_mode = "auto";
   /**
    * Linux desktop identifier used for Wayland app ID and X11 WM_CLASS.
    */

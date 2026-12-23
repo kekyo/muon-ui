@@ -489,7 +489,11 @@ muonアプリ起動時に複数の設定ファイルを指定した場合、各�
 
 | キー                   | 型       | 既定値     | 概要                                                                                                  |
 | :--------------------- | :------- | :--------- | :---------------------------------------------------------------------------------------------------- |
-| `defaultVersionPolicy` | `string` | `"tested"` | `muon-launcher.ini` に `versionPolicy` が保存されていない場合に使うCEF version policyです。 |
+| `defaultVersionPolicy` | `string` | `"tested"` | CEFの選択方針です。新しい安定版を探すには `"same-major-latest"` または `"compat-latest"` を指定します。 |
+| `cefUpdateMode` | `string` | `"auto"` | 自動で進める範囲を `"auto"`、`"prepare-only"`、`"check-only"`、`"manual"` から選びます。 |
+
+[muon.launcher.setSettings()](./muon-built-in-plugin-reference.md#muonlauncher名前空間) で保存した設定が優先されます。使い分けは[CEFの更新設定](./cef-binary-update-details-advanced-topics.md)を参照してください。
+CEFを同梱すると、ビルド時に `launcher.cefBundle` が生成されます。このキーを直接指定するとビルドエラーになります。
 
 > 注釈: ここに挙げられていない `appId` は、 `muon build` または `muon pack` 時に自動的に計算・挿入されます。
 > Node.jsサービスを定義すると、muonは各サービスの`engines.node`とmuonの対応範囲から`launcher.nodeRuntime`を生成します。この値をユーザー設定に指定するとビルドエラーになります。

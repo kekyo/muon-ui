@@ -249,6 +249,9 @@ export interface MuonViteBuildOptions {
    */
   readonly distributionFiles?: readonly string[];
 
+  /** Include the target's tested CEF runtime for offline startup. Defaults to false. */
+  readonly includeCef?: boolean;
+
   /**
    * Windows PE and NSIS resource metadata.
    *

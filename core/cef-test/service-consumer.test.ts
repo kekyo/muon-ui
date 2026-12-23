@@ -454,6 +454,57 @@ const runWindowsConsumer = async (
   }
 };
 
+it.each(["user", "portable"])(
+  "holds the %s CEF runtime lease while the service host is alive",
+  async (layout) => {
+    const root = await mkdtemp(join(tmpdir(), "muon-service-lease-"));
+    const runtime = layout === "portable" ? root : join(root, "runtime");
+    const lock = join(root, "cef-update/in-use");
+    const host = join(runtime, "muon-service-host");
+    const execute = promisify(execFile);
+    await mkdir(runtime, { recursive: true });
+    await mkdir(dirname(lock));
+    await writeFile(lock, "");
+    await copyFile(
+      resolve("../cef/.run/test-linux-amd64-debug/muon-service-host"),
+      host,
+    );
+    await chmod(host, 0o755);
+    const child = spawn(
+      host,
+      [
+        "--config",
+        "",
+        "--endpoint",
+        join(root, "host.sock"),
+        "--data-root",
+        join(root, "data"),
+      ],
+      {
+        env: {
+          ...process.env,
+          LD_LIBRARY_PATH: resolve("../cef/.run/test-linux-amd64-debug"),
+        },
+      },
+    );
+    const stopped = once(child, "exit");
+    try {
+      const [ready] = await once(child.stdout, "data", {
+        signal: AbortSignal.timeout(10000),
+      });
+      expect(String(ready)).toContain('"ready":true');
+      await expect(
+        execute("flock", ["-n", "-x", lock, "true"]),
+      ).rejects.toMatchObject({ code: 1 });
+    } finally {
+      child.kill();
+      await stopped;
+      await execute("flock", ["-n", "-x", lock, "true"]);
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
 it.skipIf(
   !process.env.MUON_SERVICE_CONSUMER_UI ||
     !process.env.MUON_SERVICE_CONSUMER_SDK,

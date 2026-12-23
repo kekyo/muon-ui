@@ -11,6 +11,7 @@ import {
   access,
   mkdir,
   mkdtemp,
+  open,
   readFile,
   rm,
   writeFile,
@@ -52,7 +53,12 @@ try {
   );
   await writeFile(
     join(consumer, "muon.json"),
-    JSON.stringify({ launcher: { defaultVersionPolicy: "compat-latest" } }),
+    JSON.stringify({
+      launcher: {
+        defaultVersionPolicy: "compat-latest",
+        cefUpdateMode: "manual",
+      },
+    }),
   );
   await execute(
     "npm",
@@ -61,6 +67,22 @@ try {
   );
   const packageDirectory = join(consumer, "node_modules/muon-ui");
   for (const target of targets) {
+    const reference: LinuxDependencyManifest = JSON.parse(
+      await readFile(
+        join(
+          packageDirectory,
+          "dist/runtime",
+          target,
+          "linux-dependencies.json",
+        ),
+        "utf8",
+      ),
+    );
+    assert.equal(reference.audit.target, target);
+    assert.deepEqual(
+      reference.debian.depends.filter((entry) => /^libc6(?: |$)/.test(entry)),
+      ["libc6 (>= 2.34)"],
+    );
     const { stdout } = await execute(
       process.execPath,
       [
@@ -70,6 +92,7 @@ try {
         target,
         "--type",
         "appimage,deb,tar.gz",
+        "--include-cef",
         "--json",
       ],
       { cwd: consumer, maxBuffer: 8 * 1024 * 1024 },
@@ -85,7 +108,15 @@ try {
     const appimage = result.artifacts.find(
       (artifact) => artifact.type === "appimage",
     )!;
-    const executable = await readFile(appimage.path);
+    const executable = Buffer.alloc(20);
+    const handle = await open(appimage.path);
+    let appImageBytes: number;
+    try {
+      appImageBytes = (await handle.stat()).size;
+      await handle.read(executable);
+    } finally {
+      await handle.close();
+    }
     assert.equal(executable.subarray(0, 4).toString("hex"), "7f454c46");
     assert.equal(executable.subarray(8, 11).toString("hex"), "414902");
     assert.equal(executable.readUInt16LE(18), machines[target]);
@@ -98,26 +129,16 @@ try {
       JSON.parse(await readFile(join(payload, "muon-install.json"), "utf8")),
       { type: "appimage", runtimeMode: "user" },
     );
-    const reference: LinuxDependencyManifest = JSON.parse(
-      await readFile(
-        join(
-          packageDirectory,
-          "dist/runtime",
-          target,
-          "linux-dependencies.json",
-        ),
-        "utf8",
-      ),
-    );
-    assert.equal(reference.audit.target, target);
+    await access(join(payload, "cef-bundle", "cef.tar.gz"));
+    const deb = result.artifacts.find((artifact) => artifact.type === "deb")!;
+    const bundledDeb = await execute("dpkg-deb", ["--contents", deb.path]);
+    assert.match(bundledDeb.stdout, /cef-bundle\/cef\.tar\.gz/);
     for (const file of ["linux-dependencies.json", "libcef.so"])
       await assert.rejects(access(join(payload, file)), { code: "ENOENT" });
-    const deb = result.artifacts.find((artifact) => artifact.type === "deb")!;
     const depends = await execute("dpkg-deb", ["--field", deb.path, "Depends"]);
     const clauses = new Set(depends.stdout.trim().split(/,\s*/));
     for (const clause of reference.debian.depends)
       assert(clauses.has(clause), `Missing Debian dependency: ${clause}`);
-    assert.match(depends.stdout, /libc6 \(>= /);
     assert.match(depends.stdout, /libgtk-3-0 \(>= /);
     assert.match(depends.stdout, /libglib2.0-0 \(>= 2\.7[34]/);
     const portable = result.artifacts.find(
@@ -125,12 +146,13 @@ try {
     )!;
     const listing = await execute("tar", ["-tzf", portable.path]);
     assert.match(listing.stdout, /muon-install\.json/);
+    assert.match(listing.stdout, /cef-bundle\/cef\.tar\.gz/);
     assert(!listing.stdout.includes("libcef.so"));
     console.log(
       JSON.stringify({
         target,
         formats: result.artifacts.map((artifact) => artifact.type),
-        appImageBytes: executable.length,
+        appImageBytes,
         depends: depends.stdout.trim(),
       }),
     );

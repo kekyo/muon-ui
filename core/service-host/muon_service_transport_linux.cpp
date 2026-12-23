@@ -6,6 +6,7 @@
 #include "services/muon_service_transport.h"
 
 #include <sys/socket.h>
+#include <fcntl.h>
 #include <sys/un.h>
 #include <unistd.h>
 #include <cerrno>
@@ -61,6 +62,17 @@ static cardio::promise<void> Write(std::shared_ptr<MuonServiceSocket> socket, st
     Check(count > 0, "write service socket");
     offset += static_cast<size_t>(count);
   }
+}
+
+MuonServiceTransport AdoptMuonLauncherTransport(std::uintptr_t endpoint) {
+  auto socket = std::make_shared<MuonServiceSocket>();
+  socket->fd = static_cast<int>(endpoint);
+  Check(fcntl(socket->fd, F_SETFD, FD_CLOEXEC) == 0 &&
+        fcntl(socket->fd, F_SETFL, O_NONBLOCK) == 0, "adopt launcher socket");
+  return {
+      [socket] { return Read(socket); },
+      [socket](std::string frame) { return Write(socket, std::move(frame)); },
+      [socket] { Close(socket); }};
 }
 
 cardio::promise<MuonServiceTransport> ConnectMuonServiceTransport(

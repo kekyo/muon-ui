@@ -10,6 +10,10 @@
 #include "muon_string_helpers.h"
 #include "plugins/builtin/muon_builtin_completion.h"
 #include "yyjson.h"
+#include "muon_service_renderer_generated.h"
+#include "plugins/builtin/muon_update_channel.h"
+#include "plugins/builtin/muon_builtin_environments.h"
+#include "plugins/muon_plugin_policy.h"
 
 #include <chrono>
 #include <cctype>
@@ -36,14 +40,20 @@ static const muon_type_descriptor type_string = {
 };
 
 static const muon_type_descriptor settings_args[] = {
-    type_string,
+    type_string, type_string,
 };
 
 static constexpr auto kLauncherConfigFileName = "muon-launcher.ini";
 static constexpr auto kDefaultCatalogRefreshIntervalSeconds =
     uint64_t{604800};
 
+static std::string g_default_mode = "auto";
+static std::shared_ptr<MuonPluginPolicy> g_policy;
+static std::map<std::string, std::shared_ptr<MuonPluginPolicy>> g_capabilities;
+
 struct LauncherSettings {
+  std::string mode = g_default_mode;
+  bool has_mode = false;
   std::string cef_version_policy = "tested";
   bool has_cef_version_policy = false;
   std::string cef_exact_version;
@@ -107,8 +117,32 @@ static bool ParseBool(const std::string& value, bool* result) {
   return false;
 }
 
+static int Automation(const std::string& mode) {
+  return mode == "manual" ? 0 : mode == "check-only" ? 1 :
+         mode == "prepare-only" ? 2 : mode == "auto" ? 3 : -1;
+}
+
+static int AllowedOperations(const char* capability) {
+  const auto scoped = capability && *capability;
+  const auto found = g_capabilities.find(capability ? capability : "");
+  int result = 0;
+  int bit = 1;
+  for (const auto* path : {"muon.launcher.checkCefUpdate", "muon.launcher.prepareCefUpdate",
+                           "muon.launcher.scheduleCefUpdate"}) {
+    if (g_policy && g_policy->IsAllowedFunctionPath(path) &&
+        (!scoped || (found != g_capabilities.end() && found->second->IsAllowedFunctionPath(path))))
+      result |= bit;
+    bit <<= 1;
+  }
+  return result;
+}
+
 static bool ValidateSettings(const LauncherSettings& settings,
                              std::string* error_message) {
+  if (Automation(settings.mode) < 0) {
+    *error_message = "Invalid CEF update mode";
+    return false;
+  }
   if (!IsValidPolicy(settings.cef_version_policy)) {
     *error_message = "Invalid CEF version policy";
     return false;
@@ -131,6 +165,11 @@ static bool ApplyEntry(LauncherSettings* settings,
                        const std::string& key,
                        const std::string& value,
                        std::string* error_message) {
+  if (section == "cef" && key == "updateMode") {
+    settings->mode = value;
+    settings->has_mode = true;
+    return true;
+  }
   if (section == "cef" && key == "versionPolicy") {
     if (!IsValidPolicy(value)) {
       *error_message = "Invalid CEF version policy";
@@ -227,6 +266,7 @@ static std::string CreateSettingsIni(const LauncherSettings& settings) {
   output << "catalogRefreshIntervalSeconds="
          << settings.catalog_refresh_interval_seconds << "\n\n";
   output << "[cef]\n";
+  if (settings.has_mode) output << "updateMode=" << settings.mode << "\n";
   if (settings.has_cef_version_policy) {
     output << "versionPolicy=" << settings.cef_version_policy << "\n";
   }
@@ -311,7 +351,8 @@ static bool CreateSettingsJson(const LauncherSettings& settings,
     return false;
   }
   yyjson_mut_doc_set_root(document, root);
-  if (!AddString(document, root, "cefVersionPolicy",
+  if (!AddString(document, root, "cefUpdateMode", settings.mode) ||
+      !AddString(document, root, "cefVersionPolicy",
                  settings.cef_version_policy) ||
       !AddString(document, root, "cefExactVersion",
                  settings.cef_exact_version) ||
@@ -397,6 +438,14 @@ static bool ApplySettingsPatch(LauncherSettings* settings,
   auto state = JsonPatchFieldState::Absent;
   std::string string_value;
   uint64_t uint_value = 0;
+  if (!ReadJsonString(root, "cefUpdateMode", &string_value, &state, error_message)) {
+    yyjson_doc_free(document);
+    return false;
+  }
+  if (state != JsonPatchFieldState::Absent) {
+    settings->has_mode = state == JsonPatchFieldState::Value;
+    settings->mode = settings->has_mode ? string_value : g_default_mode;
+  }
   if (!ReadJsonString(root, "cefVersionPolicy", &string_value, &state,
                       error_message)) {
     yyjson_doc_free(document);
@@ -454,13 +503,30 @@ extern "C" void muon_builtin_launcher_get_settings(
 
 extern "C" void muon_builtin_launcher_set_settings(
     muon_completion_func completion,
-    const char* settings_json) {
+    const char* settings_json, const char* capability) {
   LauncherSettings settings;
   std::string error_message;
-  if (settings_json == nullptr ||
-      !ReadSettings(&settings, &error_message) ||
-      !ApplySettingsPatch(&settings, settings_json, &error_message) ||
-      !WriteSettings(settings, &error_message)) {
+  if (!settings_json || !ReadSettings(&settings, &error_message)) {
+    CompleteMuonError(completion, error_message);
+    return;
+  }
+  const auto before = Automation(settings.mode);
+  if (!ApplySettingsPatch(&settings, settings_json, &error_message)) {
+    CompleteMuonError(completion, error_message);
+    return;
+  }
+  const auto allowed = AllowedOperations(capability);
+  for (int step = before; step < Automation(settings.mode); ++step) {
+    if (!(allowed & (1 << step))) {
+      CompleteMuonError(completion, "Missing CEF update permission");
+      return;
+    }
+  }
+  if (HasLauncherChannel()) {
+    RequestLauncherUpdate(completion, "settings " + std::to_string(allowed) + " " + settings_json, true);
+    return;
+  }
+  if (!WriteSettings(settings, &error_message)) {
     CompleteMuonError(completion, error_message);
     return;
   }
@@ -473,6 +539,10 @@ extern "C" void muon_builtin_launcher_trigger_update(
   std::string error_message;
   if (!ReadSettings(&settings, &error_message)) {
     CompleteMuonError(completion, error_message);
+    return;
+  }
+  if (HasLauncherChannel()) {
+    RequestLauncherUpdate(completion, "trigger", true);
     return;
   }
   settings.update_requested = true;
@@ -496,7 +566,7 @@ static const muon_plugin_function_metadata set_settings_function = {
     "__setSettings",
     reinterpret_cast<muon_native_function>(
         &muon_builtin_launcher_set_settings),
-    {1, settings_args, &type_void},
+    {2, settings_args, &type_void},
     "setSettings",
 };
 
@@ -508,55 +578,114 @@ static const muon_plugin_function_metadata trigger_update_function = {
     "triggerUpdate",
 };
 
+static std::string UnsupportedUpdate() {
+  LauncherSettings settings;
+  std::string error;
+  ReadSettings(&settings, &error);
+  return "{\"phase\":\"unsupported\",\"mode\":\"" + settings.mode +
+         "\",\"currentVersion\":\"" + GetMuonLoadedCef().version + "\"}";
+}
+
+static void GetUpdate(muon_completion_func completion) {
+  if (!HasLauncherChannel()) CompleteMuonString(completion, UnsupportedUpdate());
+  else RequestLauncherUpdate(completion, "get");
+}
+
+static void CheckUpdate(muon_completion_func completion) {
+  if (!HasLauncherChannel()) CompleteMuonString(completion, UnsupportedUpdate());
+  else RequestLauncherUpdate(completion, "check");
+}
+
+static void WatchUpdate(muon_completion_func completion, const char* request, const char* owner) {
+  if (!HasLauncherChannel())
+    CompleteMuonString(completion, "{\"state\":" + UnsupportedUpdate() + "}");
+  else WatchLauncherUpdate(completion, request, owner);
+}
+
+static void UpdateById(muon_completion_func completion, const char* command, const char* value) {
+  const std::string_view id(value ? value : "");
+  if (id.empty() || id.size() > 128 ||
+      id.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_-") !=
+          std::string_view::npos) {
+    CompleteMuonError(completion, "Invalid CEF update identifier");
+    return;
+  }
+  RequestLauncherUpdate(completion, std::string(command) + " " + value);
+}
+
+static void PrepareUpdate(muon_completion_func completion, const char* id) {
+  UpdateById(completion, "prepare", id);
+}
+
+static void ScheduleUpdate(muon_completion_func completion, const char* id) {
+  UpdateById(completion, "schedule", id);
+}
+
+static void CancelUpdate(muon_completion_func completion, const char* id) {
+  UpdateById(completion, "cancel", id);
+}
+
+static const muon_plugin_function_metadata get_update_function = {
+    "__getCefUpdateState", reinterpret_cast<muon_native_function>(&GetUpdate),
+    {0, nullptr, &type_string}, "getCefUpdateState"};
+static const muon_plugin_function_metadata watch_update_function = {
+    "__watchCefUpdate", reinterpret_cast<muon_native_function>(&WatchUpdate),
+    {2, settings_args, &type_string}, "watchCefUpdate"};
+static const muon_plugin_function_metadata check_update_function = {
+    "__checkCefUpdate", reinterpret_cast<muon_native_function>(&CheckUpdate),
+    {0, nullptr, &type_string}, "checkCefUpdate"};
+static const muon_plugin_function_metadata prepare_update_function = {
+    "__prepareCefUpdate", reinterpret_cast<muon_native_function>(&PrepareUpdate),
+    {1, settings_args, &type_string}, "prepareCefUpdate"};
+static const muon_plugin_function_metadata schedule_update_function = {
+    "__scheduleCefUpdate", reinterpret_cast<muon_native_function>(&ScheduleUpdate),
+    {1, settings_args, &type_string}, "scheduleCefUpdate"};
+static const muon_plugin_function_metadata cancel_update_function = {
+    "__cancelCefUpdate", reinterpret_cast<muon_native_function>(&CancelUpdate),
+    {1, settings_args, &type_string}, "cancelCefUpdate"};
+
 static const muon_plugin_function_metadata* const launcher_functions[] = {
+    &get_update_function, &watch_update_function, &check_update_function,
+    &prepare_update_function, &schedule_update_function, &cancel_update_function,
     &get_settings_function,
     &set_settings_function,
     &trigger_update_function,
     nullptr,
 };
 
-static constexpr char launcher_setup_script[] = R"JS(
-const parseNativeJson = async (source) => JSON.parse(await source);
-const properties = {};
-if (isAllowed("getSettings")) {
-  properties.getSettings = {
-    enumerable: true,
-    configurable: false,
-    writable: false,
-    value: async () => parseNativeJson(namespace.__getSettings()),
-  };
-}
-if (isAllowed("setSettings")) {
-  properties.setSettings = {
-    enumerable: true,
-    configurable: false,
-    writable: false,
-    value: async (settings) => namespace.__setSettings(JSON.stringify(settings ?? {})),
-  };
-}
-if (isAllowed("triggerUpdate")) {
-  properties.triggerUpdate = {
-    enumerable: true,
-    configurable: false,
-    writable: false,
-    value: async () => namespace.__triggerUpdate(),
-  };
-}
-Object.defineProperties(namespace, properties);
-)JS";
-
 }  // namespace muon_internal
 
-void InitializeMuonBuiltinLauncher(const std::string& default_version_policy) {
+void InitializeMuonBuiltinLauncher(const std::string& default_version_policy,
+    const std::string& mode, std::shared_ptr<MuonPluginPolicy> policy,
+    const std::map<std::string, std::shared_ptr<MuonPluginPolicy>>& capabilities) {
   muon_internal::g_default_version_policy =
-      muon_internal::IsValidPolicy(default_version_policy)
-          ? default_version_policy
-          : "tested";
+      muon_internal::IsValidPolicy(default_version_policy) ? default_version_policy : "tested";
+  muon_internal::g_default_mode = mode;
+  muon_internal::g_policy = std::move(policy);
+  muon_internal::g_capabilities = capabilities;
+  muon_internal::OpenLauncherChannel();
+}
+
+void BindMuonLauncherCaller(MuonRpcCallRequest& request,
+    const std::vector<MuonFunctionMetadata>& functions) {
+  if (request.kind != MuonRpcCallKind::Plugin || request.arguments.size() != 2) return;
+  for (const auto& function : functions) {
+    if (function.id != request.function_id || function.plugin_namespace != "muon.launcher") continue;
+    MuonRpcValue value;
+    value.type = CreateMuonPrimitiveType(MUON_TYPE_STRING);
+    if (function.public_name == "watchCefUpdate")
+      value.string_value = CreateMuonRpcOwnerKey(request.owner);
+    else if (function.public_name == "setSettings")
+      value.string_value = request.capability.id;
+    else return;
+    request.arguments[1] = std::move(value);
+    return;
+  }
 }
 
 const muon_plugin_namespace kMuonBuiltinLauncherNamespace = {
     "muon.launcher",
-    muon_internal::launcher_setup_script,
+    kMuonLauncherSetupScript,
     muon_internal::launcher_functions,
 };
 

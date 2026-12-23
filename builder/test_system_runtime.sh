@@ -48,6 +48,7 @@ cat >"$work/muon_runtime_info_generated.h" <<EOF
 static const MuonRuntimeInfo kMuonRuntimeInfo = {
     .name = "muon-core", .target = "linux-amd64", .cef_target = "linux64",
     .cef_reference_version = "1.0", .cef_reference_distribution = "minimal",
+    .cef_reference_api_version = 12345, .cef_reference_api_hash = "fixture",
     .cef_reference_artifact = {"fixture.tar.bz2", "/fixture.tar.bz2",
         "$(sha1sum "$root/fixture.tar.bz2" | cut -d' ' -f1)",
         $(stat -c %s "$root/fixture.tar.bz2")}};
@@ -55,9 +56,9 @@ EOF
 
 gcc -std=c99 -Wall -Wextra -Werror -pedantic -D_FILE_OFFSET_BITS=64 -static \
   -I"$work" -I./src -I../deps/sha2 -I./.deps/src/yyjson-0.12.0/src \
-  src/muon_runtime_helper.c src/prepare.c test/system_runtime_faults.c \
+  src/muon_runtime_helper.c src/prepare.c src/cef_update.c test/system_runtime_faults.c \
   -Wl,--wrap=fchmod,--wrap=muon_sha256_file_hex,--wrap=muon_write_text_file \
-  -Wl,--wrap=renameat2,--wrap=muon_remove_recursive \
+  -Wl,--wrap=renameat2,--wrap=muon_remove_recursive,--wrap=muon_launcher_cef_bundle \
   "$out/libmuon-builder.a" \
   .deps/build/libarchive-linux64/libarchive/libarchive.a \
   .deps/build/bzip2-linux64/libbz2.a .deps/build/zlib-linux64/install/lib/libz.a \
@@ -144,6 +145,7 @@ if command -v setfacl >/dev/null; then
   echo update >>"$root$source_dir/muon-core"
   prepare_runtime
   expect_mode "$runtime" 755
+  setfacl -k "$target"
 fi
 (umask 077; prepare_runtime)
 expect_mode "$runtime/chrome-sandbox" 4755
@@ -203,4 +205,60 @@ touch "$root/fail-cleanup"
 prepare_runtime >"$work/cleanup.log" 2>&1
 grep -q "cleanup" "$work/cleanup.log"
 cmp "$runtime/muon-core" "$root$source_dir/muon-core"
+# Simulate a new installation with the build-time archive but no network.
+rm "$root/fail-cleanup"
+rm -rf "$runtime" "$cache"
+bundle="$root$source_dir/cef-bundle"
+mkdir -p "$bundle"
+tar -C "$work" -czf "$bundle/cef.tar.gz" cef
+printf '%s %s\n' "$(sha256sum "$bundle/cef.tar.gz" | cut -d' ' -f1)" \
+  "$(stat -c %s "$bundle/cef.tar.gz")" >"$root/bundle-info"
+rm "$root/fixture.tar.bz2"
+prepare_runtime
+cmp "$runtime/chrome-sandbox" "$work/cef/Release/chrome-sandbox"
+expect_mode "$runtime/chrome-sandbox" 4755
+expect_mode "$target/cef-update/in-use" 644
+
+# The scheduler runs with real uid 0. Only root may supply its work area.
+if [[ ${#caller[@]} != 0 ]]; then
+  pending="$target/scheduled/pending"
+  mkdir -m 700 "$target/scheduled"
+  printf '[runtime]\ncatalogRefreshIntervalSeconds=0\n[cef]\nversionPolicy=exact\nexactVersion=2.0\n' >"$runtime/muon-launcher.ini"
+  mkdir -p "$work/cef/include" "$cache/artifacts/cef"
+  printf '#if defined(OS_LINUX)\n#define CEF_API_HASH_12345 "fixture"\n#endif\n' >"$work/cef/include/cef_api_versions.h"
+  echo newer >"$work/cef/Release/chrome-sandbox"
+  archive="$cache/artifacts/cef/second.tar.bz2"
+  tar -C "$work" -cjf "$archive" cef
+  cat >"$cache/cef-catalog.json" <<EOF
+{"linux64":{"versions":[{"cef_version":"2.0","chromium_version":"2.0","channel":"stable","files":[{"type":"minimal","name":"second.tar.bz2","sha1":"$(sha1sum "$archive" | cut -d' ' -f1)","size":$(stat -c %s "$archive")}]}]}}
+EOF
+  exec 9<"$target/cef-update/in-use"
+  flock -s 9
+  MUON_CACHE_DIR=/tmp/untrusted MUON_CEF_CATALOG_URL=/missing chroot "$root" "$helper"
+  grep -qx newer "$pending/chrome-sandbox"
+  grep -qx sandbox "$runtime/chrome-sandbox"
+  prepare_runtime
+  grep -qx sandbox "$runtime/chrome-sandbox"
+  exec 9<&-
+  chmod o+w "$pending"
+  expect_refusal "writable prepared runtime"
+  chmod 755 "$pending"
+  echo corrupted >>"$pending/muon-core"
+  prepare_runtime
+  grep -qx sandbox "$runtime/chrome-sandbox"
+  [[ ! -e "$pending" ]]
+  chroot "$root" "$helper"
+  touch "$root/fail-publish"
+  expect_refusal "atomic activation failed"
+  rm "$root/fail-publish"
+  grep -qx sandbox "$runtime/chrome-sandbox"
+  grep -qx newer "$pending/chrome-sandbox"
+  rm -rf "$cache"
+  prepare_runtime
+  grep -qx newer "$runtime/chrome-sandbox"
+  expect_mode "$runtime/chrome-sandbox" 4755
+  [[ ! -e "$pending" ]]
+  prepare_runtime
+  grep -qx newer "$runtime/chrome-sandbox"
+fi
 echo "System runtime tests passed."

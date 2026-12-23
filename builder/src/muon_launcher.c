@@ -22,6 +22,8 @@
 #include "muon_notification_windows.h"
 #else
 #include <limits.h>
+#include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -31,6 +33,7 @@
 #include "launcher_config.h"
 #include "common.h"
 #include "prepare.h"
+#include "cef_update.h"
 
 #ifndef PATH_MAX
 #define PATH_MAX 4096
@@ -1257,7 +1260,7 @@ static int launch_core(const char *runtime_dir, const char *core_path,
                        const char *app_id, const char *launcher_path,
                        const char *appimage_path,
                        int enable_cef_sandbox, int argc,
-                       char **argv) {
+                       char **argv, MuonUpdate *update) {
   char **core_argv = create_core_argv(core_path, argc, argv);
   if (core_argv == NULL) {
     fprintf(stderr, "muon-launcher: failed to allocate arguments.\n");
@@ -1298,7 +1301,8 @@ static int launch_core(const char *runtime_dir, const char *core_path,
     free(core_argv);
     return 1;
   }
-  HANDLE process = muon_start_windows_process(core_argv, directory.value);
+  HANDLE process = muon_update_connect(update) ? NULL :
+      muon_start_windows_process(core_argv, directory.value);
   muon_windows_path_destroy(&directory);
   free(core_argv);
   if (process == NULL) {
@@ -1306,6 +1310,7 @@ static int launch_core(const char *runtime_dir, const char *core_path,
             GetLastError(), core_path);
     return 127;
   }
+  muon_update_serve(update);
   DWORD status = 1;
   BOOL finished = WaitForSingleObject(process, INFINITE) == WAIT_OBJECT_0 &&
       GetExitCodeProcess(process, &status);
@@ -1317,8 +1322,7 @@ static int launch_core(const char *runtime_dir, const char *core_path,
   }
   return (int)status;
 #else
-  if (chdir(runtime_dir) != 0) {
-    perror(runtime_dir);
+  if (muon_update_connect(update)) {
     free(core_argv);
     return 1;
   }
@@ -1329,6 +1333,10 @@ static int launch_core(const char *runtime_dir, const char *core_path,
     return 1;
   }
   if (child == 0) {
+    if (chdir(runtime_dir)) {
+      perror(runtime_dir);
+      _exit(1);
+    }
     if (appimage_path == NULL) {
       unsetenv(MUON_LAUNCHER_APPIMAGE_ENVIRONMENT);
     } else if (setenv(MUON_LAUNCHER_APPIMAGE_ENVIRONMENT, appimage_path, 1) != 0) {
@@ -1358,6 +1366,7 @@ static int launch_core(const char *runtime_dir, const char *core_path,
   }
 
   free(core_argv);
+  muon_update_serve(update);
   int status = 0;
   while (waitpid(child, &status, 0) < 0) {
     if (errno != EINTR) {
@@ -1381,6 +1390,10 @@ static void on_prepare_progress(const MuonPrepareProgress *progress,
 }
 
 static int run_launcher(int argc, char **argv) {
+#ifdef _WIN32
+  if (argc == 3 && !strcmp(argv[1], "--muon-cef-worker"))
+    return muon_update_worker(argv[2]);
+#endif
   static const char insecure_localhost_switch[] =
       "--allow-insecure-localhost";
   for (int index = 1; index < argc; index += 1) {
@@ -1451,6 +1464,11 @@ static int run_launcher(int argc, char **argv) {
     return 1;
   }
   char *cache_dir = NULL;
+  MuonUpdate *update = NULL;
+#ifndef _WIN32
+  int system_lease = -1;
+#endif
+  int retry = 0;
   int exit_code = 1;
 #ifdef _WIN32
   // Validate before preparing a runtime which Windows cannot use as a cwd.
@@ -1463,6 +1481,15 @@ static int run_launcher(int argc, char **argv) {
     goto done;
   }
   do {
+    muon_update_close(update);
+    update = NULL;
+    if (!install.is_system_setuid && muon_launcher_is_deployed()) {
+      update = muon_update_open(runtime_dir, cache_dir, app_id, install.is_portable);
+      if (!update) {
+        fprintf(stderr, "muon-launcher: failed to initialize CEF update state.\n");
+        goto done;
+      }
+    }
     if (install.is_system_setuid) {
 #ifdef _WIN32
       fprintf(stderr, "muon-launcher: system-setuid runtime is unsupported on Windows.\n");
@@ -1475,15 +1502,21 @@ static int run_launcher(int argc, char **argv) {
       install_config_free(&install);
       return 1;
 #else
+      if (system_lease >= 0) close(system_lease);
+      system_lease = -1;
       if (run_privileged_prepare_helper(install.privileged_prepare_path) != 0) {
-        free(cache_dir);
-        free(launcher_path);
-        free(source_runtime_dir);
-        free(app_id);
-        free(runtime_dir);
-        free(core_path);
-        install_config_free(&install);
-        return 1;
+        exit_code = 1;
+        goto done;
+      }
+      char *parent = muon_parent_directory(runtime_dir);
+      char *lease = parent ? muon_path_join3(parent, "cef-update", "in-use") : NULL;
+      if (lease) system_lease = open(lease, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+      free(lease);
+      free(parent);
+      if (system_lease < 0 || flock(system_lease, LOCK_SH) != 0) {
+        fprintf(stderr, "muon-launcher: cannot lock system runtime.\n");
+        exit_code = 1;
+        goto done;
       }
 #endif
     } else if (install.is_portable) {
@@ -1492,7 +1525,8 @@ static int run_launcher(int argc, char **argv) {
       const int has_progress = muon_launcher_progress_is_available(&progress);
       if (muon_prepare_in_place_with_progress(
               source_runtime_dir, get_default_target(), cache_dir, 0,
-              has_progress, has_progress ? on_prepare_progress : NULL,
+              has_progress, muon_update_in_use(update),
+              has_progress ? on_prepare_progress : NULL,
               has_progress ? &progress : NULL) != 0) {
         if (has_progress) {
           muon_launcher_progress_fail(&progress);
@@ -1514,7 +1548,8 @@ static int run_launcher(int argc, char **argv) {
       const int has_progress = muon_launcher_progress_is_available(&progress);
       if (muon_prepare_staged_with_progress(
               source_runtime_dir, runtime_dir, get_default_target(), cache_dir, 0,
-              has_progress, has_progress ? on_prepare_progress : NULL,
+              has_progress, muon_update_in_use(update),
+              has_progress ? on_prepare_progress : NULL,
               has_progress ? &progress : NULL) != 0) {
         if (has_progress) {
           muon_launcher_progress_fail(&progress);
@@ -1553,7 +1588,7 @@ static int run_launcher(int argc, char **argv) {
       char *maintenance_argv[] = {argv[0], "--muon-notification-clear-history", NULL};
       exit_code = launch_core(runtime_dir, core_path, app_id,
           registration_launcher, install.is_appimage ? install.launcher_path : NULL,
-          install.is_system_setuid, 2, maintenance_argv);
+          install.is_system_setuid, 2, maintenance_argv, NULL);
       if (exit_code == 0 && unregister_notifications &&
           remove_linux_notification_registration(desktop.desktop_id, app_id,
                                                    registration_launcher) != 0)
@@ -1568,7 +1603,7 @@ static int run_launcher(int argc, char **argv) {
         char *maintenance_argv[] = {argv[0], "--muon-notification-clear-history", NULL};
         exit_code = launch_core(runtime_dir, core_path, app_id,
             registration_launcher, install.is_appimage ? install.launcher_path : NULL,
-            install.is_system_setuid, 2, maintenance_argv);
+            install.is_system_setuid, 2, maintenance_argv, NULL);
         if (exit_code == 0 &&
             remove_linux_notification_registration(desktop.desktop_id, app_id,
                                                      registration_launcher) != 0)
@@ -1584,13 +1619,28 @@ static int run_launcher(int argc, char **argv) {
     if (update_linux_desktop_entry(runtime_dir, launcher_path, app_id) != 0) {
       fprintf(stderr, "muon-launcher: failed to update desktop entry.\n");
     }
+    if (update && muon_update_begin(update, !retry)) {
+      fprintf(stderr, "muon-launcher: failed to prepare CEF update.\n");
+      exit_code = 1;
+      break;
+    }
     exit_code = launch_core(runtime_dir, core_path, app_id,
                             install.is_appimage && install.launcher_path != NULL
             ? install.launcher_path : launcher_path,
                             install.is_appimage ? install.launcher_path : NULL,
-                            install.is_system_setuid, argc, argv);
-  } while (exit_code == MUON_RECYCLE_EXIT_CODE);
+                            install.is_system_setuid, argc, argv, update);
+    retry = muon_update_finish(update, exit_code);
+    if (retry < 0) {
+      fprintf(stderr, "muon-launcher: failed to restore previous CEF.\n");
+      exit_code = 1;
+      break;
+    }
+  } while (retry || exit_code == MUON_RECYCLE_EXIT_CODE);
 done:
+#ifndef _WIN32
+  if (system_lease >= 0) close(system_lease);
+#endif
+  muon_update_close(update);
   free(cache_dir);
   free(launcher_path);
   free(source_runtime_dir);

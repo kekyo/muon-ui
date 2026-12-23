@@ -10,6 +10,13 @@
 
 #include "config/muon_config.h"
 
+/** Version and API hash of the CEF library loaded by this process. */
+struct MuonLoadedCef {
+  std::string version;
+  std::string api_hash;
+};
+MuonLoadedCef GetMuonLoadedCef();
+
 /**
  * JavaScript-visible namespace metadata for built-in environment functions.
  */

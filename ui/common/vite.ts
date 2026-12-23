@@ -351,6 +351,9 @@ export interface MuonViteBuildOptions {
    */
   distributionFiles?: readonly string[];
 
+  /** Include the target's tested CEF runtime for offline startup. Defaults to false. */
+  includeCef?: boolean;
+
   /**
    * Windows PE and NSIS resource metadata.
    *
@@ -1032,6 +1035,8 @@ const createMuonBuildOptions = (
   if (buildOptions.iconPath !== undefined) {
     options.iconPath = buildOptions.iconPath;
   }
+  if (buildOptions.includeCef !== undefined)
+    options.includeCef = buildOptions.includeCef;
   if (buildOptions.distributionFiles !== undefined) {
     options.distributionFiles = buildOptions.distributionFiles;
   }

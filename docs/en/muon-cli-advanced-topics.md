@@ -65,6 +65,15 @@ If the muon Vite plugin's `build.distributionFiles` is specified, that list is u
 
 For desktop apps that define Node.js services, `muon build` and `muon pack` include the service code and its runtime dependencies. The distribution launcher prepares a compatible Node.js version at startup. Runtime updates take effect on the next launch.
 
+For desktop apps, include the tested CEF runtime to avoid a CEF download at first launch.
+
+```bash
+npx muon build --target linux-amd64 --include-cef
+npx muon pack --target windows-amd64 --type nsis --include-cef
+```
+
+The build downloads or reuses the target archive and adds `cef-bundle/cef.tar.gz` to the distribution. Bundling is off by default. Set `build.includeCef` in the muon Vite plugin to enable it, or override that setting with `--no-include-cef`. The [update mode](./cef-binary-update-details-advanced-topics.md) applies to both kinds of distribution. Node.js services may require a separate download.
+
 Use a selector such as `--target linux-amd64` to narrow the build.
 `muon build --all` builds every desktop target and includes Android when the SDK is available.
 To include a release APK with `muon pack --all`, [configure signing](./android.md#sign-a-release-apk).
@@ -110,7 +119,7 @@ chmod +x ./my-app-1.0.0-linux-amd64.AppImage
 ./my-app-1.0.0-linux-amd64.AppImage
 ```
 
-CEF is not bundled. The existing launcher downloads it on first startup, along with the required Node.js runtime for apps with Node.js services. CEF selection policies are shared with deb, including policies other than `tested`. Prepared runtimes and valid download caches are reused, but selecting an uncached version or lacking a required catalog needs network access. This format does not guarantee an offline first launch.
+AppImage also supports `--include-cef`. By default the launcher obtains CEF on first launch. The same CEF version policies and update modes apply as for regular deb packages.
 
 Downloaded archives share a cache under `$XDG_CACHE_HOME/muon/`, or `~/.cache/muon/` when unset. Set `MUON_CACHE_DIR` to use another location.
 

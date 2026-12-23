@@ -123,6 +123,7 @@ FILE *muon_fopen(const char *path, const char *mode);
  * @return 0 on success, or -1 with errno set on failure.
  */
 int muon_stat(const char *path, struct stat *entry);
+int muon_lstat(const char *path, struct stat *entry);
 
 /**
  * Updates platform file mode bits using a UTF-8 path.
@@ -302,6 +303,15 @@ char *muon_create_ready_content(const char *muon_fingerprint,
                                 const char *cef_fingerprint);
 int muon_ready_file_matches(const char *ready_path,
                             const char *expected_content);
+/**
+ * Recompress only CEF runtime and license files from a minimal archive.
+ * @param source Original verified tar.bz2.
+ * @param destination New temporary tar.gz path.
+ * @param header Receives the owned API header text for verification.
+ * @return Zero when all inputs were read and the gzip stream is complete.
+ */
+int muon_repack_cef(const char *source, const char *destination, char **header);
+
 int muon_extract_tar_bz2_archive(const char *archive_path,
                                  const char *destination,
                                  int strip_components,

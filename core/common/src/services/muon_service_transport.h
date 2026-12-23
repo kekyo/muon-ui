@@ -6,6 +6,10 @@
 #pragma once
 
 #include "services/muon_service_client.h"
+#include <cstdint>
+
+/** Take ownership of a connected, inherited launcher socket or pipe. */
+MuonServiceTransport AdoptMuonLauncherTransport(std::uintptr_t endpoint);
 
 /**
  * Connects one page to an existing local service host on the owner dispatcher.

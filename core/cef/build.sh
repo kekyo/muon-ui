@@ -426,6 +426,7 @@ cmake -S "${SCRIPT_DIR}" -B "${BUILD_DIR}" -G Ninja \
   -DMUON_CEF_PACKAGE="${CEF_PACKAGE}" \
   -DMUON_CEF_PACKAGE_URL="${CEF_PACKAGE_URL}" \
   -DMUON_CEF_SHA1="${expected}" \
+  -DMUON_CEF_SHA256="${CEF_PREPARE_METADATA[4]}" \
   -DMUON_CEF_SIZE="${CEF_ARCHIVE_SIZE}" \
   -DMUON_CEF_API_VERSION="${MUON_CEF_API_VERSION}" \
   -DMUON_CORE_VERSION_HEADER="${MUON_CORE_VERSION_HEADER_PATH}" \
@@ -461,6 +462,7 @@ MUON_RUNTIME_INFO_HEADER="${BUILD_DIR}/generated/muon_runtime_info_generated.h" 
 
 LAUNCHER_EXECUTABLE_NAME="$(launcher_executable_name "${TARGET_NAME}")"
 BUILDER_OUTPUT_DIR="$(builder_output_dir "${BUILD_USAGE}" "${TARGET_NAME}" "${BUILD_TYPE}")"
+cp -f "${BUILD_DIR}/generated/cef-reference.json" "${BUILDER_OUTPUT_DIR}/cef-reference.json"
 cp -f \
   "${BUILDER_OUTPUT_DIR}/${LAUNCHER_EXECUTABLE_NAME}" \
   "${RUNTIME_DIR}/${LAUNCHER_EXECUTABLE_NAME}"

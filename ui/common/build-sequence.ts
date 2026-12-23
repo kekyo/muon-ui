@@ -355,6 +355,7 @@ const copyDefinedBuildOptions = (
   }
   if (input.quickjsBytecode !== undefined)
     output.quickjsBytecode = input.quickjsBytecode;
+  if (input.includeCef !== undefined) output.includeCef = input.includeCef;
   if (input.packageDirectory !== undefined) {
     output.packageDirectory = input.packageDirectory;
   }

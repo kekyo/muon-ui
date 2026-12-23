@@ -225,6 +225,16 @@ const stageTarget = async (target, source) => {
     await copyFile(resolve(sourcePath, name), destination);
     if (process.platform !== "win32") await chmod(destination, 0o755);
   }
+  // A standalone dev builder may be staged before muon-core is built.
+  const reference = "cef-reference.json";
+  try {
+    await copyFile(
+      resolve(sourcePath, reference),
+      resolve(destinationPath, reference),
+    );
+  } catch (error) {
+    if (source === "dist" || error.code !== "ENOENT") throw error;
+  }
 };
 
 const stageDefaultWindowsIcon = async () => {

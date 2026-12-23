@@ -3,12 +3,15 @@
 // Under MIT.
 // https://github.com/kekyo/muon-ui
 
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createRequire, isBuiltin } from "node:module";
 import { dirname, join } from "node:path";
 import { runScriptOnceToText } from "funcity";
 import type { buildService, MuonPluginTarget } from "muon-plugin-sdk";
+import { getDefaultMuonTarget } from "../cef/targets.ts";
+import { resolvePackageDirectory } from "./build-config.ts";
 import type { MuonServiceBuildOptions } from "./service-plugins.ts";
 import {
   createMuonServiceInputPlugin,
@@ -74,6 +77,59 @@ export const buildMuonNativeService = async (
         : { androidSdkPath: options.androidSdkPath }),
     });
   return join(outputDirectory, "muon-plugin.json");
+};
+
+const quickJsSizeLimit = 8 * 1024 * 1024;
+
+/**
+ * Compiles a validated module with the tool for the build machine.
+ * @param id - Service identity used for QuickJS stack traces.
+ * @param source - Complete JavaScript bundle produced by Vite.
+ * @param modules - Host modules granted to this service.
+ * @param options - Installed tool directory and build environment.
+ * @returns Binary module including the QuickJS version header.
+ */
+export const compileMuonQuickJsService = async (
+  id: string,
+  source: string,
+  modules: readonly string[],
+  options?: MuonServiceBuildOptions,
+): Promise<Buffer> => {
+  const target = getDefaultMuonTarget(process.platform, process.arch);
+  const compiler = join(
+    resolvePackageDirectory(options?.packageDirectory),
+    "native",
+    target,
+    process.platform === "win32"
+      ? "muon-quickjs-compiler.exe"
+      : "muon-quickjs-compiler",
+  );
+  return await new Promise<Buffer>((resolve, reject) => {
+    const child = execFile(
+      compiler,
+      [id + ".mjs", ...modules],
+      {
+        env: options?.environment ?? process.env,
+        encoding: "buffer",
+        maxBuffer: quickJsSizeLimit,
+        windowsHide: true,
+      },
+      (error, stdout, stderr) => {
+        if (error) {
+          reject(new Error(stderr.toString("utf8").trim() || error.message));
+        } else if (stdout.length === 0) {
+          reject(new Error("QuickJS compiler returned no bytecode."));
+        } else {
+          resolve(stdout);
+        }
+      },
+    );
+    // On an early compiler exit, preserve its diagnostic from the callback.
+    child.stdin!.on("error", (error: NodeJS.ErrnoException) => {
+      if (error.code !== "EPIPE") reject(error);
+    });
+    child.stdin!.end(source, "utf8");
+  });
 };
 
 /**
@@ -178,7 +234,7 @@ globalThis.__muonServiceRuntime = createServiceRuntime(definition, {
     throw new Error(
       "QuickJS service bundles cannot depend on external modules or assets.",
     );
-  if (Buffer.byteLength(files[0]!.code, "utf8") > 8 * 1024 * 1024)
+  if (Buffer.byteLength(files[0]!.code, "utf8") > quickJsSizeLimit)
     throw new Error("QuickJS service bundles cannot exceed 8 MiB.");
   return files[0]!.code;
 };

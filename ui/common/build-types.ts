@@ -22,6 +22,11 @@ import type { MuonResolvedPluginAccessOptions } from "./plugin-access.js";
 
 /** Internal build execution settings supplied by CLI and Vite orchestration. */
 export interface InternalMuonBuildOptions extends MuonBuildOptions {
+  /** Builds the Android bundle with its own plugin policy when the primary bundle targets CEF. */
+  androidBundle?: (directory: string) => Promise<{
+    runtime: MuonRuntimePluginConfig | undefined;
+    native: MuonResolvedPluginAccessOptions | undefined;
+  }>;
   /** Native artifacts and references prepared by the Vite instance that made the bundle. */
   nativePluginAccess?: MuonResolvedPluginAccessOptions;
   /** Browser profile path relative to the generated application. */
@@ -41,6 +46,8 @@ export type MuonBuildTarget = MuonTarget;
  * Options for creating redistributable muon app directories.
  */
 export interface MuonBuildOptions {
+  /** Set to false to suppress all per-service QuickJS bytecode requests. */
+  quickjsBytecode?: boolean;
   /** Requests the signed release path used by Android packaging. @internal */
   androidRelease?: boolean;
   /** Android application metadata and prebuilt plugins. */
@@ -60,7 +67,7 @@ export interface MuonBuildOptions {
    */
   targets?: readonly string[];
   /**
-   * Build every supported target from the installed package.
+   * Build all desktop targets and Android when the Android SDK is installed.
    *
    * @remarks Defaults to true when targets is omitted. Set false to build only
    * the host target.

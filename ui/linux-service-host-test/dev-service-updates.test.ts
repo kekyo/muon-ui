@@ -33,9 +33,17 @@ vi.mock(import("../cef/prepare.ts"), async (original) => ({
   runMuonPrepare: vi.fn(),
 }));
 
-it.each(["native", "dependency", "artifact", "quickjs", "node"] as const)(
+it.each([
+  "native",
+  "dependency",
+  "artifact",
+  "quickjs",
+  "bytecode",
+  "node",
+] as const)(
   "updates %s service inputs, retains the old service after a failed build, and retries",
-  async (runtime) => {
+  async (mode) => {
+    const runtime = mode === "bytecode" ? "quickjs" : mode;
     await mkdir("../.build", { recursive: true });
     const root = await mkdtemp(resolve("../.build/vite-service-updates-"));
     const events = new EventEmitter();
@@ -264,6 +272,7 @@ export default defineService({ interface: defineServiceInterface({ schemaVersion
         }
         definition = {
           runtime,
+          ...(mode === "bytecode" ? { bytecode: true } : {}),
           project: "./worker",
           entry: "./entry.ts",
           autostart: true,
@@ -329,9 +338,16 @@ export default defineService({ interface: defineServiceInterface({ schemaVersion
           events.emit("ws:" + String(message.type), message);
         return Reflect.apply(send, server!.ws, [message, ...rest]);
       }) as typeof server.ws.send;
+      const tools = join(root, "tools");
+      const compiler = "native/linux-amd64/muon-quickjs-compiler";
+      if (mode === "bytecode")
+        await cp(resolve("dist", compiler), join(tools, compiler));
       await startMuonViteBrowserBridge({
         server,
-        pluginOptions: { exitWithServer: false },
+        pluginOptions: {
+          exitWithServer: false,
+          build: { packageDirectory: tools },
+        },
         refreshRuntimePluginConfig: async () => ({ mode: "simple" }),
         platform: "linux",
         architecture: "x64",
@@ -376,8 +392,15 @@ export default defineService({ interface: defineServiceInterface({ schemaVersion
       expect(await handle.call("echo", [""])).toBe("After");
       const valid = await readFile(invalidFile);
       const failed = next("warning");
-      await writeFile(invalidFile, "! invalid service syntax !\n");
-      expect(await failed).toContain("service update failed");
+      if (mode === "bytecode") {
+        await rm(join(tools, compiler));
+        await writeFile(invalidFile, valid + "\n");
+        expect(await failed).toContain("muon-quickjs-compiler");
+        await cp(resolve("dist", compiler), join(tools, compiler));
+      } else {
+        await writeFile(invalidFile, "! invalid service syntax !\n");
+        expect(await failed).toContain("service update failed");
+      }
       expect(await handle.call("echo", [""])).toBe("After");
       const recovered = next("full-reload");
       await writeFile(invalidFile, valid);

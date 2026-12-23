@@ -6,7 +6,7 @@
 import { allMuonTargets, type MuonDesktopTarget } from "../cef/targets.js";
 export * from "../cef/targets.js";
 
-/** Public build target. Android is selected explicitly. */
+/** Public build target. Android participates in all-target builds when the SDK is installed. */
 export type MuonTarget = MuonDesktopTarget | "android";
 
 /**

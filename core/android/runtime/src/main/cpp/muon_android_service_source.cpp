@@ -28,6 +28,6 @@ std::string ReadMuonAndroidServiceSource(AAssetManager* manager, const std::stri
     source.append(buffer.data(), static_cast<size_t>(count));
   }
   if (source.size() != static_cast<size_t>(length)) throw std::runtime_error("Incomplete service source: " + filename);
-  MuonAndroidValidateUtf8(source);
+  if (!filename.ends_with(".qbc")) MuonAndroidValidateUtf8(source);
   return source;
 }

@@ -54,9 +54,9 @@ class MuonQuickJsEngine final {
   /** @returns Borrowed context, for host function and value creation. */
   JSContext* Context() const;
   /**
-   * Evaluates script or module source within the execution deadline.
-   * @param source UTF-8 JavaScript source, owned by the caller.
-   * @param filename Module identity and diagnostic location.
+   * Evaluates a script or service module within the execution deadline.
+   * @param source UTF-8 JavaScript or trusted application bytecode owned by the caller.
+   * @param filename Diagnostic location. The .qbc suffix selects bytecode for modules.
    * @param flags Public JS_EVAL_TYPE_GLOBAL/MODULE and JS_EVAL_FLAG_* options.
    * @returns An owned result or module-evaluation promise; free with JS_FreeValue.
    * @throws std::runtime_error For JavaScript exceptions and resource limits.

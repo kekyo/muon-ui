@@ -3,7 +3,7 @@
 // Under MIT.
 // https://github.com/kekyo/muon-ui
 
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join, relative } from "node:path";
 import type { MuonDesktopTarget } from "./targets.ts";
 import type { MuonResolvedService } from "../common/service-config.ts";
@@ -37,7 +37,7 @@ export type MuonDesktopServiceEntry = MuonDesktopServiceSettings &
       }
     | {
         /** JavaScript engine adapter. */ readonly runtime: "quickjs";
-        /** Registry-relative bundled source. */ readonly script: string;
+        /** Registry-relative .mjs or .qbc service module. */ readonly script: string;
         /** Concrete native capabilities of this service. */ readonly plugins: readonly string[];
       }
   );
@@ -72,7 +72,11 @@ export const stageMuonDesktopServices = async (
     "libmuon-ui.so",
     "libmuon-ui.dll",
   ]);
-  const scripts = new Map<string, string>();
+  const scripts: {
+    script: string;
+    obsolete: string;
+    bundle: string | Buffer;
+  }[] = [];
   for (const definition of definitions) {
     if (definition.runtime === "node") {
       const project = "./services/node/" + definition.id;
@@ -101,8 +105,14 @@ export const stageMuonDesktopServices = async (
       continue;
     }
     if (definition.runtime === "quickjs") {
-      const script = "./services/quickjs/" + definition.id + ".mjs";
-      scripts.set(script, definition.bundle);
+      const base = "./services/quickjs/" + definition.id;
+      const source = typeof definition.bundle === "string";
+      const script = base + (source ? ".mjs" : ".qbc");
+      scripts.push({
+        script,
+        obsolete: base + (source ? ".qbc" : ".mjs"),
+        bundle: definition.bundle,
+      });
       services[definition.id] = {
         runtime: "quickjs",
         script,
@@ -141,10 +151,12 @@ export const stageMuonDesktopServices = async (
   await mkdir(directory, { recursive: true });
   for (const { name, bytes } of files.values())
     await writeFile(join(directory, name), bytes, { mode: 0o755 });
-  if (scripts.size) {
+  if (scripts.length) {
     await mkdir(join(output, "services", "quickjs"), { recursive: true });
-    for (const [path, source] of scripts)
-      await writeFile(join(output, path), source);
+    for (const { script, obsolete, bundle } of scripts) {
+      await rm(join(output, obsolete), { force: true });
+      await writeFile(join(output, script), bundle);
+    }
   }
   const registry = "muon-services.json";
   const plugins = mergeMuonServicePlugins(

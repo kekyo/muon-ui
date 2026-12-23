@@ -89,13 +89,112 @@ npx vite build
 
 The APK is written to `dist-muon/android/com.example.notes-1-debug.apk`. Its adjacent `.json` file records the variant, signing state, ABIs, application ID, and version. CLI results are also available with `--json`. `.muon/android` contains generated files; the next build replaces manual edits there.
 
-Select Android explicitly with `--target android` or the Vite configuration. Default targets and `--all` remain desktop targets. Automatic Android launch from the Vite development server and HMR are outside this release's scope.
+`muon build --all` generates a debug APK alongside the desktop applications when it finds the Android SDK.
+The same applies to Vite when you set `build.allTargets: true` or omit both `build.targets` and `build.allTargets`.
+You can also select Android and specific desktop targets in one build.
+
+If muon cannot find the Android SDK, it logs an informational message about excluding Android and builds the remaining targets.
+The command fails when Android is the only target. A detected SDK with missing prerequisites such as Build Tools or the JDK still results in a build error.
 
 In a project without the Muon Vite plugin configured, use `--assets` to supply prebuilt web assets:
 
 ```bash
 npx muon build --target android --assets ./dist
 ```
+
+## Develop on a device or emulator
+
+Set the `dev` script in `package.json` to `vite`. Development defaults to the desktop even when you build for all targets.
+To launch on Android for this session, run the following command.
+
+```bash
+npm run dev -- -- --muon-target=android
+```
+
+If `build.targets` contains only Android as in the example above, or `dev.target` is `'android'`, you can use `npm run dev`.
+For a physical device, [enable USB debugging and authorize the computer](https://developer.android.com/studio/run/device).
+Use `adb devices -l` to list connected devices. Muon uses the only available device or prompts you to choose among several.
+To select specific devices, set [`dev.android.serial` in Vite](./muon-vite-plugin-reference.md#dev-key) or use the `ANDROID_SERIAL` environment variable.
+If a requested device is missing, unauthorized or offline, check the connection.
+
+With no device specified or connected, muon looks for Android Virtual Devices (AVDs) available to the [Android Emulator](https://developer.android.com/studio/run/emulator-commandline).
+Create an AVD with an installed system image that meets the application's minimum API level and uses a supported ABI.
+
+- Muon starts the only compatible AVD automatically. If several are available, it reuses the last choice for this project when possible.
+- When choosing among several AVDs for the first time or when the previous choice is unavailable, enter a number or press Enter to accept the recommendation.
+  Stable images matching the target API come first, followed by other stable images in descending API order, then previews.
+- If several candidates remain in a non-interactive session, specify a name with `dev.android.avd` or `--muon-avd`.
+
+Run `emulator -list-avds` to see the names. This example selects `Pixel_6` for one session and reuses it if it is already running. The emulator stays open when Vite exits.
+
+```bash
+npm run dev -- -- --muon-avd=Pixel_6
+```
+
+To choose again from connected devices and AVDs regardless of the previous selection or configured device, run the following command.
+
+```bash
+npm run dev -- -- --muon-select-device
+```
+
+An application ID of `com.example.notes` in `muon.json` produces the development ID `com.example.notes.dev`. The development app has its own installation and data.
+
+## Transfer app files
+
+While developing an Android app, press `f` and Enter in the Vite terminal to open Android Files on your computer.
+It uses the device and application ID from your development session. If you selected multiple devices, each gets its own window.
+
+To keep working after you quit Vite, run the following command in the project directory.
+It works while the app is stopped. It does not start a Vite server, build or reinstall an APK, or start the app.
+
+```bash
+npx muon files --target android
+```
+
+The command opens the installed development app's storage, using `dev.android.applicationId` if configured.
+To inspect a different debug APK, specify its installed application ID.
+
+```bash
+npx muon files --target android --app-id com.example.notes
+```
+
+Device selection and automatic AVD startup work [as in development](#develop-on-a-device-or-emulator).
+You can use `dev.android.serial`, `ANDROID_SERIAL`, or `dev.android.avd`. Add `--muon-avd Pixel_6` to select an AVD for this session or `--muon-select-device` to choose again.
+If the connection fails, check the displayed device and application ID, USB debugging authorization, and the installed APK.
+File access uses ADB from the Android SDK and [Android's run-as](https://android.googlesource.com/platform/system/core/+/refs/heads/main/run-as/run-as.cpp). It is unavailable for normal release APKs or on devices that disable run-as.
+
+### Browse and transfer files
+
+The left pane (This computer) shows a folder on your computer. In the right pane (Android storage), `/` is the app's private data directory.
+In the example below, `cache` and `code_cache` are visible under `/` even though the app is stopped.
+
+![Android Files showing the computer on the left, the stopped app's folders on the right, and transfer arrows in the middle](../../images/android-files-standalone.png)
+
+To copy `cache` to your computer, open the destination folder on the left, select the checkbox next to `cache` on the right, and click the left arrow between the panes.
+You can do the same with other folders the app creates. For example, look in `files/` for files saved by the app and `files/services/` for each service's data.
+
+- Click the arrow next to a folder to expand its tree. Double-click to enter it, or type a path and press Enter. Click a column heading to change the sort order.
+- Select items in the same folder and click the center arrow pointing toward the destination. The right arrow uploads to the device and the left arrow downloads to your computer. You can also drag items between panes.
+- Transfer folders and files of any format. Android Files does not follow symbolic links. The text preview shows up to the first 64 KiB of UTF-8 text.
+- Create folders, rename items, or delete them in either pane. Check the paths before confirming replacement or deletion. Deleting a folder also removes its contents.
+- Click Cancel to discard the file currently being written. Completed transfers remain in place.
+
+### Work with the app stopped
+
+File transfers do not stop the app automatically. If the app is writing to a file, use Stop first when needed.
+[Force-stopping the app](https://developer.android.com/tools/adb) also stops services in separate processes and may discard unsaved changes.
+SQLite can [store changes in a separate file](https://www.sqlite.org/wal.html). Select any related files you need together.
+
+Using Stop in a window opened from Vite suspends automatic app launches and APK deployment on that device across reconnections and configuration changes.
+Click Start to resume just that device and apply pending updates. Press `a` and Enter in the terminal to restart the app on all selected devices.
+
+| Action | Opened from Vite | Standalone |
+| --- | --- | --- |
+| Stop or restart the app | Window stays open | Window stays open |
+| Close a window | Vite and the app keep running | Closing the last window ends the command |
+| Quit or restart Vite | Transfers stop and the window closes | Window stays open |
+
+Keep Vite running to display the development APK's web page.
 
 ## Configuration and Muon APIs
 
@@ -302,6 +401,11 @@ Scheduled notifications, FCM, and notification actions that complete work direct
 
 ## Sign a release APK
 
+With the Android SDK and `android.signing` configured, `muon pack --all` generates a signed release APK alongside desktop packages.
+If you request all targets without specifying formats and signing is unconfigured, muon warns and continues with the other packages.
+Explicit APK requests using `--target android` or `--type apk` require signing.
+The same SDK detection rules apply as for builds. The command fails if the SDK is missing and Android is the only eligible target, as with `--all --type apk`.
+
 With the Vite configuration above, `muon pack` builds the web assets, generates a release APK, signs it, and verifies the signature. You do not need to run `muon build` or `vite build` first.
 
 Keep your keystore outside web assets and Vite's `public` directory. To create a new key, run the following and enter its password and certificate details interactively:
@@ -334,7 +438,7 @@ unset NOTES_STORE_PASSWORD
 
 If you configured `NOTES_KEY_PASSWORD`, set that variable too. In CI, populate these variables from your secret store.
 
-The verified release APK is written to `artifacts/apk/com.example.notes-1-release.apk`. Its adjacent `.json` includes the public certificate's SHA-256 digest, without credentials. Missing signing configuration and the default Android debug certificate are rejected. See [Android app signing](https://developer.android.com/studio/publish/app-signing).
+The verified release APK is written to `artifacts/apk/com.example.notes-1-release.apk`. Its adjacent `.json` includes the public certificate's SHA-256 digest, without credentials. Incomplete signing settings and the default Android debug certificate are rejected. See [Android app signing](https://developer.android.com/studio/publish/app-signing).
 
 For updates, preserve `applicationId` and the signing key, increase `versionCode`, and run pack again. Debug and release APKs normally use different keys, so switching from debug to release requires uninstalling the debug app, which also removes its data.
 

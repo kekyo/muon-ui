@@ -58,12 +58,8 @@ describe("GitHub Actions CI", () => {
       "push",
       "workflow_dispatch",
     ]);
-    expect(
-      requireSequence(
-        requireMapping(triggers.push, "Push trigger").branches,
-        "Push branches",
-      ).sort(),
-    ).toEqual(["develop", "main"]);
+    // An unfiltered push runs CI for every branch and tag.
+    expect(triggers.push ?? {}).toEqual({});
     expect(workflow.permissions).toEqual({ contents: "read" });
 
     const jobs = requireMapping(workflow.jobs, "Workflow jobs");
@@ -113,6 +109,17 @@ describe("GitHub Actions CI", () => {
     const setupNode = findStep(buildTestSteps, "Set up Node.js");
     expect(setupNode.with).toEqual({ cache: "npm", "node-version": 24 });
 
+    const setupJava = findStep(buildTestSteps, "Set up Java");
+    expect(setupJava.if).toBe("matrix.suite == 'packages'");
+    const javaOptions = requireMapping(setupJava.with, "Java setup options");
+    expect(javaOptions.cache).toBe("gradle");
+    expect(javaOptions["cache-path"]).toBe(
+      [
+        "~/.gradle/caches/modules-2/files-*",
+        "~/.gradle/caches/modules-2/metadata-*",
+      ].join("\n"),
+    );
+
     const dependencies = requireString(
       findStep(buildTestSteps, "Install build dependencies").run,
       "Dependency installation command",
@@ -139,6 +146,17 @@ describe("GitHub Actions CI", () => {
     );
     expect(desktop.if).toBe("matrix.suite == 'desktop'");
     expect(packages.if).toBe("matrix.suite == 'packages'");
+    const mirror = findStep(buildTestSteps, "Configure Maven Central mirror");
+    expect(mirror.if).toBe("matrix.suite == 'packages'");
+    expect(buildTestSteps.indexOf(mirror)).toBeLessThan(
+      buildTestSteps.indexOf(packages),
+    );
+    const installMirror = requireString(mirror.run, "Gradle mirror setup");
+    expect(installMirror).toContain("$HOME/.gradle/init.d");
+    expect(installMirror).toContain(
+      ".github/gradle/central-mirror.init.gradle",
+    );
+
     const packageCommands = requireString(packages.run, "Package tests");
     expect(packageCommands).toContain("npm run test:common");
     const rootPackage = JSON.parse(

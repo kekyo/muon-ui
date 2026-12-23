@@ -12,6 +12,37 @@ Los servicios se registran con un nombre en `muon.json`. Se pueden registrar var
 
 Puede probar cómo guardar los textos desde la pantalla, y luego volver a abrir la página para leerlos nuevamente, utilizando [Crear un servicio de notas con QuickJS](quickjs-service-tutorial.md).
 
+## Cuándo usar un Web Worker, un Service Worker o un servicio de muon
+
+Un [Web Worker](https://developer.mozilla.org/es/docs/Web/API/Web_Workers_API/Using_web_workers) ejecuta cálculos en un hilo independiente para que la interfaz siga respondiendo. Aquí, Web Worker se refiere a un worker dedicado que crea una página.
+Un [Service Worker](https://developer.mozilla.org/es/docs/Web/API/Service_Worker_API) registrado en el navegador puede atender las solicitudes de las páginas.
+Un servicio de muon se ejecuta en un proceso independiente de la interfaz.
+
+| Opción | Ejemplo de uso | Cómo se inicia | Al cerrar la última página |
+| --- | --- | --- | --- |
+| Web Worker | Calcular totales a partir de muchos datos | La página llama a `new Worker(...)` | Se detiene al cerrar la página que lo creó. |
+| Service Worker | Responder sin conexión con datos de la caché | Se produce un evento como `fetch` | El registro se conserva. Si el worker se detiene, [el siguiente evento lo vuelve a iniciar](https://developer.mozilla.org/en-US/docs/Web/API/ServiceWorkerGlobalScope). |
+| Servicio de muon | Comunicarse con un dispositivo conectado | La página llama a `acquire(id)` o el servicio se inicia automáticamente | Normalmente se detiene. Sigue en ejecución si `autostart` está activado. |
+
+> En Android se aplican los [requisitos de los servicios en primer plano](#requisitos-de-ejecución-en-android).
+
+Imagina, por ejemplo, una aplicación que te permite escribir notas y enviarlas por lotes a un servidor. Veamos cómo hacer que, incluso después de cerrar la ventana, la aplicación siga enviando las notas pendientes de una en una y recibiendo notas nuevas de otras aplicaciones del mismo equipo.
+
+### Seguir enviando notas después de cerrar la ventana
+
+Si un Web Worker envía las notas de una en una y cierras la página durante el envío de la primera, no podrá empezar a enviar la segunda.
+
+Para encargarle el envío a un servicio de QuickJS, autoriza el destino en [`io.http.origins`](#archivos-http-y-servidor-local-en-los-servicios) y pasa todas las notas al servicio de una sola vez.
+Haz que el servicio llame a [`context.retainWork()`](#referencias-e-inicio-automático) antes de confirmar a la página que ha aceptado el envío. A partir de ese momento puedes cerrar la ventana y el servicio seguirá enviando las notas restantes, incluso con `autostart` desactivado.
+Al terminar, llama a la función que devolvió `context.retainWork()`, tanto si el envío tuvo éxito como si falló.
+
+### Recibir notas de otra aplicación en el mismo equipo
+
+El [evento `fetch`](https://developer.mozilla.org/en-US/docs/Web/API/ServiceWorkerGlobalScope/fetch_event) de un Service Worker permite gestionar solicitudes del navegador. Las solicitudes HTTP que envía directamente otra aplicación no generan ese evento.
+
+Activa `autostart` y concede el permiso `io.server.listen` al servicio de muon. Al iniciar el servicio, abre un puerto en `127.0.0.1` con [`context.server.listen()`](#archivos-http-y-servidor-local-en-los-servicios). El servicio podrá seguir aceptando conexiones cuando cierres la ventana.
+Por ejemplo, puede tomar el cuerpo de una solicitud `POST` como una nota nueva.
+
 ## Tu primer servicio en TypeScript
 
 Se agrega el SDK a las aplicaciones existentes que utilizan muon. Para compilar servicios basados en QuickJS y Node.js, se requiere Vite 8 o posterior.

@@ -12,6 +12,37 @@ muon 是一种执行单元，即使在屏幕关闭之后，它仍然可以继续
 
 您可以在 [使用 QuickJS 创建笔记服务](quickjs-service-tutorial.md) 处尝试将屏幕上的文字保存下来，然后重新打开页面进行阅读。
 
+## 如何选择 Web Worker、Service Worker 和 muon 服务
+
+[Web Worker](https://developer.mozilla.org/zh-CN/docs/Web/API/Web_Workers_API/Using_web_workers) 在单独的线程中执行计算，用户在计算期间仍可操作界面。这里的 Web Worker 指由页面创建的专用 Worker。
+在浏览器中注册 [Service Worker](https://developer.mozilla.org/zh-CN/docs/Web/API/Service_Worker_API) 后，它可以处理页面发出的请求。
+muon 服务与界面在不同的进程中运行。
+
+| 方式 | 使用示例 | 启动时机 | 关闭最后一个页面后 |
+| --- | --- | --- | --- |
+| Web Worker | 汇总大量数据 | 页面通过 `new Worker(...)` 创建时 | 创建它的页面关闭时，它也随之终止。 |
+| Service Worker | 离线时用缓存响应请求 | 发生 `fetch` 等事件时 | 注册仍然有效。即使 Worker 已停止，[下一个事件也会将其重启](https://developer.mozilla.org/zh-CN/docs/Web/API/ServiceWorkerGlobalScope)。 |
+| muon 服务 | 与已连接的设备通信 | 页面调用 `acquire(id)` 时或服务自动启动时 | 通常会停止。启用 `autostart` 后会继续运行。 |
+
+> 在 Android 上还需满足[前台服务的运行条件](#android-运行条件)。
+
+例如，假设有一款应用可以把用户创建的笔记批量发送到服务器。下面看看如何让应用在窗口关闭后继续逐条发送剩余的笔记，并接收同一台电脑上其他应用发来的新笔记。
+
+### 关闭窗口后继续发送笔记
+
+如果 Web Worker 逐条发送笔记，发送第一条时关闭页面，它就无法继续发送第二条。
+
+要把发送任务交给 QuickJS 服务，请在 [`io.http.origins`](#服务中的文件http-和本地服务器) 中允许访问目标源，然后从页面一次性将这批笔记交给服务。
+服务先调用 [`context.retainWork()`](#引用与自动启动)，再通知页面已接受任务。此时即使关闭窗口，服务也能继续发送剩余的笔记，无需启用 `autostart`。
+任务结束时，无论发送成功还是失败，都要调用 `context.retainWork()` 返回的函数。
+
+### 接收同一台电脑上其他应用发来的笔记
+
+Service Worker 的 [`fetch` 事件](https://developer.mozilla.org/en-US/docs/Web/API/ServiceWorkerGlobalScope/fetch_event)用于处理浏览器发出的请求。其他应用直接发出的 HTTP 请求不会触发该事件。
+
+为 muon 服务启用 `autostart` 并授予 `io.server.listen` 权限。服务启动时用 [`context.server.listen()`](#服务中的文件http-和本地服务器) 监听 `127.0.0.1` 上的端口，关闭窗口后仍可接受其他应用的连接。
+例如，服务可以将 `POST` 请求的正文作为一条新笔记导入。
+
 ## 第一个 TypeScript 服务
 
 请为现有的 muon 应用程序添加 SDK。使用 QuickJS 和 Node.js 服务进行构建时，需要版本为 Vite 8 或更高版本。

@@ -18,7 +18,10 @@ import {
   createMuonCapabilityModuleResolver,
   expandMuonServicePermissions,
 } from "../../ui/common/capability.ts";
-import { buildMuonQuickJsService } from "../../ui/common/service-build.ts";
+import {
+  buildMuonQuickJsService,
+  compileMuonQuickJsService,
+} from "../../ui/common/service-build.ts";
 import {
   prepareWindowsE2eSession,
   resolveWindowsE2eEnvironment,
@@ -53,7 +56,7 @@ const nativeAllow = [
 ].map((name) => "fixture.api." + name);
 let nativeLibrary = "";
 let nativeSignature = "";
-let nativeBundle = "";
+let nativeBundle: Buffer;
 let cdpHost = "";
 
 const prepareServices = async () => {
@@ -66,9 +69,20 @@ const prepareServices = async () => {
   const artifact = await readPluginArtifact(manifest, [nativeTarget]);
   nativeLibrary = artifact.targets[nativeTarget]!.library;
   nativeSignature = artifact.manifest.targets[nativeTarget]!.library.sha256;
-  nativeBundle = await buildMuonQuickJsService(
+  const modules = ["fixture:api"];
+  const source = await buildMuonQuickJsService(
     resolve("../common-test/services/quickjs-native-service.ts"),
-    ["fixture:api"],
+    modules,
+  );
+  nativeBundle = await compileMuonQuickJsService(
+    "nativeScript",
+    source,
+    modules,
+    {
+      root: process.cwd(),
+      environment: process.env,
+      packageDirectory: resolve("../../ui/dist"),
+    },
   );
   await promisify(execFile)("make", ["-C", "../service-host", target.target], {
     maxBuffer: 4 * 1024 * 1024,
@@ -239,9 +253,9 @@ it.for(["simple", "validate"] as const)(
         ),
       ),
     );
-    const nativeScript = win32.join(directory, "native-script.mjs");
+    const nativeScript = win32.join(directory, "native-script.qbc");
     const nativePlugin = win32.join(directory, "fixture.dll");
-    await remote.files.writeFile(nativeScript, Buffer.from(nativeBundle));
+    await remote.files.writeFile(nativeScript, nativeBundle);
     await remote.files.writeFile(nativePlugin, await readFile(nativeLibrary));
     const registry = win32.join(directory, "muon-services.json");
     const library = win32.join(runtime, "probe-service.dll");
@@ -514,7 +528,7 @@ it.for(["simple", "validate"] as const)(
         await evaluate(`
         const text = '日本\\0🙂';
         const bytes = new Uint8Array(1024 * 1024).fill(197);
-        const echoed = await handle.call('echoBytes', [bytes]);
+        const echoed = await handle.echoBytes(bytes);
         const abort = new AbortController();
         let entered;
         const started = new Promise(resolve => entered = resolve);
@@ -553,7 +567,7 @@ it.for(["simple", "validate"] as const)(
         await evaluate(`
         const bytes = new Uint8Array(1024 * 1024).fill(197);
         let echoed;
-        try { echoed = await scriptHandle.call('echoBytes', [bytes]); }
+        try { echoed = await scriptHandle.echoBytes(bytes); }
         catch (error) { throw new Error('QuickJS echoBytes failed: ' + String(error) + ' ' + JSON.stringify(await serviceApi.getState('script'))); }
         let received;
         const event = new Promise(resolve => received = resolve);
@@ -581,7 +595,7 @@ it.for(["simple", "validate"] as const)(
       expect(
         await evaluate(`
         const bytes = new Uint8Array(1024 * 1024).fill(197);
-        const echoed = await nativeHandle.call('echoBytes', [bytes]);
+        const echoed = await nativeHandle.echoBytes(bytes);
         let received;
         const event = new Promise(resolve => received = resolve);
         const subscription = await nativeHandle.subscribe('progress', received);

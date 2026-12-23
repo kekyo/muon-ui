@@ -155,7 +155,12 @@ export const buildDesktopMuonApp = async (
     buildConfig.config.services,
     buildConfig.directory,
     targets,
-    { root, environment },
+    {
+      root,
+      environment,
+      packageDirectory,
+      ...(options.quickjsBytecode === false ? { quickjsBytecode: false } : {}),
+    },
   );
   const notifications = resolveMuonNotificationConfig(
     buildConfig.config.notifications,

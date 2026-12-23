@@ -19,6 +19,7 @@ SERVICE_HEADERS := $(COMMON)/src/services/muon_service_files.h $(COMMON)/src/ser
 CPPFLAGS += -I$(YYJSON_SOURCE_DIR)
 TESTS := $(OUT)/service-files $(OUT)/rpc $(OUT)/rpc-portable $(OUT)/function-lifetime $(OUT)/plugin-api $(OUT)/service-lifecycle $(OUT)/native-service-host $(OUT)/native-service-calls $(OUT)/native-service-library $(OUT)/service-controller $(OUT)/service-value $(OUT)/service-interface $(OUT)/service-broker
 QUICKJS_VERSION := $(shell node -p "require('../common/quickjs-source.json').version")
+CPPFLAGS += -DMUON_QUICKJS_VERSION='"$(QUICKJS_VERSION)"'
 QUICKJS_SOURCE_DIR := $(COMMON)/.deps/quickjs/quickjs-$(QUICKJS_VERSION)
 QUICKJS_OBJECTS := $(addprefix $(OUT)/quickjs/,quickjs.o dtoa.o libregexp.o libunicode.o cutils.o)
 QUICKJS_GLIBC_HEADER := $(COMMON)/src/quickjs/muon_quickjs_glibc.h
@@ -72,7 +73,17 @@ $(QUICKJS_OBJECTS): $(OUT)/quickjs/%.o: $(COMMON)/quickjs-source.json $(COMMON)/
 $(OUT)/quickjs-engine: muon_quickjs_engine_test.cpp $(COMMON)/src/quickjs/muon_quickjs_engine.cpp $(COMMON)/src/quickjs/muon_quickjs_engine.h $(COMMON)/src/quickjs/muon_quickjs_module.cpp $(COMMON)/src/quickjs/muon_quickjs_module.h $(QUICKJS_OBJECTS)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -isystem $(QUICKJS_SOURCE_DIR) $(filter %.cpp %.o,$^) -lm -o $@
 
-$(OUT)/quickjs-service: muon_quickjs_service_host_test.cpp $(COMMON)/src/services/muon_quickjs_service_host.cpp $(COMMON)/src/services/muon_quickjs_service_host.h $(COMMON)/src/quickjs/muon_quickjs_engine.cpp $(COMMON)/src/quickjs/muon_quickjs_engine.h $(SERVICE_VALUES) $(SERVICE_HEADERS) $(OUT)/yyjson.o $(QUICKJS_OBJECTS)
+$(OUT)/muon-quickjs-compiler: ../../builder/src/muon_quickjs_compiler.c $(COMMON)/src/quickjs/muon_quickjs_bytecode.h $(QUICKJS_OBJECTS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -isystem $(QUICKJS_SOURCE_DIR) $< $(QUICKJS_OBJECTS) -lm -o $@
+
+$(OUT)/quickjs-bytecode.qbc: quickjs-bytecode.mjs $(OUT)/muon-quickjs-compiler
+	$(OUT)/muon-quickjs-compiler fixture.mjs muon:fixture < $< > $@
+
+$(OUT)/quickjs-error.qbc: $(OUT)/muon-quickjs-compiler
+	printf '\n\nthrow new Error("startup failed");\n' | $< error.mjs > $@
+
+$(OUT)/quickjs-service: private CPPFLAGS += -DMUON_TEST_DIR='"$(abspath $(OUT))"' -DMUON_SOURCE_DIR='"$(CURDIR)"'
+$(OUT)/quickjs-service: muon_quickjs_service_host_test.cpp $(COMMON)/src/services/muon_quickjs_service_host.cpp $(COMMON)/src/services/muon_quickjs_service_host.h $(COMMON)/src/quickjs/muon_quickjs_engine.cpp $(COMMON)/src/quickjs/muon_quickjs_engine.h $(SERVICE_VALUES) $(SERVICE_HEADERS) $(OUT)/yyjson.o $(QUICKJS_OBJECTS) $(OUT)/quickjs-bytecode.qbc $(OUT)/quickjs-error.qbc
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -isystem $(QUICKJS_SOURCE_DIR) $(filter %.cpp %.o,$^) -lm -o $@
 
 $(OUT)/quickjs-service-fixture.h: ../../sdk/scripts/build-service-runtime-fixture.mjs $(wildcard ../../sdk/src/service*.ts) ../../sdk/test/fixtures/quickjs-service.ts | $(OUT)

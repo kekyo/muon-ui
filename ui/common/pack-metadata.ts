@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { parse } from "json5";
 
 import type { MuonPackOptions } from "./pack-types.js";
+import type { MuonBuildSequenceProject } from "./build-sequence.ts";
 /** Default output directory for distributable artifacts. */
 export const defaultArtifactsDirectory = "artifacts";
 
@@ -25,6 +26,14 @@ export interface PackageMetadata {
   description: string;
   /** Package author or maintainer. */
   author: string;
+}
+
+/** Project inputs shared by all package formats in a single invocation. */
+export interface MuonPackProject extends MuonBuildSequenceProject {
+  /** Original package.json fields used for resource generation. */
+  readonly packageJson: JsonObject;
+  /** Validated package identity including command-line overrides. */
+  readonly metadata: PackageMetadata;
 }
 
 const isJsonObject = (value: unknown): value is JsonObject =>

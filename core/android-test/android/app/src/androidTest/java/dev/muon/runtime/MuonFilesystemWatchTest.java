@@ -13,11 +13,13 @@ import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.system.ErrnoException;
 import android.system.Os;
+import android.system.OsConstants;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -57,28 +59,48 @@ public final class MuonFilesystemWatchTest {
         return count.get();
     }
 
-    private static String readProc(File path) throws IOException {
-        try (FileInputStream input = new FileInputStream(path)) {
-            return new String(input.readAllBytes(), StandardCharsets.US_ASCII);
+    private static boolean watchesInode(InputStream info, long inode) throws IOException {
+        try {
+            return new String(info.readAllBytes(), StandardCharsets.US_ASCII)
+                    .contains(" ino:" + Long.toHexString(inode) + " ");
+        } catch (IOException e) {
+            // The kernel looks up the watched descriptor again when fdinfo is read.
+            if (e.getCause() instanceof ErrnoException cause && cause.errno == OsConstants.ENOENT) return false;
+            throw e;
         }
     }
 
     // Other subsystems may watch unrelated files. Count only kernel registrations
     // for our unique inode and ignore descriptors that close during enumeration.
     private static java.util.List<Integer> watchFds(File target) throws Exception {
-        String inode = " ino:" + Long.toHexString(Os.lstat(target.getPath()).st_ino) + " ";
+        long inode = Os.lstat(target.getPath()).st_ino;
         var descriptors = new java.util.ArrayList<Integer>();
         for (File fd : java.util.Objects.requireNonNull(new File("/proc/self/fd").listFiles())) {
             try {
-                if (Os.readlink(fd.getPath()).contains("inotify") &&
-                        readProc(new File("/proc/self/fdinfo", fd.getName())).contains(inode)) descriptors.add(Integer.parseInt(fd.getName()));
+                if (!Os.readlink(fd.getPath()).contains("inotify")) continue;
+                try (var info = new FileInputStream(new File("/proc/self/fdinfo", fd.getName()))) {
+                    if (watchesInode(info, inode)) descriptors.add(Integer.parseInt(fd.getName()));
+                }
             } catch (ErrnoException e) {
-                if (e.errno != android.system.OsConstants.ENOENT) throw e;
+                if (e.errno != OsConstants.ENOENT) throw e;
             } catch (java.io.FileNotFoundException e) {
                 if (fd.exists()) throw e;
             }
         }
         return descriptors;
+    }
+
+    private static InputStream unreadableFdInfo(int errno) {
+        return new InputStream() {
+            @Override public int read() throws IOException {
+                throw new ErrnoException("read", errno).rethrowAsIOException();
+            }
+        };
+    }
+
+    @Test public void ignoresOnlyDisappearingWatchesWhenReadingFdInfo() throws IOException {
+        assertFalse(watchesInode(unreadableFdInfo(OsConstants.ENOENT), 1));
+        assertThrows(IOException.class, () -> watchesInode(unreadableFdInfo(OsConstants.EIO), 1));
     }
 
     @Test public void staysIdleThenFollowsThePathAndItsChildren() throws Exception {
@@ -170,7 +192,15 @@ public final class MuonFilesystemWatchTest {
                 scenario.recreate();
                 MuonActivity replacement = ready(scenario);
                 assertEquals(0, replacement.getActiveFilesystemWatchCountForTest());
-                assertEquals(0, watchFds(root).size());
+                // Page readiness can precede the old page's cancellation completions.
+                // Each stat round trip lets the shared dispatcher process those completions.
+                long deadline = SystemClock.uptimeMillis() + TimeUnit.SECONDS.toMillis(30);
+                var remaining = watchFds(root);
+                while (!remaining.isEmpty() && SystemClock.uptimeMillis() < deadline) {
+                    run(scenario, replacement, "await muon.fs.stat(" + JSONObject.quote(root.getPath()) + ");");
+                    remaining = watchFds(root);
+                }
+                assertTrue("Watch descriptors left by the destroyed page: " + remaining, remaining.isEmpty());
             } finally { root.delete(); }
         }
     }

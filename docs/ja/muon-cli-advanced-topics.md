@@ -1,6 +1,7 @@
 # muon CLI (Advanced topics)
 
-Android向けの`prepare`、`build`、`pack --type apk`は[Androidアプリのビルド・配布](./android.md)を参照してください。以下はdesktop版の手順です。`--all`の対象もdesktopに限ります。
+Android向けの`prepare`、`build`、`pack --type apk`は[Androidアプリのビルド・配布](./android.md)を参照してください。
+`npx muon files --target android` で[インストール済みのアプリとファイルを送受信](./android.md#アプリのファイルを転送する)できます。以下はデスクトップ版の手順です。
 
 muonは基本的にViteプラグインと共に使用することを想定していますが、Viteプラグインを使用しないで開発することも出来ます。
 その場合は、 `muon` CLIコマンドを使用します。
@@ -60,9 +61,20 @@ muon Viteプラグインが構成されていない場合、 `muon build` はコ
 また、`package.json` の `files` に `README.md` や `LICENSE` などの通常ファイルを指定すると、条件を満たすものは配布先ディレクトリ直下へコピーされます。
 muon Viteプラグインの `build.distributionFiles` が指定されている場合は、`package.json` の `files` ではなくそのリストを使用します。
 
+QuickJSサービスの事前コンパイルは既定で無効です。[サービスの設定](services.md#quickjsサービスを事前コンパイルする)で `"bytecode": true` を指定すると、そのサービスだけをバイトコードで配布します。
+
+起動時の動作をJSで確認したいときは、次のように `--no-quickjs-bytecode` を付けてください。この実行に限り、すべてのQuickJSサービスで事前コンパイルを無効にします。`muon.json` の編集は不要です。Viteによるバンドルと依存関係の検査は引き続き行います。
+
+```bash
+npx muon build --no-quickjs-bytecode
+npx muon pack --no-quickjs-bytecode
+```
+
 デスクトップアプリにNode.jsサービスを定義すると、`muon build`と`muon pack`はサービスのコードと実行時の依存パッケージを収録します。配布用のランチャーは、起動時に各サービスのバージョン条件を満たすNode.jsを準備します。更新は次回の起動時に反映されます。
 
-ターゲットを指定する場合は `--target linux-amd64` のように指定し、すべての同梱ターゲットを生成する場合は `--all` を使用します。
+ターゲットを絞るには `--target linux-amd64` のように指定します。
+`muon build --all` はすべてのデスクトップ向けにビルドし、Android SDKが見つかればAndroidも含めます。
+`muon pack --all` でrelease APKも生成するには、[署名設定](./android.md#release-apkへ署名する)が必要です。
 muon Viteプラグインが無い場合、 `muon build` の未指定ターゲットは実行中ホストのターゲットです。
 
 ビルド時に生成されるmuonアプリバイナリに指定する名称やアイコンなどのオプション指定例を示します:

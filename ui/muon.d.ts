@@ -175,12 +175,17 @@ declare global {
   interface MuonServicesApi {
     /**
      * Reserves a reference and starts the service when necessary.
+     * @typeParam T - Handle with public methods declared by the caller.
      * @param id - Logical service identity declared by the application.
      * @returns A handle after startup succeeds; rejects on startup failure.
      * @remarks Every successful call owns a distinct reference. Reopening a page
      * can acquire an existing generation retained by the host or another page.
+     * The caller is responsible for matching T to the service. Use call() for
+     * existing properties, then, toJSON, or calls requiring cancellation.
      */
-    readonly acquire: (id: string) => Promise<MuonServiceHandle>;
+    readonly acquire: <T extends MuonServiceHandle = MuonServiceHandle>(
+      id: string,
+    ) => Promise<T>;
     /**
      * Reads current runtime and desired lifetime without creating a reference.
      * @param id - Logical service identity declared by the application.

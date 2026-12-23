@@ -28,6 +28,8 @@ export type MuonLinuxSandboxMode = "disabled" | "setuid";
  * Options for creating redistributable muon package artifacts.
  */
 export interface MuonPackOptions {
+  /** Set to false to suppress all per-service QuickJS bytecode requests. */
+  quickjsBytecode?: boolean;
   /** Android options overriding Vite and muon.json settings. */
   android?: MuonAndroidOptions;
   /**
@@ -37,7 +39,8 @@ export interface MuonPackOptions {
   /**
    * Package artifact types to generate.
    *
-   * @remarks Defaults to zip, tar.gz, deb, appimage, and nsis when omitted.
+   * @remarks Defaults to the compatible desktop formats and a signed APK
+   * when Android is selected and signing is configured.
    */
   types?: readonly string[];
   /**

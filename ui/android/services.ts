@@ -44,7 +44,8 @@ export interface MuonAndroidPackagedNativeService extends MuonAndroidPackagedSer
 /** Bundled JavaScript executed in an independent QuickJS heap. */
 export interface MuonAndroidPackagedQuickJsService extends MuonAndroidPackagedServiceBase {
   /** QuickJS service execution. */ readonly runtime: "quickjs";
-  /** Validated bundled JavaScript source. */ readonly bundle: string;
+  /** Validated JavaScript or a precompiled QuickJS module. */ readonly bundle:
+    string | Buffer;
   /** APK asset path, relative to the assets root. */ readonly asset: string;
   /** Explicit native modules and this service's independent grants. */ readonly plugins: readonly MuonAndroidPackagedPlugin[];
 }
@@ -150,7 +151,7 @@ export const resolveAndroidServices = async (
         ...common,
         runtime: "quickjs",
         bundle: definition.bundle,
-        asset: `muon/services/${definition.id}.js`,
+        asset: `muon/services/${definition.id}.${typeof definition.bundle === "string" ? "js" : "qbc"}`,
         plugins: native,
       });
       continue;

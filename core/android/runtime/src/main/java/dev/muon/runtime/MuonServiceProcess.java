@@ -165,7 +165,8 @@ final class MuonServiceProcess {
                     if (path == null) throw new IllegalStateException("Service library is not installed: " + library);
                 } else if ("quickjs".equals(runtime)) {
                     path = definition.getString("asset");
-                    if (!path.equals("muon/services/" + id + ".js"))
+                    String base = "muon/services/" + id;
+                    if (!path.equals(base + ".js") && !path.equals(base + ".qbc"))
                         throw new JSONException("Invalid service bundle asset");
                 } else throw new JSONException("Unsupported service runtime");
                 File directory = new File(new File(context.getFilesDir(), "services"), id);

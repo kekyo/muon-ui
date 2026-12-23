@@ -187,7 +187,7 @@ export interface MuonViteBuildOptions {
   readonly targets?: readonly string[];
 
   /**
-   * Build every supported target from the installed package.
+   * Build all desktop targets and Android when the Android SDK is installed.
    *
    * @remarks Set false to build only the host target when `targets` is omitted.
    * @defaultValue `true` when `targets` is omitted.
@@ -385,6 +385,21 @@ export interface MuonVitePluginAccessOptions {
  * Options applied only while the muon Vite development server is running.
  */
 export interface MuonViteDevOptions {
+  /** Application to launch. Android-only builds default to Android, others to host CEF. */
+  readonly target?: "android" | "cef";
+  /** Development backends to run together on independent Vite servers. Mutually exclusive with target. */
+  readonly targets?: readonly ("cef" | "android")[];
+  /** Android development options, ignored when packaging. */
+  readonly android?: {
+    /** One ADB serial or a list sharing the Android server. Defaults to ANDROID_SERIAL, then automatic or interactive selection. */
+    readonly serial?: string | readonly string[];
+    /** Name of an Android Virtual Device to reuse or launch. Mutually exclusive with serial. */
+    readonly avd?: string;
+    /** Development application ID. Defaults to the app's ID followed by .dev. */
+    readonly applicationId?: string;
+    /** DevTools frontend for the Android d shortcut. Defaults to the bundled CEF frontend. */
+    readonly devtools?: "cef" | "external";
+  };
   /**
    * Application config values appended to the generated Vite development config.
    *

@@ -5,9 +5,11 @@
  */
 
 #include "quickjs/muon_quickjs_engine.h"
+#include "quickjs/muon_quickjs_bytecode.h"
 #include <algorithm>
 #include <atomic>
 #include <cassert>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
 #include <thread>
@@ -121,10 +123,38 @@ MuonQuickJsEngine::~MuonQuickJsEngine() = default;
 JSRuntime* MuonQuickJsEngine::Runtime() const { impl_->RequireOwner(); return impl_->runtime; }
 JSContext* MuonQuickJsEngine::Context() const { impl_->RequireOwner(); return impl_->context; }
 
+// JS_ReadObject assumes trusted input. Check the application bundle's format,
+// engine version and integrity before handing any of its bytes to QuickJS.
+static JSValue EvaluateBytecode(JSContext* context, const std::string& bundle) {
+  if (bundle.size() > MUON_QBC_LIMIT)
+    throw std::runtime_error("QuickJS bytecode exceeds 8 MiB");
+  if (bundle.size() <= MUON_QBC_HEADER_SIZE || !bundle.starts_with(MUON_QBC_PREFIX))
+    throw std::runtime_error("Incompatible QuickJS bytecode format or version, rebuild the application");
+  const auto* bytes = reinterpret_cast<const uint8_t*>(bundle.data()) + MUON_QBC_HEADER_SIZE;
+  const auto size = bundle.size() - MUON_QBC_HEADER_SIZE;
+  uint32_t checksum;
+  std::memcpy(&checksum, bundle.data() + MUON_QBC_PREFIX_SIZE, sizeof(checksum));
+  if (muon_qbc_checksum(bytes, size) != checksum)
+    throw std::runtime_error("Corrupt QuickJS bytecode, rebuild the application");
+  const auto module = JS_ReadObject(context, bytes, size, JS_READ_OBJ_BYTECODE);
+  if (JS_IsException(module)) return JS_EXCEPTION;
+  if (JS_VALUE_GET_TAG(module) != JS_TAG_MODULE) {
+    JS_FreeValue(context, module);
+    throw std::runtime_error("Expected a QuickJS module, rebuild the application");
+  }
+  if (JS_ResolveModule(context, module) < 0) {
+    JS_FreeValue(context, module);
+    return JS_EXCEPTION;
+  }
+  return JS_EvalFunction(context, module); // Consumes the module, including on failure.
+}
+
 JSValue MuonQuickJsEngine::Evaluate(const std::string& source,
                                   const std::string& filename, int flags) {
   Execution scope(*impl_);
-  const auto result = JS_Eval(impl_->context, source.c_str(), source.size(), filename.c_str(), flags);
+  const auto result = flags == JS_EVAL_TYPE_MODULE && filename.ends_with(".qbc")
+      ? EvaluateBytecode(impl_->context, source)
+      : JS_Eval(impl_->context, source.c_str(), source.size(), filename.c_str(), flags);
   if (JS_IsException(result)) throw std::runtime_error(Exception(impl_->context));
   if (impl_->turn_interrupted) {
     JS_FreeValue(impl_->context, result);

@@ -1,0 +1,22 @@
+// Reduce Maven Central requests on shared CI runners, including on a cold cache.
+def preferMirror = { repositories ->
+    def central = repositories.findIndexOf {
+        it instanceof MavenArtifactRepository &&
+            it.url.toString() == ArtifactRepositoryContainer.MAVEN_CENTRAL_URL
+    }
+    if (central < 0) return
+
+    // maven() appends the repository. Move it just before Central so local
+    // artifacts and Google Maven keep their precedence and Central stays available.
+    def mirror = repositories.maven {
+        name = 'GoogleCloudMavenCentral'
+        url = 'https://maven-central.storage-download.googleapis.com/maven2/'
+    }
+    repositories.remove(mirror)
+    repositories.add(central, mirror)
+}
+
+gradle.settingsEvaluated { settings ->
+    preferMirror(settings.pluginManagement.repositories)
+    preferMirror(settings.dependencyResolutionManagement.repositories)
+}

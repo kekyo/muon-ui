@@ -15,6 +15,8 @@ export interface MuonAndroidWebDeployment {
   loopbackResourcePaths: readonly string[];
   /** Optional application adapter, evaluated after the runtime in each trusted main document. */
   documentStartScript: string | undefined;
+  /** Forward WebView console messages to logcat for the Vite development session. */
+  developmentConsole?: true;
   /** Public CA in DER format, scoped to the startup hostname during packaging. */
   certificate: Buffer | undefined;
 }

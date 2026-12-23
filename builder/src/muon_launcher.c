@@ -1514,7 +1514,8 @@ static int run_launcher(int argc, char **argv) {
       const int has_progress = muon_launcher_progress_is_available(&progress);
       if (muon_prepare_in_place_with_progress(
               source_runtime_dir, get_default_target(), cache_dir, 0,
-              has_progress, has_progress ? on_prepare_progress : NULL,
+              has_progress, muon_update_in_use(update),
+              has_progress ? on_prepare_progress : NULL,
               has_progress ? &progress : NULL) != 0) {
         if (has_progress) {
           muon_launcher_progress_fail(&progress);
@@ -1536,7 +1537,8 @@ static int run_launcher(int argc, char **argv) {
       const int has_progress = muon_launcher_progress_is_available(&progress);
       if (muon_prepare_staged_with_progress(
               source_runtime_dir, runtime_dir, get_default_target(), cache_dir, 0,
-              has_progress, has_progress ? on_prepare_progress : NULL,
+              has_progress, muon_update_in_use(update),
+              has_progress ? on_prepare_progress : NULL,
               has_progress ? &progress : NULL) != 0) {
         if (has_progress) {
           muon_launcher_progress_fail(&progress);

@@ -133,6 +133,7 @@ cat >"${LAUNCHER_STATE_HARNESS}" <<'HARNESS_EOF'
 #undef wmain
 
 int muon_launcher_is_deployed(void) { return 0; }
+int muon_update_in_use(const MuonUpdate *u) { (void)u; return 0; }
 MuonUpdate *muon_update_open(const char *runtime, const char *cache,
                              const char *app, int portable) {
   (void)runtime; (void)cache; (void)app; (void)portable;
@@ -338,8 +339,9 @@ void muon_launcher_progress_dispose(MuonLauncherProgress *progress) {
 
 int muon_prepare_staged_with_progress(
     const char *muon_path, const char *stage_dir, const char *target,
-    const char *cache_dir, int force, int quiet,
+    const char *cache_dir, int force, int quiet, int runtime_in_use,
     MuonPrepareProgressCallback progress_callback, void *progress_user_data) {
+  (void)runtime_in_use;
   (void)muon_path;
   (void)stage_dir;
   (void)target;
@@ -353,8 +355,9 @@ int muon_prepare_staged_with_progress(
 
 int muon_prepare_in_place_with_progress(
     const char *muon_path, const char *target, const char *cache_dir, int force,
-    int quiet, MuonPrepareProgressCallback progress_callback,
+    int quiet, int runtime_in_use, MuonPrepareProgressCallback progress_callback,
     void *progress_user_data) {
+  (void)runtime_in_use;
   (void)muon_path;
   (void)target;
   (void)cache_dir;

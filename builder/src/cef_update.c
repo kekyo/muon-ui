@@ -178,7 +178,13 @@ int muon_update_record_files(const char *destination, const char *release,
   yyjson_mut_doc_set_root(doc, root);
   yyjson_mut_val *files = yyjson_mut_obj_add_obj(doc, root, "files");
   char *path = muon_path_join(destination, MANIFEST);
-  int result = !path || !files || !yyjson_mut_obj_add_str(doc, root, "version", version) ||
+  MuonCefReference ref;
+  int result = !path || !files || muon_update_reference(&ref) ||
+      !yyjson_mut_obj_add_str(doc, root, "version", version) ||
+      !yyjson_mut_obj_add_str(doc, root, "reference", ref.version) ||
+      !yyjson_mut_obj_add_str(doc, root, "target", ref.target) ||
+      !yyjson_mut_obj_add_int(doc, root, "apiVersion", ref.api_version) ||
+      !yyjson_mut_obj_add_str(doc, root, "apiHash", ref.api_hash) ||
       list_members(doc, files, release) || list_members(doc, files, resources) ||
       (!yyjson_mut_obj_get(files, "libcef.so") && !yyjson_mut_obj_get(files, "libcef.dll")) ||
       save_document(path, doc);
@@ -192,6 +198,53 @@ static yyjson_doc *manifest(const char *path) {
   yyjson_doc *doc = file && muon_path_exists(file) ? muon_json_read_file(file) : NULL;
   free(file);
   return doc;
+}
+
+int muon_update_in_use(const MuonUpdate *u) {
+  return u && !u->exclusive;
+}
+
+int muon_update_inherit(const char *runtime, const char *destination, size_t *count) {
+  yyjson_doc *doc = manifest(runtime);
+  if (!doc) return 0;
+  MuonCefReference ref;
+  yyjson_val *root = yyjson_doc_get_root(doc);
+  yyjson_val *files = yyjson_obj_get(root, "files");
+  int result = 0;
+  if (muon_update_reference(&ref) || !yyjson_is_obj(files) ||
+      !yyjson_equals_str(yyjson_obj_get(root, "target"), ref.target) ||
+      !yyjson_equals_str(yyjson_obj_get(root, "reference"), ref.version) ||
+      !yyjson_equals_str(yyjson_obj_get(root, "apiHash"), ref.api_hash) ||
+      yyjson_get_int(yyjson_obj_get(root, "apiVersion")) != ref.api_version) goto done;
+  if (destination == runtime) {
+    result = 1;
+    goto done;
+  }
+  size_t i, max;
+  yyjson_val *key, *value;
+  yyjson_obj_foreach(files, i, max, key, value) {
+    const char *name = yyjson_get_str(key);
+    if (!safe_member(name)) { result = -1; goto done; }
+    char *from = muon_path_join_exact(runtime, name);
+    char *to = muon_path_join_exact(destination, name);
+    struct stat entry;
+    if (!from || !to || muon_lstat(from, &entry) || muon_path_exists(to)) result = -1;
+    else if (S_ISDIR(entry.st_mode)) {
+      if (muon_ensure_directory(to) || muon_copy_directory_contents(from, to, count)) result = -1;
+    } else if (!S_ISREG(entry.st_mode) || muon_copy_file_with_source_mode(from, to)) result = -1;
+    else ++*count;
+    free(from);
+    free(to);
+    if (result) goto done;
+  }
+  char *source = muon_path_join(runtime, MANIFEST);
+  char *target = muon_path_join(destination, MANIFEST);
+  result = source && target && !muon_copy_file(source, target, 0600) ? 1 : -1;
+  free(source);
+  free(target);
+done:
+  yyjson_doc_free(doc);
+  return result;
 }
 
 static void clear_candidate(MuonUpdate *u) {

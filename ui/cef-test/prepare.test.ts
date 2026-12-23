@@ -1098,7 +1098,7 @@ int main(int argc, char **argv) {
     return 64;
   }
   return muon_prepare_in_place_with_progress(
-      argv[1], argv[2], argv[3], 0, 1, on_progress, NULL);
+      argv[1], argv[2], argv[3], 0, 1, 0, on_progress, NULL);
 }
 `,
   );
@@ -2194,6 +2194,8 @@ lastCatalogUpdateUnix=0
     "concurrent",
     "interrupted",
     "retain",
+    "app-change",
+    "shared-app-change",
     "settings",
     "trigger",
   ])(
@@ -2437,6 +2439,38 @@ run().catch(e => {console.error(e); process.exitCode=1; socket.destroy()});
         lastActivation: { status: "applied", candidateId: id },
       });
       expect(await current()).toBe("next cef library\n");
+      if (scenario.endsWith("app-change")) {
+        await writeFile(
+          join(fixture.muonPath, "assets/app.txt"),
+          "updated assets",
+        );
+        if (scenario === "shared-app-change") {
+          await expect(
+            execFileAsync(
+              "flock",
+              ["--shared", join(updateRoot, "in-use"), launcher],
+              {
+                env: {
+                  ...process.env,
+                  TEST_CASE: scenario,
+                  TEST_COMMANDS: '["get"]',
+                  XDG_STATE_HOME: stateHome,
+                  MUON_CACHE_DIR: fixture.cacheDir,
+                  DISPLAY: "",
+                },
+              },
+            ),
+          ).rejects.toThrow(/in use/);
+          expect(await readFile(join(runtime, "assets/app.txt"), "utf8")).toBe(
+            "app asset\n",
+          );
+        }
+        expect((await run("get"))[0].currentVersion).toBe("fake-cef.2");
+        expect(await current()).toBe("next cef library\n");
+        expect(await readFile(join(runtime, "assets/app.txt"), "utf8")).toBe(
+          "updated assets",
+        );
+      }
     },
   );
 

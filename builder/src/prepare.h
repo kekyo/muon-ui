@@ -54,13 +54,14 @@ int muon_prepare_in_place(const char *muon_path, const char *target,
  * @param cache_dir Cache directory. Pass NULL to use the default cache.
  * @param force Non-zero to refresh runtime caches and rebuild placement.
  * @param quiet Non-zero to suppress diagnostic text output.
+ * @param runtime_in_use Refuse replacement if an existing process holds the runtime.
  * @param progress_callback Callback receiving progress events, or NULL.
  * @param progress_user_data Opaque value passed to progress_callback.
  * @return 0 when the runtime is ready; non-zero on failure.
  */
 int muon_prepare_in_place_with_progress(
     const char *muon_path, const char *target, const char *cache_dir, int force,
-    int quiet, MuonPrepareProgressCallback progress_callback,
+    int quiet, int runtime_in_use, MuonPrepareProgressCallback progress_callback,
     void *progress_user_data);
 
 /**
@@ -74,13 +75,14 @@ int muon_prepare_in_place_with_progress(
  * @param cache_dir Cache directory. Pass NULL to use the default cache.
  * @param force Non-zero to refresh runtime caches and rebuild placement.
  * @param quiet Non-zero to suppress diagnostic text output.
+ * @param runtime_in_use Refuse replacement if an existing process holds the runtime.
  * @param progress_callback Callback receiving progress events, or NULL.
  * @param progress_user_data Opaque value passed to progress_callback.
  * @return 0 when the staged runtime is ready; non-zero on failure.
  */
 int muon_prepare_staged_with_progress(
     const char *muon_path, const char *stage_dir, const char *target,
-    const char *cache_dir, int force, int quiet,
+    const char *cache_dir, int force, int quiet, int runtime_in_use,
     MuonPrepareProgressCallback progress_callback, void *progress_user_data);
 
 /** Private staging area owned by the privileged Linux helper. */

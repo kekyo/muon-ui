@@ -14,6 +14,9 @@ typedef struct MuonUpdate MuonUpdate;
 char *muon_default_cache_dir(void);
 int muon_launcher_is_deployed(void);
 int muon_update_reference(MuonCefReference *reference);
+int muon_update_in_use(const MuonUpdate *update);
+/** Return 1 when the existing verified runtime was inherited, 0 for bootstrap. */
+int muon_update_inherit(const char *runtime, const char *destination, size_t *files);
 int muon_update_record_files(const char *destination, const char *release,
                              const char *resources, const char *version);
 MuonUpdate *muon_update_open(const char *runtime, const char *cache,

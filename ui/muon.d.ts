@@ -971,9 +971,19 @@ declare global {
     readonly currentVersion: string;
     /** Only a scheduled candidate is tried at the next eligible launch. */
     readonly phase:
-      | "idle" | "pinned" | "checking" | "up-to-date" | "available"
-      | "downloading" | "verifying" | "extracting" | "ready" | "scheduled"
-      | "failed" | "cancelled" | "unsupported";
+      | "idle"
+      | "pinned"
+      | "checking"
+      | "up-to-date"
+      | "available"
+      | "downloading"
+      | "verifying"
+      | "extracting"
+      | "ready"
+      | "scheduled"
+      | "failed"
+      | "cancelled"
+      | "unsupported";
     /** Candidate under consideration, when present. */
     readonly candidate?: MuonCefUpdateCandidate;
     /** Opaque ID of the cancellable operation. */
@@ -985,7 +995,14 @@ declare global {
     /** Reason a scheduled activation has been deferred. */
     readonly blockedReason?: "in-use";
     /** Reason the last operation failed. */
-    readonly error?: "network" | "catalog" | "integrity" | "disk-full" | "extraction" | "incompatible" | "worker";
+    readonly error?:
+      | "network"
+      | "catalog"
+      | "integrity"
+      | "disk-full"
+      | "extraction"
+      | "incompatible"
+      | "worker";
     /** Result of the most recent activation attempt, retained across checks. */
     readonly lastActivation?: {
       readonly status: "applied" | "rolled-back" | "failed";
@@ -1057,7 +1074,9 @@ declare global {
     /** Check now. Automatic preparation still follows the effective mode. */
     readonly checkCefUpdate: () => Promise<MuonCefUpdateState>;
     /** Download, verify and extract the identified candidate in the background. */
-    readonly prepareCefUpdate: (candidateId: string) => Promise<MuonCefUpdateState>;
+    readonly prepareCefUpdate: (
+      candidateId: string,
+    ) => Promise<MuonCefUpdateState>;
     /** Reserve the identified ready candidate without restarting. Stale or duplicate requests return false. */
     readonly scheduleCefUpdate: (candidateId: string) => Promise<boolean>;
     /** Cancel an active check or preparation, leaving existing reservations intact. */

@@ -57,6 +57,7 @@ typedef struct {
   char bundle_digest[SHA256_DIGEST_STRING_LENGTH];
   unsigned long long bundle_size;
   int deployed;
+  int runtime_in_use;
   char cef_update_mode[16];
   char *stage_dir;
   const MuonSystemStage *system_stage;
@@ -481,6 +482,11 @@ static int extract_archive(
     const char *destination, size_t *file_count,
     MuonPrepareProgressCallback progress_callback, void *progress_user_data,
     char *sandbox_sha256) {
+  if (options->deployed && *options->bundle_digest) {
+    const char *current = options->stage_dir ? options->stage_dir : destination;
+    int inherited = muon_update_inherit(current, destination, file_count);
+    if (inherited != 0) return inherited > 0 ? 0 : -1;
+  }
   if (options->deployed && !options->bundle_size) {
     // Resolve the bootstrap archive lazily, only after a runtime cache miss.
     MuonCefReference ref;
@@ -540,10 +546,12 @@ static int extract_archive(
   const int has_release = muon_path_exists(release_path);
   const int has_resources = muon_path_exists(resource_path);
   int result = 0;
-  if (options->deployed && has_release && has_resources &&
-      muon_update_record_files(destination, release_path, resource_path,
-                               get_embedded_runtime_info()->cef_reference_version))
-    result = -1;
+  if (options->deployed && has_release && has_resources) {
+    MuonCefReference reference;
+    if (muon_update_reference(&reference) ||
+        muon_update_record_files(destination, release_path, resource_path,
+                                 reference.version)) result = -1;
+  }
   if (sandbox_sha256 != NULL) {
     // Record the verified CEF executable before merging Release, Resources
     // and the application payload. Only those bytes may become setuid.
@@ -1616,6 +1624,10 @@ static int prepare_staging_locked(
         result, options->stage_dir, options->muon_path, cef_path, 1);
     goto cleanup;
   }
+  if (options->runtime_in_use) {
+    muon_print_error("The runtime is in use. Close other windows and services before updating.\n");
+    goto cleanup;
+  }
   temporary_directory =
       system_stage ? muon_path_join(system_stage->workspace, "runtime")
                    : muon_create_temporary_path(transaction->parent,
@@ -1756,6 +1768,10 @@ static int prepare_runtime_in_place_locked(
     return set_result;
   }
   int prepare_result = -1;
+  if (options->runtime_in_use) {
+    muon_print_error("The runtime is in use. Close other windows and services before updating.\n");
+    goto cleanup;
+  }
   if (muon_remove_recursive(ready_path) != 0) {
     goto cleanup;
   }
@@ -2136,7 +2152,7 @@ int muon_launcher_is_deployed(void) {
 
 int muon_prepare_in_place_with_progress(
     const char *muon_path, const char *target, const char *cache_dir, int force,
-    int quiet, MuonPrepareProgressCallback progress_callback,
+    int quiet, int runtime_in_use, MuonPrepareProgressCallback progress_callback,
     void *progress_user_data) {
   setvbuf(stderr, NULL, _IONBF, 0);
   muon_set_quiet(0);
@@ -2146,6 +2162,7 @@ int muon_prepare_in_place_with_progress(
   PrepareRuntimeTransaction transaction = {0};
   char *cef_path = NULL;
   int exit_code = 1;
+  options.runtime_in_use = runtime_in_use;
   options.deployed = !force && muon_launcher_is_deployed();
   options.muon_path = muon_duplicate_path_string(muon_path);
   options.target =
@@ -2242,14 +2259,14 @@ cleanup_paths:
 int muon_prepare_in_place(const char *muon_path, const char *target,
                           const char *cache_dir, int force, int quiet) {
   return muon_prepare_in_place_with_progress(muon_path, target, cache_dir,
-                                             force, quiet, NULL, NULL);
+                                             force, quiet, 0, NULL, NULL);
 }
 
 static int prepare_staged(
     const char *muon_path, const char *stage_dir, const char *target,
     const char *cache_dir, int force, int quiet,
     MuonPrepareProgressCallback progress_callback, void *progress_user_data,
-    const MuonSystemStage *system_stage) {
+    const MuonSystemStage *system_stage, int runtime_in_use) {
   setvbuf(stderr, NULL, _IONBF, 0);
   muon_set_quiet(0);
   PrepareOptions options = {0};
@@ -2259,6 +2276,7 @@ static int prepare_staged(
   int exit_code = 1;
   options.muon_path = muon_duplicate_path_string(muon_path);
   options.stage_dir = muon_duplicate_path_string(stage_dir);
+  options.runtime_in_use = runtime_in_use;
   options.deployed = !system_stage && !force && muon_launcher_is_deployed();
   options.system_stage = system_stage;
   options.target =
@@ -2334,16 +2352,16 @@ cleanup_paths:
 
 int muon_prepare_staged_with_progress(
     const char *muon_path, const char *stage_dir, const char *target,
-    const char *cache_dir, int force, int quiet,
+    const char *cache_dir, int force, int quiet, int runtime_in_use,
     MuonPrepareProgressCallback progress_callback, void *progress_user_data) {
   return prepare_staged(muon_path, stage_dir, target, cache_dir, force, quiet,
-                        progress_callback, progress_user_data, NULL);
+                        progress_callback, progress_user_data, NULL, runtime_in_use);
 }
 
 int muon_prepare_system_runtime(const char *source, const char *runtime,
                                 const char *target, const char *cache,
                                 const MuonSystemStage *stage) {
-  return prepare_staged(source, runtime, target, cache, 0, 0, NULL, NULL, stage);
+  return prepare_staged(source, runtime, target, cache, 0, 0, NULL, NULL, stage, 0);
 }
 
 static int run_runtime_command(int argc, char **argv, int start_index) {

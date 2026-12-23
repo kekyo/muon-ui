@@ -2203,6 +2203,7 @@ lastCatalogUpdateUnix=0
     "settings",
     "trigger",
     "ready-trigger",
+    "ready-refresh",
     "paused-download",
   ])(
     "prepares and activates only authorized CEF updates offline in %s mode",
@@ -2457,6 +2458,29 @@ run().catch(e => {console.error(e); process.exitCode=1; socket.destroy()});
         expect(
           await readFile(join(runtime, "muon-launcher.ini"), "utf8"),
         ).toContain("requested=false");
+      }
+      if (scenario === "ready-refresh") {
+        expect((await run("check"))[0]).toMatchObject({
+          phase: "ready",
+          candidate: { id },
+        });
+        const original = JSON.parse(await readFile(catalog, "utf8"));
+        const newest = original.linux64.versions[0];
+        newest.cef_version = "fake-cef.3";
+        newest.chromium_version = "103";
+        newest.files[0].name = "cef-newest.tar.bz2";
+        await writeFile(catalog, JSON.stringify(original));
+        const [updated, scheduled] = await run("check", "schedule " + id);
+        expect(updated).toMatchObject({
+          phase: "available",
+          candidate: {
+            id: expect.not.stringMatching(id),
+            version: "fake-cef.3",
+          },
+        });
+        expect(scheduled).toBe(false);
+        expect(await current()).toBe("cef library\n");
+        return;
       }
       await rm(fixture.cacheDir, { recursive: true, force: true });
       await rm(fixture.catalogPath);

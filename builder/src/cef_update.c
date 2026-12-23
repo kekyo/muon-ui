@@ -762,11 +762,15 @@ static const char *prepare_candidate(MuonUpdate *u, MuonCefArtifact *artifact,
   return error;
 }
 
+static int same_candidate(MuonUpdate *u, const MuonCefArtifact *artifact) {
+  return artifact->version && equal(artifact->version, field(candidate(u), "version")) &&
+      equal(artifact->file_name, get(u, "file")) && equal(artifact->sha1, get(u, "sha1")) &&
+      artifact->size == yyjson_mut_get_uint(yyjson_mut_obj_get(candidate(u), "sizeBytes"));
+}
+
 static void offer(MuonUpdate *u, const MuonCefArtifact *artifact) {
   count(u, "attempts", 0);
-  if (artifact->version && equal(artifact->version, field(candidate(u), "version")) &&
-      equal(artifact->file_name, get(u, "file")) && equal(artifact->sha1, get(u, "sha1")) &&
-      artifact->size == yyjson_mut_get_uint(yyjson_mut_obj_get(candidate(u), "sizeBytes"))) {
+  if (same_candidate(u, artifact)) {
     count(u, "checked", (unsigned long long)time(NULL));
     set(u, "phase", "available");
     return;
@@ -811,8 +815,13 @@ static int run_worker(MuonUpdate *u) {
     if (!check) muon_remove_recursive(u->payload);
     count(u, "retryAfter", time(NULL) + 3600);
   } else if (check) {
-    if (retained) count(u, "checked", (unsigned long long)time(NULL));
-    else offer(u, &artifact);
+    if (retained && (phase(u, "scheduled") || !artifact.version ||
+                     same_candidate(u, &artifact))) {
+      count(u, "checked", (unsigned long long)time(NULL));
+    } else {
+      if (retained) muon_remove_recursive(u->payload);
+      offer(u, &artifact);
+    }
     u->settings.cef_last_catalog_update_unix = number(u, "checked");
     if (refresh && u->settings.refresh_id == refresh) {
       u->settings.cef_refreshed = 1;
@@ -1019,7 +1028,7 @@ static int start_operation(MuonUpdate *u, int request, const char *id) {
   if (reload(u) || get(u, "operationId") ||
       (id && !equal(field(candidate(u), "id"), id))) goto done;
   if (phase(u, "scheduled") || phase(u, "ready")) {
-    if (id || !u->launch_refresh) goto done;
+    if (id || (phase(u, "scheduled") && !u->launch_refresh)) goto done;
     set(u, "reservedPhase", get(u, "phase"));
   }
   char operation[64];

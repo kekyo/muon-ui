@@ -773,6 +773,29 @@ describe("muon build", () => {
     },
   );
 
+  it("rejects an unknown CEF update mode before packaging", async () => {
+    const root = await createTemporaryDirectory("muon-build-mode-");
+    const packageDirectory = await createFakeMuonPackageDist(root);
+    await writeFile(
+      join(root, "package.json"),
+      JSON.stringify({ name: "mode-app" }),
+    );
+    await mkdir(join(root, "assets"));
+    await writeFile(join(root, "assets", "index.html"), "app");
+    await writeFile(
+      join(root, "muon.json"),
+      JSON.stringify({ launcher: { cefUpdateMode: "invalid" } }),
+    );
+    await expect(
+      buildMuonApp({
+        root,
+        packageDirectory,
+        assetSourcePath: "assets",
+        targets: ["linux-amd64"],
+      }),
+    ).rejects.toThrow(/cefUpdateMode/);
+  });
+
   it("requires the target's pinned reference when CEF inclusion is requested", async () => {
     const root = await createTemporaryDirectory("muon-build-offline-");
     const packageDirectory = await createFakeMuonPackageDist(root);

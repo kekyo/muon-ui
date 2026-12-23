@@ -834,6 +834,12 @@ static int apply_entry(MuonLauncherConfig *config, const char *section,
   if (strcmp(section, "update") == 0 && strcmp(key, "requested") == 0) {
     return parse_bool(value, &config->update_requested);
   }
+  if (strcmp(section, "update") == 0 && strcmp(key, "id") == 0)
+    return parse_uint64(value, &config->refresh_id);
+  if (strcmp(section, "update") == 0 && strcmp(key, "nodeRefreshed") == 0)
+    return parse_bool(value, &config->node_refreshed);
+  if (strcmp(section, "update") == 0 && strcmp(key, "cefRefreshed") == 0)
+    return parse_bool(value, &config->cef_refreshed);
   if (strcmp(section, "update") == 0 && strcmp(key, "requestedAtUnix") == 0) {
     return parse_uint64(value, &config->update_requested_at_unix);
   }
@@ -973,6 +979,7 @@ int muon_launcher_config_write(const char *runtime_dir,
                    config->node_last_catalog_update_unix,
                    config->update_requested ? "true" : "false",
                    config->update_requested_at_unix);
+  if (config->refresh_id) size += 96;
   if (size < 0) {
     free(path);
     free(temporary_path);
@@ -1027,6 +1034,9 @@ int muon_launcher_config_write(const char *runtime_dir,
       config->node_last_catalog_update_unix,
       config->update_requested ? "true" : "false",
       config->update_requested_at_unix);
+  if (config->refresh_id)
+    MUON_WRITE_LAUNCHER_CONFIG("id=%llu\nnodeRefreshed=%d\ncefRefreshed=%d\n",
+                               config->refresh_id, config->node_refreshed, config->cef_refreshed);
 #undef MUON_WRITE_LAUNCHER_CONFIG
   const int result = muon_write_text_file(temporary_path, content) == 0 &&
                              muon_atomic_replace(temporary_path, path) == 0

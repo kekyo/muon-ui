@@ -51,6 +51,7 @@ struct MuonUpdate {
   yyjson_mut_val *data;
   Endpoint lease, parent, child, events;
   int portable, exclusive, trial, started, retry, blocked;
+  unsigned long long launch_refresh;
   int request;
   int waiting[32];
   size_t waiters;
@@ -492,6 +493,8 @@ int muon_update_begin(MuonUpdate *u, int allow_activation) {
     free(temp);
     muon_remove_recursive(u->payload);
   }
+  if (!result && u->settings.update_requested && !u->settings.cef_refreshed)
+    u->launch_refresh = u->settings.refresh_id;
   if (!result && phase(u, "scheduled") && allow_activation) {
     if (!u->exclusive) u->blocked = 1;
     else if (activate(u)) result = rollback(u) || outcome(u, "failed");
@@ -694,7 +697,7 @@ static void offer(MuonUpdate *u, const MuonCefArtifact *artifact) {
 // still belongs to this launcher and its original configuration.
 static int run_worker(MuonUpdate *u) {
   const int check = phase(u, "checking");
-  const unsigned long long refresh = u->settings.update_requested_at_unix;
+  const unsigned long long refresh = number(u, "checkingRequest");
   char *id = muon_duplicate_string(get(u, "operationId"));
   char digest[65];
   MuonCefArtifact artifact = {0};
@@ -713,10 +716,13 @@ static int run_worker(MuonUpdate *u) {
   } else if (check) {
     offer(u, &artifact);
     u->settings.cef_last_catalog_update_unix = number(u, "checked");
-    if (refresh && u->settings.update_requested_at_unix == refresh &&
-        (!number(u, "nodeRequired") || u->settings.node_last_catalog_update_unix >= refresh)) {
-      u->settings.update_requested = 0;
-      u->settings.update_requested_at_unix = 0;
+    if (refresh && u->settings.refresh_id == refresh) {
+      u->settings.cef_refreshed = 1;
+      if (u->settings.node_refreshed) {
+        u->settings.update_requested = 0;
+        u->settings.update_requested_at_unix = u->settings.refresh_id = 0;
+        u->settings.node_refreshed = u->settings.cef_refreshed = 0;
+      }
     }
     if (muon_launcher_config_write(u->runtime, &u->settings)) goto unlock;
   } else {
@@ -917,6 +923,7 @@ static int start_operation(MuonUpdate *u, int request, const char *id) {
   next_id(u, operation);
   set(u, "phase", id ? "downloading" : "checking");
   set(u, "operationId", operation);
+  count(u, "checkingRequest", id ? 0 : u->launch_refresh);
   set(u, "error", NULL);
   if (save(u)) goto done;
   if (spawn_worker(u)) {
@@ -990,9 +997,95 @@ static int started(MuonUpdate *u, char *version) {
     if (result) return -1;
   }
   u->started = 1;
-  if (u->settings.update_requested) start_operation(u, 0, NULL);
+  if (u->launch_refresh) start_operation(u, 0, NULL);
   else plan_next(u);
   return 0;
+}
+
+static int update_level(const char *mode) {
+  return equal(mode, "auto") ? 3 : equal(mode, "prepare-only") ? 2 :
+         equal(mode, "check-only") ? 1 : 0;
+}
+
+static int patch_text(yyjson_val *object, const char *key, char **text,
+                      int *present, const char *fallback) {
+  yyjson_val *entry = yyjson_obj_get(object, key);
+  if (!entry) return 0;
+  const char *value = yyjson_is_null(entry) ? fallback : yyjson_get_str(entry);
+  if (!value || strpbrk(value, "\r\n") ||
+      (yyjson_is_str(entry) && yyjson_get_len(entry) != strlen(value))) return -1;
+  char *copy = muon_duplicate_string(value);
+  if (!copy) return -1;
+  free(*text);
+  *text = copy;
+  *present = !yyjson_is_null(entry);
+  return 0;
+}
+
+static int patch_settings(MuonUpdate *u, const char *arg) {
+  if (!arg || *arg < '0' || *arg > '7' || arg[1] != ' ') return -1;
+  int allowed = *arg - '0';
+  yyjson_doc *doc = yyjson_read(arg + 2, strlen(arg + 2), 0);
+  if (!doc) return -1;
+  yyjson_val *root = yyjson_doc_get_root(doc);
+  char *policy = NULL;
+  int result = -1;
+  if (!yyjson_is_obj(root) || muon_launcher_get_embedded_default_version_policy(&policy))
+    goto done;
+  MuonLauncherConfig *s = &u->settings;
+  yyjson_val *value = yyjson_obj_get(root, "cefUpdateMode");
+  if (value) {
+    const char *next = yyjson_is_null(value) ? u->default_mode : yyjson_get_str(value);
+    if (!muon_launcher_valid_update_mode(next)) goto done;
+    for (int i = update_level(mode(u)); i < update_level(next); ++i)
+      if (!(allowed & (1 << i))) goto done;
+    strcpy(s->cef_update_mode, yyjson_is_null(value) ? "" : next);
+  }
+  if (patch_text(root, "cefVersionPolicy", &s->cef_version_policy,
+                 &s->has_cef_version_policy, policy ? policy : "tested") ||
+      patch_text(root, "cefExactVersion", &s->cef_exact_version,
+                 &s->has_cef_exact_version, "")) goto done;
+  value = yyjson_obj_get(root, "catalogRefreshIntervalSeconds");
+  if (yyjson_is_null(value))
+    s->catalog_refresh_interval_seconds = MUON_LAUNCHER_DEFAULT_CATALOG_REFRESH_INTERVAL_SECONDS;
+  else if (value && muon_json_get_uint64(root, "catalogRefreshIntervalSeconds",
+                                          &s->catalog_refresh_interval_seconds)) goto done;
+  result = muon_launcher_config_validate(s);
+done:
+  free(policy);
+  yyjson_doc_free(doc);
+  return result;
+}
+
+static void settings_request(MuonUpdate *u, int request, const char *patch) {
+  if (muon_acquire_lock(u->lock)) {
+    reply(u, request, "null");
+    return;
+  }
+  int result = reload(u), changed = 0;
+  if (!result && patch) {
+    result = patch_settings(u, patch);
+    if (!result) changed = !equal(mode(u), get(u, "mode")) ||
+        !equal(u->settings.cef_version_policy, get(u, "policy")) ||
+        !equal(u->settings.cef_exact_version, get(u, "exact"));
+  } else if (!result) {
+    count(u, "serial", number(u, "serial") + 1);
+    u->settings.update_requested = 1;
+    u->settings.update_requested_at_unix = (unsigned long long)time(NULL);
+    u->settings.refresh_id = number(u, "serial");
+    u->settings.node_refreshed = u->settings.cef_refreshed = 0;
+  }
+  if (!result) result = muon_launcher_config_write(u->runtime, &u->settings);
+  if (!result && patch) result = reload(u);
+  if (!result) result = save(u);
+  if (result) reload(u);
+  muon_release_lock(u->lock);
+  if (!result && changed && u->worker) finish_operation(u, 1);
+  reply(u, request, result ? "null" : "true");
+  if (!result && patch) {
+    reply(u, 0, NULL);
+    plan_next(u);
+  }
 }
 
 static void handle_request(MuonUpdate *u, char *line) {
@@ -1004,6 +1097,8 @@ static void handle_request(MuonUpdate *u, char *line) {
   if (arg) *arg++ = '\0';
   if (equal(action, "started") && arg && !u->started) {
     reply(u, request, started(u, arg) ? "false" : "true");
+  } else if (equal(action, "trigger") || (equal(action, "settings") && arg)) {
+    settings_request(u, request, equal(action, "settings") ? arg : NULL);
   } else if (equal(action, "get")) {
     if (!u->worker && !u->trial) reload(u);
     reply(u, request, NULL);

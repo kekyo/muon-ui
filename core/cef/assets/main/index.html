@@ -695,6 +695,7 @@
             <div class="field">
               <label for="launcher-settings">Settings patch JSON</label>
               <textarea id="launcher-settings" class="small" spellcheck="false">{
+  "cefUpdateMode": null,
   "cefVersionPolicy": null,
   "cefExactVersion": null,
   "catalogRefreshIntervalSeconds": null
@@ -721,9 +722,14 @@
               class="danger"
               type="button"
             >
-              Trigger update
+              Refresh catalogs on next launch
             </button>
+            <button data-launcher-action="getCefUpdateState" type="button">Update status</button>
+            <button data-launcher-action="checkCefUpdate" type="button">Check now</button>
+            <button data-launcher-action="reviewUpdate" type="button">Review update</button>
+            <button data-launcher-action="cancelCefUpdate" type="button">Cancel transfer</button>
           </div>
+          <output id="cef-update-state" aria-live="polite"></output>
         </section>
 
         <section class="panel" aria-label="Popup window demo">
@@ -2503,7 +2509,40 @@
         }
       };
 
+      const updateOutput = document.querySelector("#cef-update-state");
+      if (window.muon?.launcher?.watchCefUpdate) {
+        void window.muon.launcher.watchCefUpdate((state) => {
+          updateOutput.textContent = [
+            "CEF " + state.currentVersion, state.phase, state.candidate?.version,
+            state.receivedBytes === undefined ? "" :
+              state.receivedBytes + " / " + (state.totalBytes ?? "?") + " bytes",
+            state.error, state.blockedReason, state.lastActivation?.status,
+          ].filter(Boolean).join(" · ");
+        }).catch((error) => { updateOutput.textContent = error.message; });
+      }
       const launcherActions = {
+        getCefUpdateState: async () => await window.muon.launcher.getCefUpdateState(),
+        checkCefUpdate: async () => await window.muon.launcher.checkCefUpdate(),
+        cancelCefUpdate: async () => {
+          const api = window.muon.launcher;
+          const { operationId } = await api.getCefUpdateState();
+          return operationId ? await api.cancelCefUpdate(operationId) : false;
+        },
+        reviewUpdate: async () => {
+          const api = window.muon.launcher;
+          let state = await api.getCefUpdateState();
+          const candidate = state.candidate;
+          if (!candidate) return state;
+          if (state.phase === "available" &&
+              confirmDanger(`Download CEF ${candidate.version} (${candidate.sizeBytes} bytes)?`))
+            state = await api.prepareCefUpdate(candidate.id);
+          if (state.phase !== "ready" || state.candidate?.id !== candidate.id ||
+              !confirmDanger(`Use CEF ${candidate.version} on the next launch?`)) return state;
+          if (await api.scheduleCefUpdate(candidate.id) &&
+              confirmDanger("Restart now? Save your work first."))
+            await window.muon.browser.recycle();
+          return await api.getCefUpdateState();
+        },
         getSettings: async () => {
           const settings = await window.muon.launcher.getSettings();
           launcherSettingsInput.value = JSON.stringify(settings, null, 2);

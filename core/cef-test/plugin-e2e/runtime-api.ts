@@ -2529,13 +2529,20 @@ describeMuonPluginBridge("muon plugin bridge - runtime APIs", () => {
             internalType: string;
           }>(`(async () => {
             const initial = await window.muon.launcher.getSettings();
+            const update = await window.muon.launcher.getCefUpdateState();
+            const notifications = [];
+            const watch = await window.muon.launcher.watchCefUpdate(state => notifications.push(state.phase));
+            await watch.close();
+            await watch.close();
             await window.muon.launcher.setSettings({
+              cefUpdateMode: "manual",
               cefVersionPolicy: "compat-latest",
               cefExactVersion: "",
               catalogRefreshIntervalSeconds: 123,
             });
             const updated = await window.muon.launcher.getSettings();
             await window.muon.launcher.setSettings({
+              cefUpdateMode: null,
               cefVersionPolicy: null,
               catalogRefreshIntervalSeconds: null,
             });
@@ -2543,6 +2550,8 @@ describeMuonPluginBridge("muon plugin bridge - runtime APIs", () => {
             await window.muon.launcher.triggerUpdate();
             return {
               keys: Object.keys(window.muon.launcher).sort(),
+              phase: update.phase,
+              notifications,
               initial,
               updated,
               reverted,
@@ -2551,18 +2560,33 @@ describeMuonPluginBridge("muon plugin bridge - runtime APIs", () => {
           })()`);
 
           expect(values).toEqual({
-            keys: ["getSettings", "setSettings", "triggerUpdate"],
+            keys: [
+              "cancelCefUpdate",
+              "checkCefUpdate",
+              "getCefUpdateState",
+              "getSettings",
+              "prepareCefUpdate",
+              "scheduleCefUpdate",
+              "setSettings",
+              "triggerUpdate",
+              "watchCefUpdate",
+            ],
+            phase: "unsupported",
+            notifications: ["unsupported"],
             initial: {
+              cefUpdateMode: "auto",
               cefVersionPolicy: "tested",
               cefExactVersion: "",
               catalogRefreshIntervalSeconds: 604800,
             },
             updated: {
+              cefUpdateMode: "manual",
               cefVersionPolicy: "compat-latest",
               cefExactVersion: "",
               catalogRefreshIntervalSeconds: 123,
             },
             reverted: {
+              cefUpdateMode: "auto",
               cefVersionPolicy: "tested",
               cefExactVersion: "",
               catalogRefreshIntervalSeconds: 604800,
@@ -2607,6 +2631,7 @@ describeMuonPluginBridge("muon plugin bridge - runtime APIs", () => {
             keys: Object.keys(window.muon.launcher).sort(),
             policy: settings.cefVersionPolicy,
             setSettingsType: typeof window.muon.launcher.setSettings,
+            prepareType: typeof window.muon.launcher.__prepareCefUpdate,
             internalType: typeof window.muon.launcher.__getSettings,
           };
         })()`),
@@ -2614,6 +2639,7 @@ describeMuonPluginBridge("muon plugin bridge - runtime APIs", () => {
         keys: ["getSettings"],
         policy: "tested",
         setSettingsType: "undefined",
+        prepareType: "undefined",
         internalType: "function",
       });
     } catch (error) {

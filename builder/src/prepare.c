@@ -77,6 +77,9 @@ typedef struct {
   unsigned long long node_last_catalog_update_unix;
   int update_requested;
   unsigned long long update_requested_at_unix;
+  unsigned long long refresh_id;
+  int node_refreshed;
+  int cef_refreshed;
   int write_launcher_config;
   int force;
   int quiet;
@@ -643,6 +646,9 @@ static int apply_launcher_config(PrepareOptions *options,
       config->node_last_catalog_update_unix;
   options->update_requested = config->update_requested;
   options->update_requested_at_unix = config->update_requested_at_unix;
+  options->refresh_id = config->refresh_id;
+  options->node_refreshed = config->node_refreshed;
+  options->cef_refreshed = config->cef_refreshed;
   return 0;
 }
 
@@ -733,6 +739,9 @@ static int save_launcher_config_to_directory(const PrepareOptions *options,
       options->node_last_catalog_update_unix;
   config.update_requested = options->update_requested;
   config.update_requested_at_unix = options->update_requested_at_unix;
+  config.refresh_id = options->refresh_id;
+  config.node_refreshed = options->node_refreshed;
+  config.cef_refreshed = options->cef_refreshed;
   if (config.cef_version_policy == NULL || config.cef_exact_version == NULL) {
     muon_launcher_config_free(&config);
     return -1;
@@ -1034,7 +1043,14 @@ static int prepare_runtime_archive_inputs(
       node_task->result != 0) {
     return -1;
   }
-  if (!options->deployed)
+  if (options->deployed && options->update_requested) {
+    if (!node_required || node_task->catalog.updated) options->node_refreshed = 1;
+    if (options->node_refreshed && options->cef_refreshed) {
+      options->update_requested = 0;
+      options->refresh_id = options->update_requested_at_unix = 0;
+      options->node_refreshed = options->cef_refreshed = 0;
+    }
+  } else if (!options->deployed)
     clear_catalog_update_request_if_satisfied(
         options, &cef_catalog, &node_task->catalog);
   return 0;
@@ -2111,7 +2127,7 @@ static int parse_buildtime_arguments(int argc, char **argv, int start_index,
              : 0;
 }
 
-static int is_deployed_launcher(void) {
+int muon_launcher_is_deployed(void) {
   char *id = NULL;
   int deployed = !muon_launcher_get_embedded_app_id(&id) && id && *id;
   free(id);
@@ -2130,7 +2146,7 @@ int muon_prepare_in_place_with_progress(
   PrepareRuntimeTransaction transaction = {0};
   char *cef_path = NULL;
   int exit_code = 1;
-  options.deployed = !force && is_deployed_launcher();
+  options.deployed = !force && muon_launcher_is_deployed();
   options.muon_path = muon_duplicate_path_string(muon_path);
   options.target =
       target == NULL || target[0] == '\0'
@@ -2243,7 +2259,7 @@ static int prepare_staged(
   int exit_code = 1;
   options.muon_path = muon_duplicate_path_string(muon_path);
   options.stage_dir = muon_duplicate_path_string(stage_dir);
-  options.deployed = !system_stage && !force && is_deployed_launcher();
+  options.deployed = !system_stage && !force && muon_launcher_is_deployed();
   options.system_stage = system_stage;
   options.target =
       target == NULL || target[0] == '\0'

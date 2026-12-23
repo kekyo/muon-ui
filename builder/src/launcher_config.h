@@ -32,6 +32,10 @@ typedef struct {
   int update_requested;
   /** Catalog update request Unix timestamp. */
   unsigned long long update_requested_at_unix;
+  /** One durable request may cover both the Node.js and CEF catalogs. */
+  unsigned long long refresh_id;
+  int node_refreshed;
+  int cef_refreshed;
 } MuonLauncherConfig;
 
 void muon_launcher_config_init_defaults(MuonLauncherConfig *config);

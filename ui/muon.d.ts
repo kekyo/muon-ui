@@ -950,8 +950,55 @@ declare global {
   type MuonCefVersionPolicy =
     "tested" | "same-major-latest" | "compat-latest" | "exact";
 
-  /** Launcher settings used on the next muon-launcher startup. */
+  /** Automatic CEF operations allowed after the first browser opens. */
+  type MuonCefUpdateMode = "auto" | "prepare-only" | "check-only" | "manual";
+
+  /** A specific catalog entry. Its API compatibility is checked during preparation. */
+  interface MuonCefUpdateCandidate {
+    /** Opaque identity for the displayed candidate and effective settings. */
+    readonly id: string;
+    /** Full CEF version in the catalog. */
+    readonly version: string;
+    /** Size of the compressed download. */
+    readonly sizeBytes: number;
+  }
+
+  /** Snapshot of the launcher-managed update for this application. */
+  interface MuonCefUpdateState {
+    /** Effective level of automation. */
+    readonly mode: MuonCefUpdateMode;
+    /** CEF loaded by the running browser process. */
+    readonly currentVersion: string;
+    /** Only a scheduled candidate is tried at the next eligible launch. */
+    readonly phase:
+      | "idle" | "pinned" | "checking" | "up-to-date" | "available"
+      | "downloading" | "verifying" | "extracting" | "ready" | "scheduled"
+      | "failed" | "cancelled" | "unsupported";
+    /** Candidate under consideration, when present. */
+    readonly candidate?: MuonCefUpdateCandidate;
+    /** Opaque ID of the cancellable operation. */
+    readonly operationId?: string;
+    /** Download progress in bytes. */
+    readonly receivedBytes?: number;
+    /** Download length, when known. */
+    readonly totalBytes?: number;
+    /** Reason a scheduled activation has been deferred. */
+    readonly blockedReason?: "in-use";
+    /** Reason the last operation failed. */
+    readonly error?: "network" | "catalog" | "integrity" | "disk-full" | "extraction" | "incompatible" | "worker";
+    /** Result of the most recent activation attempt, retained across checks. */
+    readonly lastActivation?: {
+      readonly status: "applied" | "rolled-back" | "failed";
+      readonly candidateId: string;
+      readonly version: string;
+      readonly error?: string;
+    };
+  }
+
+  /** Launcher settings for the current installation. */
   interface MuonLauncherSettings {
+    /** Effective CEF automation level. Defaults to auto. */
+    readonly cefUpdateMode?: MuonCefUpdateMode;
     /**
      * CEF version selection policy.
      *
@@ -974,6 +1021,8 @@ declare global {
 
   /** Partial launcher settings update. */
   interface MuonLauncherSettingsPatch {
+    /** Set null to inherit the packaged update mode. */
+    readonly cefUpdateMode?: MuonCefUpdateMode | null;
     /**
      * CEF version selection policy.
      *
@@ -999,6 +1048,20 @@ declare global {
 
   /** Launcher update controls exposed by muon. */
   interface MuonLauncherApi {
+    /** Read the current snapshot without checking the network. */
+    readonly getCefUpdateState: () => Promise<MuonCefUpdateState>;
+    /** Observe current and changed snapshots until close or page disposal. */
+    readonly watchCefUpdate: (
+      listener: (state: MuonCefUpdateState) => void,
+    ) => Promise<{ readonly close: () => Promise<void> }>;
+    /** Check now. Automatic preparation still follows the effective mode. */
+    readonly checkCefUpdate: () => Promise<MuonCefUpdateState>;
+    /** Download, verify and extract the identified candidate in the background. */
+    readonly prepareCefUpdate: (candidateId: string) => Promise<MuonCefUpdateState>;
+    /** Reserve the identified ready candidate without restarting. Stale or duplicate requests return false. */
+    readonly scheduleCefUpdate: (candidateId: string) => Promise<boolean>;
+    /** Cancel an active check or preparation, leaving existing reservations intact. */
+    readonly cancelCefUpdate: (operationId: string) => Promise<boolean>;
     /**
      * Return launcher settings used by the next muon-launcher startup.
      *

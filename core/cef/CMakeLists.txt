@@ -890,6 +890,7 @@ set(APP_SOURCES
   src/network/muon_network_request_handler.cpp
   src/plugins/builtin/muon_builtin.cpp
   src/plugins/builtin/muon_builtin_launcher.cpp
+  src/plugins/builtin/muon_update_channel.cpp
   src/plugins/builtin/muon_builtin_environment_helpers.cpp
   src/plugins/builtin/muon_builtin_environments.cpp
   src/plugins/builtin/muon_builtin_notifications.cpp
@@ -1298,7 +1299,7 @@ else()
     OUTPUT "${MUON_SERVICE_RENDERER_DIR}/muon_service_renderer_generated.h"
     COMMAND npm run build:service-renderer --workspace muon-core
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../.."
-    DEPENDS renderer/services.ts service-renderer.vite.config.ts
+    DEPENDS renderer/services.ts renderer/launcher.ts service-renderer.vite.config.ts
       ../common/renderer/services.ts ../common/build-service-renderer.mts
       ../../sdk/src/service-connection.ts ../../sdk/src/service-interface.ts
       ../../sdk/src/service-values.ts

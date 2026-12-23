@@ -12,6 +12,7 @@
 /** One private connection and one runtime lease per browser lifetime. */
 typedef struct MuonUpdate MuonUpdate;
 char *muon_default_cache_dir(void);
+int muon_launcher_is_deployed(void);
 int muon_update_reference(MuonCefReference *reference);
 int muon_update_record_files(const char *destination, const char *release,
                              const char *resources, const char *version);

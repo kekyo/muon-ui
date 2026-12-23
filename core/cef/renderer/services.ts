@@ -8,6 +8,10 @@ import {
   type MuonServiceOperation,
 } from '../../common/renderer/services.ts';
 export { createMuonServicesApi };
+export {
+  createMuonLauncherApi,
+  installMuonCefLauncherApi,
+} from './launcher.ts';
 
 /**
  * Installs public service operations over CEF native transport metadata.

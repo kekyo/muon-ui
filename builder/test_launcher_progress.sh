@@ -132,6 +132,7 @@ cat >"${LAUNCHER_STATE_HARNESS}" <<'HARNESS_EOF'
 #undef main
 #undef wmain
 
+int muon_launcher_is_deployed(void) { return 0; }
 MuonUpdate *muon_update_open(const char *runtime, const char *cache,
                              const char *app, int portable) {
   (void)runtime; (void)cache; (void)app; (void)portable;

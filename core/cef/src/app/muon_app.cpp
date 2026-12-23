@@ -694,6 +694,7 @@ void MuonApp::OnContextInitialized() {
     return;
   }
   std::vector<MuonPluginRuntimeLoadEntry> plugins;
+  std::shared_ptr<MuonPluginPolicy> launcher_policy;
   for (const auto& plugin_config : config_.plugin.plugins) {
     std::shared_ptr<MuonPluginPolicy> plugin_policy;
     if (!CreateMuonPluginPolicy(plugin_config.allow, &plugin_policy,
@@ -707,6 +708,7 @@ void MuonApp::OnContextInitialized() {
       CefQuitMessageLoop();
       return;
     }
+    if (plugin_config.name == "internal") launcher_policy = plugin_policy;
     MuonPluginRuntimeLoadEntry plugin;
     plugin.plugin = plugin_config.name;
     plugin.has_expected_signature = plugin_config.has_signature;
@@ -722,7 +724,8 @@ void MuonApp::OnContextInitialized() {
     plugins.push_back(std::move(plugin));
   }
 
-  InitializeMuonBuiltinLauncher(config_.default_version_policy);
+  InitializeMuonBuiltinLauncher(config_.default_version_policy, config_.cef_update_mode,
+                                std::move(launcher_policy), plugin_capability_policies_);
   InitializeMuonBuiltinEnvironments(config_.config);
   InitializeMuonBuiltinNotifications(config_);
   InitializeMuonBuiltinServices(config_, config_paths_);

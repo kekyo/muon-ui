@@ -2194,6 +2194,8 @@ lastCatalogUpdateUnix=0
     "concurrent",
     "interrupted",
     "retain",
+    "settings",
+    "trigger",
   ])(
     "prepares and activates only authorized CEF updates offline in %s mode",
     async (scenario) => {
@@ -2301,6 +2303,32 @@ run().catch(e => {console.error(e); process.exitCode=1; socket.destroy()});
         );
       const current = async () =>
         await readFile(join(runtime, "libcef.so"), "utf8");
+      if (scenario === "settings") {
+        const denied = 'settings 0 {"cefUpdateMode":"auto"}';
+        const allowed =
+          'settings 7 {"cefUpdateMode":"check-only","catalogRefreshIntervalSeconds":0}';
+        expect(await run(denied, allowed)).toEqual([null, true]);
+        expect((await run("get"))[0]).toMatchObject({
+          phase: "idle",
+          mode: "check-only",
+        });
+        expect(await run('settings 0 {"cefUpdateMode":null}', "get")).toEqual([
+          true,
+          expect.objectContaining({ mode: "manual" }),
+        ]);
+        return;
+      }
+      if (scenario === "trigger") {
+        const file = join(runtime, "muon-launcher.ini");
+        expect(await run("trigger")).toEqual([true]);
+        expect(await readFile(file, "utf8")).toContain("requested=true");
+        expect((await run("await available"))[0].mode).toBe("manual");
+        expect(await readFile(file, "utf8")).toContain("requested=false");
+        await expect(
+          access(join(fixture.cacheDir, "artifacts/cef", next.fileName)),
+        ).rejects.toThrow();
+        return;
+      }
       if (mode === "manual") {
         expect((await run("get"))[0]).toMatchObject({ phase: "idle", mode });
         await expect(

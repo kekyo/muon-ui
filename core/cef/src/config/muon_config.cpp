@@ -2904,6 +2904,14 @@ static bool ReadLauncherConfig(yyjson_val* root,
     }
   }
 
+  if (const auto mode = yyjson_obj_get(launcher, "cefUpdateMode")) {
+    if (!yyjson_equals_str(mode, "auto") && !yyjson_equals_str(mode, "manual") &&
+        !yyjson_equals_str(mode, "prepare-only") && !yyjson_equals_str(mode, "check-only")) {
+      *error_message = "Invalid muon.json launcher.cefUpdateMode";
+      return false;
+    }
+    config->cef_update_mode = yyjson_get_str(mode);
+  }
   const auto value =
       yyjson_obj_get(launcher, kMuonConfigDefaultVersionPolicyKey);
   if (value == nullptr) {

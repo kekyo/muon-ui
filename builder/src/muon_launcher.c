@@ -1478,7 +1478,7 @@ static int run_launcher(int argc, char **argv) {
   do {
     muon_update_close(update);
     update = NULL;
-    if (!install.is_system_setuid) {
+    if (!install.is_system_setuid && muon_launcher_is_deployed()) {
       update = muon_update_open(runtime_dir, cache_dir, app_id, install.is_portable);
       if (!update) {
         fprintf(stderr, "muon-launcher: failed to initialize CEF update state.\n");

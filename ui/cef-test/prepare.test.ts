@@ -230,6 +230,8 @@ const createFakeCefArchive = async (
   await mkdir(join(entry, "include"), { recursive: true });
   await mkdir(join(entry, "cmake"), { recursive: true });
   await mkdir(join(entry, "libcef_dll_wrapper"), { recursive: true });
+  await writeFile(join(entry, "LICENSE.txt"), "CEF license\n");
+  await writeFile(join(entry, "CREDITS.html"), "CEF credits\n");
   await writeFile(
     join(entry, "Release", "libcef.so"),
     options.libcefContent ?? "cef library\n",
@@ -2071,6 +2073,112 @@ lastCatalogUpdateUnix=0
       readFile(join(result.stagePath ?? "", "libcef.so"), "utf8"),
     ).resolves.toBe("cef library\n");
   });
+
+  it.each(["linux-amd64", "windows-amd64"])(
+    "bundles a pinned %s archive without consulting the catalog",
+    async (target) => {
+      const fixture = await createPrepareFixture();
+      const archive = getEmbeddedCefArchive();
+      const ref = join(fixture.projectPath, "cef-reference.json");
+      const output = join(fixture.muonPath, "cef-bundle");
+      const reference = {
+        target,
+        version: "fake-cef",
+        apiVersion: 14700,
+        apiHash:
+          target === "linux-amd64" ? "fake-api-hash" : "windows-fake-api-hash",
+        artifact: {
+          fileName: archive.fileName,
+          url: archive.archivePath,
+          size: archive.size,
+          sha1: archive.sha1,
+          sha256: createHash("sha256")
+            .update(await readFile(archive.archivePath))
+            .digest("hex"),
+        },
+      };
+      await writeFile(ref, JSON.stringify(reference));
+      const bundle = async () =>
+        await execFileAsync(
+          prepareExecutablePath,
+          [
+            "bundle-cef",
+            "--target",
+            target,
+            "--reference",
+            ref,
+            "--output-dir",
+            output,
+            "--cache-dir",
+            fixture.cacheDir,
+            "--json",
+          ],
+          { env: { ...process.env, MUON_CEF_CATALOG_URL: "/missing-catalog" } },
+        );
+      const { stdout } = await bundle();
+      const path = join(output, "cef.tar.gz");
+      const payload = await readFile(path);
+      const descriptor = JSON.parse(stdout);
+      expect(descriptor).toEqual({
+        target,
+        version: "fake-cef",
+        size: payload.length,
+        sha256: createHash("sha256").update(payload).digest("hex"),
+      });
+      const files = (await execFileAsync("tar", ["-tzf", path])).stdout;
+      expect(files).toContain("/Release/libcef.so");
+      expect(files).toContain("/LICENSE.txt");
+      expect(files).not.toContain("/include/");
+      await writeFile(ref, JSON.stringify({ ...reference, apiHash: "wrong" }));
+      await expect(bundle()).rejects.toThrow();
+      await writeFile(
+        ref,
+        JSON.stringify({
+          ...reference,
+          artifact: { ...reference.artifact, sha256: "0".repeat(64) },
+        }),
+      );
+      await expect(bundle()).rejects.toThrow(/SHA-256/);
+      if (target !== "linux-amd64") return;
+
+      const appId = "scope.offline";
+      const launcher = await writeEmbeddedLauncher(fixture, {
+        launcher: {
+          appId,
+          defaultVersionPolicy: "compat-latest",
+          cefBundle: descriptor,
+        },
+      });
+      const stateHome = await createTemporaryDirectory("muon-offline-");
+      const runtime = getLinuxPortableStateRuntimePath(stateHome, appId);
+      await writeFile(
+        join(fixture.muonPath, "muon-core"),
+        "#!/bin/sh\ncat libcef.so\n",
+      );
+      await chmod(join(fixture.muonPath, "muon-core"), 0o755);
+      const start = async () =>
+        await execFileAsync(launcher, [], {
+          env: {
+            ...process.env,
+            MUON_CACHE_DIR: join(stateHome, "cache"),
+            MUON_CEF_CATALOG_URL: "/missing-catalog",
+            DISPLAY: "",
+            XDG_STATE_HOME: stateHome,
+          },
+        });
+      expect((await start()).stdout).toBe("cef library\n");
+      await expect(
+        access(join(stateHome, "cache/artifacts/cef", archive.fileName)),
+      ).rejects.toThrow();
+      await expect(access(join(runtime, "cef-bundle"))).rejects.toThrow();
+      expect(
+        await readFile(join(runtime, "cef-licenses/LICENSE.txt"), "utf8"),
+      ).toBe("CEF license\n");
+      await rm(runtime, { recursive: true });
+      await writeFile(path, Buffer.alloc(payload.length));
+      await expect(start()).rejects.toThrow(/CEF bundle/);
+    },
+  );
 
   it("selects the latest same-major CEF artifact with a matching API hash", async () => {
     const latestSameMajor = await createFakeCefArchive(

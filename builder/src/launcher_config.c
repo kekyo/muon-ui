@@ -608,15 +608,12 @@ int muon_launcher_get_embedded_app_id(char **app_id) {
   return 0;
 }
 
-int muon_launcher_get_embedded_notification_clsid(char **clsid) {
-  if (clsid == NULL) return -1;
-  *clsid = NULL;
+static int find_config_value(const char *const keys[], size_t depth_count,
+                             MuonLauncherTlvReader *out) {
   if (embedded_slot_is_empty()) return 0;
   MuonLauncherTlvReader reader = {
       kMuonLauncherEmbeddedConfigSlot, MUON_LAUNCHER_EMBEDDED_CONFIG_SLOT_SIZE, 0};
-  static const char *const keys[] = {
-      "launcher", "notificationRegistration", "activatorClsid"};
-  for (size_t depth = 0; depth < sizeof(keys) / sizeof(keys[0]); depth += 1) {
+  for (size_t depth = 0; depth < depth_count; depth += 1) {
     size_t count = 0;
     if (tlv_read_object_value_count(&reader, &count) != 0) return -1;
     int found = 0;
@@ -632,6 +629,53 @@ int muon_launcher_get_embedded_notification_clsid(char **clsid) {
     }
     if (!found) return 0;
   }
+  *out = reader;
+  return 1;
+}
+
+int muon_launcher_get_embedded_string(const char *key, char **value) {
+  const char *keys[] = {"launcher", key};
+  MuonLauncherTlvReader reader;
+  *value = NULL;
+  int found = find_config_value(keys, 2, &reader);
+  return found == 1 ? tlv_read_string_value(&reader, value) : found;
+}
+
+int muon_launcher_cef_bundle(const char *target, const char *version,
+                             char digest[65], unsigned long long *size) {
+  const char *keys[] = {"launcher", "cefBundle", NULL};
+  MuonLauncherTlvReader reader;
+  *digest = '\0';
+  *size = 0;
+  int found = find_config_value(keys, 2, &reader);
+  if (found != 1) return found;
+  const char *fields[] = {"target", "version", "sha256"};
+  const char *expected[] = {target, version, NULL};
+  for (size_t i = 0; i < 3; ++i) {
+    keys[2] = fields[i];
+    char *value = NULL;
+    if (find_config_value(keys, 3, &reader) != 1 ||
+        tlv_read_string_value(&reader, &value)) return -1;
+    int ok = expected[i] ? strcmp(expected[i], value) == 0
+                         : strlen(value) == 64 && strspn(value, "0123456789abcdef") == 64;
+    if (ok && !expected[i]) memcpy(digest, value, 65);
+    free(value);
+    if (!ok) return -1;
+  }
+  keys[2] = "size";
+  return find_config_value(keys, 3, &reader) == 1 && reader.offset < reader.size &&
+         reader.bytes[reader.offset++] == 3 && !tlv_read_var_uint(&reader, size) &&
+         *size > 0 ? 0 : -1;
+}
+
+int muon_launcher_get_embedded_notification_clsid(char **clsid) {
+  if (clsid == NULL) return -1;
+  *clsid = NULL;
+  static const char *const keys[] = {
+      "launcher", "notificationRegistration", "activatorClsid"};
+  MuonLauncherTlvReader reader;
+  int found = find_config_value(keys, 3, &reader);
+  if (found != 1) return found;
   if (tlv_read_string_value(&reader, clsid) != 0) return -1;
   if ((*clsid)[0] == '\0') {
     free(*clsid);

@@ -1402,6 +1402,8 @@ export const packDesktopMuonApp = async (
   }
   if (options.quickjsBytecode !== undefined)
     buildOptions.quickjsBytecode = options.quickjsBytecode;
+  if (options.includeCef !== undefined)
+    buildOptions.includeCef = options.includeCef;
   if (options.packageDirectory !== undefined) {
     buildOptions.packageDirectory = options.packageDirectory;
   }

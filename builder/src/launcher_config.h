@@ -61,6 +61,20 @@ int muon_launcher_get_embedded_default_version_policy(char **policy);
  */
 int muon_launcher_get_embedded_app_id(char **app_id);
 
+/** Read a string from launcher, leaving *value NULL if absent. Caller frees it. */
+int muon_launcher_get_embedded_string(const char *key, char **value);
+
+/**
+ * Validate the optional embedded CEF bundle identity for this launcher.
+ * @param target Public target name.
+ * @param version Expected tested version.
+ * @param digest Output buffer of 65 bytes, empty if bundling is disabled.
+ * @param size Output archive size in bytes.
+ * @return Zero for valid or absent metadata, negative for invalid metadata.
+ */
+int muon_launcher_cef_bundle(const char *target, const char *version,
+                             char digest[65], unsigned long long *size);
+
 /**
  * Reads launcher.notificationRegistration.activatorClsid for maintenance.
  * @param clsid Receives a heap-allocated string, or NULL when absent. Free it

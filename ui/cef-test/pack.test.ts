@@ -790,6 +790,51 @@ describe("muon pack", () => {
     ).rejects.toThrow("Install file and coreutils");
   });
 
+  it("embeds the same optional CEF bundle in normal and portable builds", async () => {
+    const root = await createTemporaryDirectory("muon-pack-cef-");
+    const packageDirectory = await createFakeMuonPackageDist(root, [
+      "linux-amd64",
+    ]);
+    await writeViteProject(root, packageDirectory, ["linux-amd64"]);
+    const builder = join(root, "builder.mjs");
+    await writeFile(
+      join(packageDirectory, "native/linux-amd64/cef-reference.json"),
+      "{}",
+    );
+    await writeExecutable(
+      builder,
+      `#!/usr/bin/env node
+import {mkdirSync,writeFileSync} from "node:fs";
+if (process.argv[2] !== "bundle-cef") process.exit(1);
+const dir=process.argv[process.argv.indexOf("--output-dir")+1];
+mkdirSync(dir,{recursive:true});
+writeFileSync(dir+"/cef.tar.gz","compressed");
+console.log(JSON.stringify({target:"linux-amd64",version:"test",size:10,sha256:"1".repeat(64)}));
+`,
+    );
+    const options = {
+      root,
+      environment: { ...process.env, MUON_BUILDER_PATH: builder },
+    };
+    const result = await packMuonApp({
+      ...options,
+      types: ["tar.gz"],
+      includeCef: true,
+    });
+    const name = "linux-amd64/cef-bundle/cef.tar.gz";
+    expect(
+      await readTarGzTextEntry(
+        result.artifacts[0]!.path,
+        "packed-sample/" + name,
+      ),
+    ).toBe("compressed");
+    expect(await readFile(join(root, "dist-muon", name), "utf8")).toBe(
+      "compressed",
+    );
+    await packMuonApp({ ...options, types: ["tar.gz"], includeCef: false });
+    expect(await exists(join(root, "dist-muon", name))).toBe(false);
+  });
+
   it("builds Vite output once and packages the configured Linux target as a tar.gz archive", async () => {
     const root = await createTemporaryDirectory("muon-pack-tar-gz-");
     const packageDirectory = await createFakeMuonPackageDist(root, [

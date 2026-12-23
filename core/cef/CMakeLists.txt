@@ -32,6 +32,8 @@ set(MUON_CEF_PACKAGE_URL "" CACHE STRING
   "CEF binary package URL used to generate muon runtime metadata.")
 set(MUON_CEF_SHA1 "" CACHE STRING
   "CEF binary package SHA1 used to generate muon runtime metadata.")
+set(MUON_CEF_SHA256 "" CACHE STRING
+  "Digest of the tested CEF archive for application bundling.")
 set(MUON_CEF_SIZE "0" CACHE STRING
   "CEF binary package size used to generate muon runtime metadata.")
 set(MUON_TARGET_NAME "" CACHE STRING
@@ -1223,6 +1225,10 @@ configure_file(
   "${MUON_RUNTIME_INFO_HEADER_PATH}"
   @ONLY
   )
+configure_file(
+  "${CMAKE_CURRENT_SOURCE_DIR}/cmake/cef-reference.json.in"
+  "${MUON_GENERATED_INCLUDE_DIR}/cef-reference.json"
+  @ONLY)
 list(APPEND APP_HEADERS
   "${MUON_DEFAULT_TITLE_BAR_ICON_HEADER_PATH}"
   "${MUON_CORE_VERSION_HEADER_PATH}"

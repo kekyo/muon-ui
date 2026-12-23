@@ -53,6 +53,8 @@ typedef struct {
 typedef struct {
   char *muon_path;
   char *cef_path;
+  char bundle_digest[SHA256_DIGEST_STRING_LENGTH];
+  unsigned long long bundle_size;
   char *stage_dir;
   const MuonSystemStage *system_stage;
   char *output_dir;
@@ -469,9 +471,20 @@ static char *sanitize_key(const char *value) {
 }
 
 static int extract_archive(
-    const char *archive_path, const char *destination, size_t *file_count,
+    const PrepareOptions *options, const char *archive_path,
+    const char *destination, size_t *file_count,
     MuonPrepareProgressCallback progress_callback, void *progress_user_data,
     char *sandbox_sha256) {
+  if (*options->bundle_digest) {
+    char digest[SHA256_DIGEST_STRING_LENGTH];
+    unsigned long long size;
+    if (muon_get_file_size(archive_path, &size) || size != options->bundle_size ||
+        muon_sha256_file_hex(archive_path, digest) ||
+        strcmp(digest, options->bundle_digest)) {
+      muon_print_error("Missing or damaged CEF bundle: %s\n", archive_path);
+      return -1;
+    }
+  }
   if (muon_ensure_directory(destination) != 0) {
     return -1;
   }
@@ -874,6 +887,17 @@ static void *run_node_prepare_thread(void *argument) {
 static int prepare_cef_archive_input(
     PrepareOptions *options, const MuonRuntimeInfo *runtime_info,
     int cef_is_archive, char **cef_path, CatalogRefreshOutcome *catalog) {
+  if (cef_is_archive && !*cef_path && !options->force) {
+    if (muon_launcher_cef_bundle(runtime_info->target, runtime_info->cef_reference_version,
+                                 options->bundle_digest, &options->bundle_size)) {
+      muon_print_error("Invalid embedded CEF bundle metadata.\n");
+      return -1;
+    }
+    if (*options->bundle_digest) {
+      *cef_path = muon_path_join3(options->muon_path, "cef-bundle", "cef.tar.gz");
+      return *cef_path ? 0 : -1;
+    }
+  }
   const int catalog_required =
       strcmp(options->cef_version_policy, "exact") == 0;
   catalog->applicable =
@@ -1128,6 +1152,8 @@ static int staging_root_entry_is_generated_runtime_state(const char *name) {
     return 1;
   }
   static const char *const generated_entries[] = {
+      "cef-bundle",
+      "cef-update",
       ".muon-ready.json",
       ".muon-runtime-ready.json",
       ".muon-cef-ready.json",
@@ -1485,10 +1511,13 @@ static int prepare_staging_locked(
   char cef_fingerprint[SHA256_DIGEST_STRING_LENGTH];
   if (fingerprint_staging_muon_source(options->muon_path, muon_fingerprint) !=
           0 ||
-      fingerprint_staging_cef_source(cef_path, cef_is_archive,
-                                     cef_fingerprint) != 0) {
+      (!*options->bundle_digest &&
+       fingerprint_staging_cef_source(cef_path, cef_is_archive,
+                                      cef_fingerprint) != 0)) {
     return -1;
   }
+  if (*options->bundle_digest)
+    memcpy(cef_fingerprint, options->bundle_digest, sizeof(cef_fingerprint));
   const char *node_fingerprint =
       node_archive_path == NULL ? kEmptyFingerprint : node_artifact->sha256;
   if (node_fingerprint == NULL) {
@@ -1552,7 +1581,7 @@ static int prepare_staging_locked(
                    (unsigned long long)muon_file_count);
   char sandbox_sha256[SHA256_DIGEST_STRING_LENGTH] = {0};
   if ((cef_is_archive
-           ? extract_archive(cef_path, temporary_directory, &cef_file_count,
+           ? extract_archive(options, cef_path, temporary_directory, &cef_file_count,
                              get_prepare_progress_callback(options),
                              get_prepare_progress_user_data(options),
                              system_stage ? sandbox_sha256 : NULL)
@@ -1633,7 +1662,9 @@ static int prepare_runtime_in_place_locked(
     const char *cef_path, int cef_is_archive, const char *node_archive_path,
     const MuonNodeArtifact *node_artifact, PrepareResult *result) {
   char cef_fingerprint[SHA256_DIGEST_STRING_LENGTH];
-  if ((cef_is_archive
+  if (*options->bundle_digest)
+    memcpy(cef_fingerprint, options->bundle_digest, sizeof(cef_fingerprint));
+  else if ((cef_is_archive
            ? muon_fingerprint_path_recursive(cef_path, "", cef_fingerprint)
            : fingerprint_cef_source(cef_path, cef_fingerprint)) != 0) {
     return -1;
@@ -1671,7 +1702,7 @@ static int prepare_runtime_in_place_locked(
   prepare_report_progress(options, MUON_PREPARE_PROGRESS_PHASE_INSTALLING,
                           "Installing CEF runtime...", 0, 0, 0);
   if ((cef_is_archive
-           ? extract_archive(cef_path, options->muon_path, &cef_file_count,
+           ? extract_archive(options, cef_path, options->muon_path, &cef_file_count,
                              get_prepare_progress_callback(options),
                              get_prepare_progress_user_data(options), NULL)
            : copy_cef_source(cef_path, options->muon_path,
@@ -1900,6 +1931,8 @@ static void print_usage(void) {
       "[--stage-dir <path>] [--target <target>] [--cache-dir <path>] "
       "[--node-runtime-requirement <json>] "
       "[--force] [--quiet|-q] [--json]\n"
+      "       muon-builder bundle-cef --reference <json> --target <target> "
+      "--output-dir <path> [--cache-dir <path>] --json\n"
       "       muon-builder buildtime --version <cefVersion> --target <target> "
       "--output-dir <path> [--cache-dir <path>] [--force] [--quiet|-q] "
       "[--json]\n"
@@ -2392,6 +2425,110 @@ cleanup_artifact:
   return exit_code;
 }
 
+// Use the target's reference, even when this builder runs on another OS.
+static int run_bundle_cef_command(int argc, char **argv) {
+  const char *input = NULL, *target = NULL, *output = NULL, *cache = NULL;
+  for (int i = 2; i < argc; ++i) {
+    if (!strcmp(argv[i], "--json") || !strcmp(argv[i], "--quiet")) continue;
+    if (i + 1 >= argc) return 1;
+    const char *key = argv[i++];
+    if (!strcmp(key, "--reference")) input = argv[i];
+    else if (!strcmp(key, "--target")) target = argv[i];
+    else if (!strcmp(key, "--output-dir")) output = argv[i];
+    else if (!strcmp(key, "--cache-dir")) cache = argv[i];
+    else return 1;
+  }
+  const char *platform = muon_cef_target_from_public_target(target);
+  if (!platform || !input || !output) {
+    print_usage();
+    return 1;
+  }
+  yyjson_doc *doc = muon_json_read_file(input);
+  if (!doc) return 1;
+  yyjson_val *root = yyjson_doc_get_root(doc);
+  yyjson_val *file = yyjson_obj_get(root, "artifact");
+  const char *source_hash = yyjson_get_str(yyjson_obj_get(file, "sha256"));
+  MuonCefReference ref = {0};
+  ref.version = yyjson_get_str(yyjson_obj_get(root, "version"));
+  ref.distribution = "minimal";
+  ref.target = platform;
+  ref.api_hash = yyjson_get_str(yyjson_obj_get(root, "apiHash"));
+  ref.artifact_file_name = yyjson_get_str(yyjson_obj_get(file, "fileName"));
+  ref.artifact_url = yyjson_get_str(yyjson_obj_get(file, "url"));
+  ref.artifact_sha1 = yyjson_get_str(yyjson_obj_get(file, "sha1"));
+  char *default_cache = cache ? NULL : default_cache_dir();
+  if (!cache) cache = default_cache;
+  int result = 1, locked = 0;
+  char *archive = NULL, *directory = NULL, *compressed = NULL, *marker = NULL;
+  char *lock = NULL, *header = NULL, *bundle = NULL, *temp = NULL;
+  char hash[SHA256_DIGEST_STRING_LENGTH];
+  MuonCefArtifact artifact = {0};
+  unsigned long long size = 0;
+  if (!cache || !ref.version || !ref.api_hash || !ref.artifact_file_name ||
+      !ref.artifact_url || !ref.artifact_sha1 || !source_hash ||
+      !yyjson_equals_str(yyjson_obj_get(root, "target"), target) ||
+      strpbrk(ref.artifact_file_name, "/\\:") || ref.artifact_file_name[0] == '.' ||
+      muon_json_get_int(root, "apiVersion", &ref.api_version) ||
+      muon_json_get_uint64(file, "size", &ref.artifact_size) ||
+      !ref.artifact_size || !ref.api_version || !*ref.api_hash) {
+    muon_print_error("Invalid CEF reference for %s: %s\n", target, input);
+    goto done;
+  }
+  if (muon_prepare_ensure_cef_archive_cache_for_policy(
+          cache, &ref, "tested", NULL, 0, &artifact, &archive) != 0) goto done;
+  if (muon_sha256_file_hex(archive, hash) || strcmp(source_hash, hash)) {
+    muon_print_error("CEF reference SHA-256 mismatch for %s\n", target);
+    goto done;
+  }
+  // Include the complete target contract, including its expected API hash.
+  char key[SHA256_DIGEST_STRING_LENGTH];
+  if (muon_sha256_file_hex(input, key)) goto done;
+  directory = muon_path_join3(cache, "cef-bundles-v1", key);
+  if (!directory || muon_ensure_directory(directory)) goto done;
+  compressed = muon_path_join(directory, "cef.tar.gz");
+  marker = muon_path_join(directory, "sha256");
+  lock = muon_path_join(directory, "lock");
+  bundle = muon_path_join(output, "cef.tar.gz");
+  if (!compressed || !marker || !bundle || !lock || muon_acquire_lock(lock)) goto done;
+  locked = 1;
+  if (!muon_path_exists(compressed) || !muon_path_exists(marker) ||
+      muon_sha256_file_hex(compressed, hash) || !muon_ready_file_matches(marker, hash)) {
+    temp = muon_create_temporary_path(directory, "bundle");
+    if (!temp || muon_repack_cef(archive, temp, &header) ||
+        !muon_cef_header_matches(header, &ref) ||
+        muon_sha256_file_hex(temp, hash) || muon_atomic_replace(temp, compressed) ||
+        muon_write_text_file(marker, hash)) goto done;
+  }
+  if (muon_ensure_directory(output) || muon_copy_file(compressed, bundle, 0644) ||
+      muon_get_file_size(bundle, &size)) goto done;
+  yyjson_mut_doc *response = yyjson_mut_doc_new(NULL);
+  yyjson_mut_val *data = response ? yyjson_mut_obj(response) : NULL;
+  if (data && yyjson_mut_obj_add_str(response, data, "target", target) &&
+      yyjson_mut_obj_add_str(response, data, "version", ref.version) &&
+      yyjson_mut_obj_add_str(response, data, "sha256", hash) &&
+      yyjson_mut_obj_add_uint(response, data, "size", size)) {
+    yyjson_mut_doc_set_root(response, data);
+    result = print_json_document(response) != 0;
+  }
+  yyjson_mut_doc_free(response);
+done:
+  if (temp && muon_path_exists(temp)) muon_remove_recursive(temp);
+  if (locked) muon_release_lock(lock);
+  if (result) muon_print_error("Could not bundle CEF for %s\n", target);
+  free(temp);
+  free(header);
+  free(default_cache);
+  free(compressed);
+  free(marker);
+  free(lock);
+  free(bundle);
+  free(directory);
+  free(archive);
+  muon_prepare_free_cef_artifact(&artifact);
+  yyjson_doc_free(doc);
+  return result;
+}
+
 int muon_prepare_main(int argc, char **argv) {
   setvbuf(stderr, NULL, _IONBF, 0);
   muon_set_quiet(is_quiet_requested(argc, argv));
@@ -2407,6 +2544,8 @@ int muon_prepare_main(int argc, char **argv) {
   if (strcmp(argv[1], "buildtime") == 0) {
     return run_buildtime_command(argc, argv, 2);
   }
+  if (strcmp(argv[1], "bundle-cef") == 0)
+    return run_bundle_cef_command(argc, argv);
   muon_print_error("Unknown command: %s\n", argv[1]);
   print_usage();
   return 1;

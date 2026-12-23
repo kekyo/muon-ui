@@ -63,6 +63,7 @@ interface EmbedConfigCommandOptions {
 }
 
 interface BuildCommandOptions {
+  includeCef?: boolean;
   quickjsBytecode: boolean;
   target: string[];
   all: boolean | undefined;
@@ -93,6 +94,7 @@ interface BuildCommandOptions {
 }
 
 interface PackCommandOptions {
+  includeCef?: boolean;
   quickjsBytecode: boolean;
   type: string[] | undefined;
   target: string[];
@@ -347,6 +349,8 @@ const runBuildCommand = async (
     defaultAllTargets: false,
   };
 
+  if (commandOptions.includeCef !== undefined)
+    buildOptions.includeCef = commandOptions.includeCef;
   if (commandOptions.quickjsBytecode === false)
     buildOptions.quickjsBytecode = false;
   if (targets.length > 0) {
@@ -424,6 +428,8 @@ const runPackCommand = async (
     root: process.cwd(),
     environment: process.env,
   };
+  if (commandOptions.includeCef !== undefined)
+    packOptions.includeCef = commandOptions.includeCef;
   if (commandOptions.quickjsBytecode === false)
     packOptions.quickjsBytecode = false;
   if (commandOptions.type !== undefined) {
@@ -677,6 +683,11 @@ const createCliCommand = (): Command => {
 
   program
     .command("build")
+    .option(
+      "--include-cef",
+      "bundle the tested CEF runtime for offline startup",
+    )
+    .option("--no-include-cef", "omit the CEF runtime")
     .description("Build desktop distributions or an Android debug APK")
     .option(
       "--target <target>",
@@ -730,6 +741,11 @@ const createCliCommand = (): Command => {
 
   program
     .command("pack")
+    .option(
+      "--include-cef",
+      "bundle the tested CEF runtime for offline startup",
+    )
+    .option("--no-include-cef", "omit the CEF runtime")
     .description("Build and package a muon app")
     .option(
       "--type <type>",

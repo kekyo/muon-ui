@@ -26,6 +26,7 @@
 #ifndef _WIN32
 #include <signal.h>
 #include <spawn.h>
+#include <strings.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #else
@@ -1812,6 +1813,7 @@ int muon_extract_tar_bz2_archive_progress(
     return -1;
   }
   if (archive_read_support_filter_bzip2(reader) != ARCHIVE_OK ||
+      archive_read_support_filter_gzip(reader) != ARCHIVE_OK ||
       archive_read_support_format_tar(reader) != ARCHIVE_OK ||
       muon_archive_read_open_file(reader, archive_path) !=
           ARCHIVE_OK) {
@@ -1933,6 +1935,92 @@ static int read_archive_entry_text(struct archive *reader, char **content) {
   result[size] = '\0';
   *content = result;
   return 0;
+}
+
+// Rebuild each entry from a safe name, size and permissions. Do not inherit
+// links, ownership, xattrs or other metadata from the developer archive.
+static int write_bundle_file(struct archive *reader, struct archive *writer,
+                             struct archive_entry *entry, const char *path) {
+  struct archive_entry *out = archive_entry_new();
+  if (!out) return -1;
+  archive_entry_set_filetype(out, AE_IFREG);
+  archive_entry_set_perm(out, (archive_entry_perm(entry) & 0111) ? 0755 : 0644);
+  archive_entry_set_pathname(out, path);
+  archive_entry_set_size(out, archive_entry_size(entry));
+  int status = archive_write_header(writer, out);
+  archive_entry_free(out);
+  if (status != ARCHIVE_OK) return -1;
+  char buffer[65536];
+  la_ssize_t n;
+  while ((n = archive_read_data(reader, buffer, sizeof(buffer))) > 0) {
+    if (archive_write_data(writer, buffer, (size_t)n) != n) return -1;
+  }
+  return n == 0 && archive_write_finish_entry(writer) == ARCHIVE_OK ? 0 : -1;
+}
+
+int muon_repack_cef(const char *source, const char *destination, char **header) {
+  *header = NULL;
+  int result = -1, release = 0, resources = 0, license = 0, credits = 0;
+  NameList members = {0};
+  struct archive *reader = archive_read_new();
+  struct archive *writer = archive_write_new();
+  FILE *file = muon_fopen(destination, "wb");
+  if (!file || !reader || !writer ||
+      archive_read_support_filter_bzip2(reader) != ARCHIVE_OK ||
+      archive_read_support_format_tar(reader) != ARCHIVE_OK ||
+      muon_archive_read_open_file(reader, source) != ARCHIVE_OK ||
+      archive_write_set_format_pax_restricted(writer) != ARCHIVE_OK ||
+      archive_write_add_filter_gzip(writer) != ARCHIVE_OK ||
+      archive_write_open_FILE(writer, file) != ARCHIVE_OK) goto done;
+
+  struct archive_entry *entry;
+  int status;
+  while ((status = archive_read_next_header(reader, &entry)) == ARCHIVE_OK) {
+    const char *path = archive_entry_pathname(entry);
+    if (!path || archive_entry_hardlink(entry) || archive_entry_symlink(entry))
+      goto done;
+    if (S_ISDIR(archive_entry_filetype(entry))) continue;
+    if (!S_ISREG(archive_entry_filetype(entry)) || !archive_path_is_safe_relative(path) ||
+        strpbrk(path, "\\:") || strstr(path, "//") || strstr(path, "/./"))
+      goto done;
+    const char *name = strchr(path, '/');
+    if (!name) goto done;
+    ++name;
+    if (strcmp(name, "include/cef_api_versions.h") == 0) {
+      if (*header || read_archive_entry_text(reader, header) != 0) goto done;
+      continue;
+    }
+    const char *prefix = "cef";
+    if (strncmp(name, "Release/", 8) == 0) release = 1;
+    else if (strncmp(name, "Resources/", 10) == 0) resources = 1;
+    else if (strcmp(name, "LICENSE.txt") == 0) {
+      prefix = "cef/Resources/cef-licenses";
+      license = 1;
+    } else if (strcmp(name, "CREDITS.html") == 0) {
+      prefix = "cef/Resources/cef-licenses";
+      credits = 1;
+    } else continue;
+    // Release and Resources are overlaid at the runtime root.
+    const char *relative = strchr(name, '/');
+    if (relative) {
+      for (size_t i = 0; i < members.count; ++i)
+        if (!strcasecmp(relative, members.values[i])) goto done;
+      if (name_list_add(&members, relative)) goto done;
+    }
+    char *member = muon_path_join(prefix, name);
+    int copied = member && write_bundle_file(reader, writer, entry, member) == 0;
+    free(member);
+    if (!copied) goto done;
+  }
+  if (status == ARCHIVE_EOF && *header && release && resources && license &&
+      credits && archive_write_close(writer) == ARCHIVE_OK) result = 0;
+done:
+  name_list_free(&members);
+  if (reader && archive_read_free(reader) != ARCHIVE_OK) result = -1;
+  if (writer && archive_write_free(writer) != ARCHIVE_OK) result = -1;
+  if (file && fclose(file) != 0) result = -1;
+  if (result) muon_print_error("Failed to create CEF bundle from %s\n", source);
+  return result;
 }
 
 char *muon_read_tar_bz2_text_file(const char *archive_path,

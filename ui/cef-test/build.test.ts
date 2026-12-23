@@ -773,6 +773,26 @@ describe("muon build", () => {
     },
   );
 
+  it("requires the target's pinned reference when CEF inclusion is requested", async () => {
+    const root = await createTemporaryDirectory("muon-build-offline-");
+    const packageDirectory = await createFakeMuonPackageDist(root);
+    await writeFile(
+      join(root, "package.json"),
+      JSON.stringify({ name: "offline-app" }),
+    );
+    await mkdir(join(root, "assets"));
+    await writeFile(join(root, "assets", "index.html"), "app");
+    await expect(
+      buildMuonApp({
+        root,
+        packageDirectory,
+        assetSourcePath: "assets",
+        targets: ["linux-amd64"],
+        includeCef: true,
+      }),
+    ).rejects.toThrow(/cef-reference.json/);
+  });
+
   it("creates a CEF-free target distribution with embedded config and SHA-256-signed assets", async () => {
     const root = await createTemporaryDirectory("muon-build-app-");
     const packageDirectory = await createFakeMuonPackageDist(root);

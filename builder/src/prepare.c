@@ -939,12 +939,19 @@ static int prepare_cef_archive_input(
     PrepareOptions *options, const MuonRuntimeInfo *runtime_info,
     int cef_is_archive, char **cef_path, CatalogRefreshOutcome *catalog) {
   if (cef_is_archive && !*cef_path && !options->force) {
+    const int check_system_update = options->system_stage &&
+        options->system_stage->installed_sandbox_sha256 && policy_uses_catalog(options);
     if (muon_launcher_cef_bundle(runtime_info->target, runtime_info->cef_reference_version,
                                  options->bundle_digest, &options->bundle_size)) {
       muon_print_error("Invalid embedded CEF bundle metadata.\n");
       return -1;
     }
-    if (*options->bundle_digest) {
+    if (check_system_update) {
+      // A valid bundle bootstraps a system installation. Later checks use
+      // only the installed policy and the helper's private download cache.
+      options->bundle_digest[0] = '\0';
+      options->bundle_size = 0;
+    } else if (*options->bundle_digest) {
       *cef_path = muon_path_join3(options->muon_path, "cef-bundle", "cef.tar.gz");
       return *cef_path ? 0 : -1;
     }
@@ -1571,6 +1578,23 @@ static char *create_runtime_ready_content(const char *muon_fingerprint,
   return result;
 }
 
+int muon_system_runtime_matches(const char *source, const char *runtime,
+                                const char *sandbox_sha256) {
+  char fingerprint[SHA256_DIGEST_STRING_LENGTH];
+  if (!*sandbox_sha256 || fingerprint_staging_muon_source(source, fingerprint))
+    return 0;
+  char *file = muon_path_join(runtime, ".muon-runtime-ready.json");
+  yyjson_doc *doc = file ? muon_json_read_file(file) : NULL;
+  free(file);
+  if (!doc) return 0;
+  yyjson_val *marker = yyjson_doc_get_root(doc);
+  int matches = yyjson_is_true(yyjson_obj_get(marker, "ready")) &&
+      yyjson_equals_str(yyjson_obj_get(marker, "muonFingerprint"), fingerprint) &&
+      yyjson_equals_str(yyjson_obj_get(marker, "systemSandboxSha256"), sandbox_sha256);
+  yyjson_doc_free(doc);
+  return matches;
+}
+
 static int prepare_staging_locked(
     const PrepareOptions *options, const MuonRuntimeInfo *runtime_info,
     const char *cef_path, int cef_is_archive, const char *node_archive_path,
@@ -1701,7 +1725,8 @@ static int prepare_staging_locked(
     // place on any failure up to and including the atomic exchange.
     if (set_prepare_result(result, options->stage_dir, options->muon_path,
                            cef_path, 0) != 0 ||
-        system_stage->publish(temporary_directory, options->stage_dir, 0) != 0) {
+        system_stage->publish(temporary_directory, system_stage->pending
+            ? system_stage->pending : options->stage_dir, 0) != 0) {
       goto cleanup;
     }
     prepare_result = 0;

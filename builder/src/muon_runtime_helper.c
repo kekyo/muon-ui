@@ -454,19 +454,70 @@ static int lock_cache(int cache) {
   return fd;
 }
 
+static int open_runtime_lease(const char *parent) {
+  char *path = muon_path_join(parent, "cef-update");
+  const int dir = path ? open_system_directory(path) : -1;
+  free(path);
+  if (dir < 0) return -1;
+  const int fd = openat(dir, "in-use", O_CREAT | O_RDWR | O_CLOEXEC |
+                       O_NOFOLLOW | O_NONBLOCK, 0644);
+  close(dir);
+  struct stat entry;
+  if (fd < 0) return -1;
+  if (fstat(fd, &entry) || !S_ISREG(entry.st_mode) || !is_protected(&entry) ||
+      (entry.st_mode & 07777) != 0644 || entry.st_nlink != 1) {
+    close(fd);
+    return -1;
+  }
+  return fd;
+}
+
+static int same_system_policy(const char *current, const char *pending) {
+  MuonLauncherConfig a, b;
+  if (muon_launcher_read_settings(current, &a)) return 0;
+  if (muon_launcher_read_settings(pending, &b)) {
+    muon_launcher_config_free(&a);
+    return 0;
+  }
+  const int match = !strcmp(a.cef_version_policy, b.cef_version_policy) &&
+      !strcmp(a.cef_exact_version, b.cef_exact_version) &&
+      a.catalog_refresh_interval_seconds == b.catalog_refresh_interval_seconds;
+  muon_launcher_config_free(&a);
+  muon_launcher_config_free(&b);
+  return match;
+}
+
+static int pending_digest(int scheduler, const char *pending, int create) {
+  static const char name[] = "pending.sha256";
+  char digest[SHA256_DIGEST_STRING_LENGTH];
+  if (muon_fingerprint_directory_contents(pending, digest)) return -1;
+  const int flags = create ? (O_CREAT | O_EXCL | O_WRONLY) : O_RDONLY;
+  const int fd = openat(scheduler, name, flags | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600);
+  if (fd < 0) return -1;
+  char stored[sizeof(digest)];
+  const ssize_t length = sizeof(digest) - 1;
+  struct stat info;
+  const int valid = !fstat(fd, &info) && S_ISREG(info.st_mode) &&
+      is_protected(&info) && info.st_nlink == 1 &&
+      (create ? write(fd, digest, (size_t)length) == length
+              : (read(fd, stored, sizeof(stored)) == length &&
+                 !memcmp(stored, digest, (size_t)length)));
+  return close(fd) == 0 && valid ? 0 : -1;
+}
+
+// A timer calls the installed helper as real root. The private directory
+// must be provisioned by the administrator. Neither arguments nor environment
+// variables can select the source, the cache or the candidate.
 static int prepare_system_runtime(const MuonRuntimeHelperPlan *plan) {
   char *parent = muon_parent_directory(plan->system_runtime_dir);
   if (parent == NULL) return -1;
   int result = -1;
   int target = -1;
+  int lock = -1;
+  int lease = -1;
+  int scheduler = -1;
+  char *pending = NULL;
   char *workspace = NULL;
-  const int cache = open_system_directory(plan->cache_dir);
-  const int lock = cache < 0 ? -1 : lock_cache(cache);
-  if (lock < 0) {
-    if (cache >= 0) close(cache);
-    goto cleanup;
-  }
-  if (visit_system_tree(cache, NULL, NULL, 1) != 0) goto cleanup;
   target = open_system_directory(parent);
   if (target < 0) goto cleanup;
   // Unlike private staging, the published runtime must be reachable with
@@ -475,6 +526,29 @@ static int prepare_system_runtime(const MuonRuntimeHelperPlan *plan) {
     muon_print_errno(parent);
     goto cleanup;
   }
+  scheduler = openat(target, "scheduled", directory_flags);
+  if (scheduler < 0 && errno != ENOENT) goto cleanup;
+  const int timer = scheduler >= 0 && getuid() == 0;
+  int preparing = 0;
+  if (scheduler >= 0) {
+    struct stat info;
+    if (fstat(scheduler, &info) || !is_protected(&info) ||
+        (info.st_mode & 07777) != 0700 || !has_no_default_acl(scheduler)) goto cleanup;
+    if (flock(scheduler, (timer ? LOCK_EX : LOCK_SH) | LOCK_NB)) {
+      if (timer || errno != EWOULDBLOCK) goto cleanup;
+      preparing = 1;
+    }
+  }
+  if (!preparing) {
+    const int cache = open_system_directory(plan->cache_dir);
+    if (cache < 0) goto cleanup;
+    lock = lock_cache(cache);
+    if (lock < 0) {
+      close(cache);
+      goto cleanup;
+    }
+    if (visit_system_tree(cache, NULL, NULL, 1) != 0) goto cleanup;
+  }
   const int current = openat(target, "runtime", directory_flags);
   InstalledRuntime installed = {.reusable = 1};
   if (current < 0 ? errno != ENOENT
@@ -482,6 +556,45 @@ static int prepare_system_runtime(const MuonRuntimeHelperPlan *plan) {
     goto cleanup;
   }
 
+  const int reusable = current >= 0 && installed.reusable &&
+      muon_system_runtime_matches(plan->source_runtime_dir, plan->system_runtime_dir,
+                                  installed.sandbox_sha256);
+  lease = open_runtime_lease(parent);
+  if (lease < 0) goto cleanup;
+  if (preparing || (!timer && flock(lease, LOCK_EX | LOCK_NB))) {
+    if (reusable && (preparing || errno == EWOULDBLOCK)) result = 0;
+    goto cleanup;
+  }
+  if (scheduler >= 0) {
+    pending = muon_path_join3(parent, "scheduled", "pending");
+    if (!pending) goto cleanup;
+    int next = openat(scheduler, "pending", directory_flags);
+    if (next < 0 && errno != ENOENT) goto cleanup;
+    if (next >= 0) {
+      InstalledRuntime candidate = {.reusable = 1};
+      if (visit_system_tree(next, NULL, &candidate, 1) || !candidate.reusable ||
+          !candidate.sandbox_sha256[0]) goto cleanup;
+      if (!reusable ||
+          !muon_system_runtime_matches(plan->source_runtime_dir, pending,
+                                       candidate.sandbox_sha256) ||
+          !same_system_policy(plan->system_runtime_dir, pending) ||
+          pending_digest(scheduler, pending, 0)) {
+        if (muon_remove_recursive(pending)) goto cleanup;
+        next = -1;
+      }
+    }
+    if ((!timer && reusable && next < 0) || (timer && next >= 0)) {
+      result = 0;
+      goto cleanup;
+    }
+    if (timer && !reusable) goto cleanup;
+    if (next < 0 && unlinkat(scheduler, "pending.sha256", 0) && errno != ENOENT)
+      goto cleanup;
+    if (next < 0 && !timer) {
+      free(pending);
+      pending = NULL;
+    }
+  }
   workspace = muon_path_join(parent, ".muon-prepare-XXXXXX");
   if (workspace == NULL || mkdtemp(workspace) == NULL) goto cleanup;
   // Archive modes are restored during extraction. Keep the enclosing
@@ -492,16 +605,33 @@ static int prepare_system_runtime(const MuonRuntimeHelperPlan *plan) {
       (entry.st_mode & 0777) == 0700 &&
       (has_no_default_acl(fd) ||
        fremovexattr(fd, "system.posix_acl_default") == 0)) {
-    const MuonSystemStage stage = {
+    if (!timer && pending) {
+      // Consume the reservation before the atomic exchange. A crash must
+      // never turn the old tree into a pending downgrade.
+      char *candidate = muon_path_join(workspace, "candidate");
+      if (candidate && rename(pending, candidate) == 0) {
+        result = publish_system_runtime(candidate, plan->system_runtime_dir, 0);
+        if (result) (void)rename(candidate, pending);
+      }
+      free(candidate);
+    } else {
+      const MuonSystemStage stage = {
         .workspace = workspace,
+        .pending = pending,
         .installed_sandbox_sha256 =
             installed.reusable && installed.sandbox_sha256[0]
                 ? installed.sandbox_sha256 : NULL,
         .finalize = finalize_system_runtime,
         .publish = publish_system_runtime};
-    result = muon_prepare_system_runtime(plan->source_runtime_dir,
-                                         plan->system_runtime_dir, plan->target,
-                                         plan->cache_dir, &stage);
+      result = muon_prepare_system_runtime(plan->source_runtime_dir,
+                                           plan->system_runtime_dir, plan->target,
+                                           plan->cache_dir, &stage);
+      if (!result && pending && muon_path_exists(pending) &&
+          pending_digest(scheduler, pending, 1)) {
+        (void)muon_remove_recursive(pending);
+        result = -1;
+      }
+    }
   }
   if (fd >= 0) close(fd);
   // An exchange cannot be rolled back after partially deleting the old
@@ -516,6 +646,9 @@ cleanup:
   }
   if (target >= 0) close(target);
   if (lock >= 0) close(lock);
+  if (lease >= 0) close(lease);
+  if (scheduler >= 0) close(scheduler);
+  free(pending);
   free(workspace);
   free(parent);
   return result;

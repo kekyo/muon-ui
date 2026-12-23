@@ -91,11 +91,17 @@ typedef struct {
   const char *workspace;
   /** Digest of the installed sandbox, or NULL when a rebuild is required. */
   const char *installed_sandbox_sha256;
+  /** Root-only destination for a scheduled update, or NULL on normal startup. */
+  const char *pending;
   /** Set and check permissions before publication. Return zero on success. */
   int (*finalize)(const char *directory, const char *sandbox_sha256);
   /** Publish a complete tree or just the updated launcher configuration. */
   int (*publish)(const char *directory, const char *runtime, int config_only);
 } MuonSystemStage;
+
+/** Check a protected system tree against the installed application and sandbox. */
+int muon_system_runtime_matches(const char *source, const char *runtime,
+                                const char *sandbox_sha256);
 
 /**
  * Prepares an installed system runtime while the helper holds the cache lock.

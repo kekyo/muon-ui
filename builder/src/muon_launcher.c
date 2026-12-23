@@ -22,6 +22,8 @@
 #include "muon_notification_windows.h"
 #else
 #include <limits.h>
+#include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -1463,6 +1465,9 @@ static int run_launcher(int argc, char **argv) {
   }
   char *cache_dir = NULL;
   MuonUpdate *update = NULL;
+#ifndef _WIN32
+  int system_lease = -1;
+#endif
   int retry = 0;
   int exit_code = 1;
 #ifdef _WIN32
@@ -1497,15 +1502,21 @@ static int run_launcher(int argc, char **argv) {
       install_config_free(&install);
       return 1;
 #else
+      if (system_lease >= 0) close(system_lease);
+      system_lease = -1;
       if (run_privileged_prepare_helper(install.privileged_prepare_path) != 0) {
-        free(cache_dir);
-        free(launcher_path);
-        free(source_runtime_dir);
-        free(app_id);
-        free(runtime_dir);
-        free(core_path);
-        install_config_free(&install);
-        return 1;
+        exit_code = 1;
+        goto done;
+      }
+      char *parent = muon_parent_directory(runtime_dir);
+      char *lease = parent ? muon_path_join3(parent, "cef-update", "in-use") : NULL;
+      if (lease) system_lease = open(lease, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+      free(lease);
+      free(parent);
+      if (system_lease < 0 || flock(system_lease, LOCK_SH) != 0) {
+        fprintf(stderr, "muon-launcher: cannot lock system runtime.\n");
+        exit_code = 1;
+        goto done;
       }
 #endif
     } else if (install.is_portable) {
@@ -1626,6 +1637,9 @@ static int run_launcher(int argc, char **argv) {
     }
   } while (retry || exit_code == MUON_RECYCLE_EXIT_CODE);
 done:
+#ifndef _WIN32
+  if (system_lease >= 0) close(system_lease);
+#endif
   muon_update_close(update);
   free(cache_dir);
   free(launcher_path);

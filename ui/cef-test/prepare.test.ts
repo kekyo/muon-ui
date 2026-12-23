@@ -2204,6 +2204,9 @@ lastCatalogUpdateUnix=0
     "trigger",
     "ready-trigger",
     "ready-refresh",
+    "ready-interval",
+    "interrupted-interval",
+    "resume-auto",
     "paused-download",
     "shared-download",
   ])(
@@ -2215,7 +2218,9 @@ lastCatalogUpdateUnix=0
         ? scenario
         : ["changed", "concurrent"].includes(scenario)
           ? "auto"
-          : "manual";
+          : scenario.endsWith("-interval")
+            ? "check-only"
+            : "manual";
       const next = await createFakeCefArchive(createTemporaryDirectory, {
         archiveFileName: "cef-next.tar.bz2",
         archiveRootName: "cef_binary_fake-cef.2_linux64_minimal",
@@ -2458,17 +2463,22 @@ run().catch(e => {console.error(e); process.exitCode=1; socket.destroy()});
       }
       if (scenario === "retain")
         expect((await run("check"))[0].candidate.id).toBe(id);
-      if (scenario === "interrupted") {
+      if (scenario === "interrupted" || scenario === "interrupted-interval") {
         const file = join(updateRoot, "state.json");
         const record = JSON.parse(await readFile(file, "utf8"));
         await writeFile(
           file,
           JSON.stringify({
             ...record,
+            checked: 1,
             operationId: "orphan",
             phase: "downloading",
           }),
         );
+        if (scenario === "interrupted-interval") {
+          expect((await run("await available"))[0].candidate.id).toBe(id);
+          return;
+        }
         expect((await run("get"))[0].phase).toBe("cancelled");
       }
       if (expected === "available") {
@@ -2484,7 +2494,20 @@ run().catch(e => {console.error(e); process.exitCode=1; socket.destroy()});
           await readFile(join(runtime, "muon-launcher.ini"), "utf8"),
         ).toContain("requested=false");
       }
-      if (scenario === "ready-refresh") {
+      if (scenario === "resume-auto") {
+        const [changed, scheduled] = await run(
+          'settings 7 {"cefUpdateMode":"auto"}',
+          "get",
+        );
+        expect(changed).toBe(true);
+        expect(scheduled).toMatchObject({
+          phase: "scheduled",
+          candidate: { id: expect.not.stringMatching(id) },
+        });
+        expect(await current()).toBe("cef library\n");
+        return;
+      }
+      if (scenario === "ready-refresh" || scenario === "ready-interval") {
         expect((await run("check"))[0]).toMatchObject({
           phase: "ready",
           candidate: { id },
@@ -2495,7 +2518,15 @@ run().catch(e => {console.error(e); process.exitCode=1; socket.destroy()});
         newest.chromium_version = "103";
         newest.files[0].name = "cef-newest.tar.bz2";
         await writeFile(catalog, JSON.stringify(original));
-        const [updated, scheduled] = await run("check", "schedule " + id);
+        if (scenario === "ready-interval") {
+          const path = join(updateRoot, "state.json");
+          const previous = JSON.parse(await readFile(path, "utf8"));
+          await writeFile(path, JSON.stringify({ ...previous, checked: 1 }));
+        }
+        const [updated, scheduled] = await run(
+          scenario === "ready-interval" ? "await available" : "check",
+          "schedule " + id,
+        );
         expect(updated).toMatchObject({
           phase: "available",
           candidate: {

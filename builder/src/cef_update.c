@@ -303,7 +303,7 @@ static int reload(MuonUpdate *u) {
       next_id(u, id);
       yyjson_mut_obj_put(candidate(u), yyjson_mut_str(u->doc, "id"),
                          yyjson_mut_strcpy(u->doc, id));
-      set(u, "phase", "ready");
+      set(u, "phase", equal(mode(u), "auto") ? "scheduled" : "ready");
     } else clear_candidate(u);
     count(u, "checked", 0);
   }
@@ -1022,7 +1022,10 @@ static void finish_operation(MuonUpdate *u, int cancel) {
       if (!restore_prepared_phase(u))
         set(u, "phase", cancel ? "cancelled" : "failed");
       set(u, "operationId", NULL);
-      if (!cancel) set(u, "error", "worker");
+      if (!cancel) {
+        set(u, "error", "worker");
+        count(u, "retryAfter", time(NULL) + 3600);
+      }
       save(u);
     }
     muon_release_lock(u->lock);
@@ -1072,8 +1075,9 @@ done:
 
 static void plan_next(MuonUpdate *u) {
   u->deadline = 0;
-  if (!u->started || u->worker || phase(u, "scheduled") || phase(u, "ready") ||
-      phase(u, "cancelled") || get(u, "operationId")) return;
+  // A reservation fixes the next version. A declined or interrupted offer
+  // still needs periodic checks, even across launcher restarts.
+  if (!u->started || u->worker || phase(u, "scheduled") || get(u, "operationId")) return;
   if (phase(u, "available") && automatic(u)) {
     const char *id = field(candidate(u), "id");
     char *copy = id ? muon_duplicate_string(id) : NULL;
@@ -1086,8 +1090,8 @@ static void plan_next(MuonUpdate *u) {
   if (equal(mode(u), "manual") || phase(u, "pinned") || !interval) return;
   u->deadline = number(u, "checked") + interval;
   if (!number(u, "checked")) u->deadline = now;
-  if (phase(u, "failed")) {
-    int retry = automatic(u) && equal(get(u, "error"), "network") &&
+  if (phase(u, "failed") || (phase(u, "ready") && get(u, "error"))) {
+    int retry = phase(u, "failed") && automatic(u) && equal(get(u, "error"), "network") &&
                 candidate(u) && number(u, "attempts") < 3;
     if (retry || u->deadline < number(u, "retryAfter")) u->deadline = number(u, "retryAfter");
     if (retry && u->deadline <= now) {

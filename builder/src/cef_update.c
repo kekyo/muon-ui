@@ -258,6 +258,8 @@ static void clear_candidate(MuonUpdate *u) {
 }
 
 static int reload(MuonUpdate *u) {
+  char source[65];
+  if (muon_cef_catalog_identity(source)) return -1;
   muon_launcher_config_free(&u->settings);
   if (muon_launcher_read_settings(u->runtime, &u->settings)) return -1;
   yyjson_doc *disk = muon_path_exists(u->state) ? muon_json_read_file(u->state) : NULL;
@@ -274,6 +276,7 @@ static int reload(MuonUpdate *u) {
   const char *current = installed
       ? yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root(installed), "version")) : NULL;
   int changed = !equal(get(u, "app"), u->app) ||
+      !equal(get(u, "source"), source) ||
       !equal(get(u, "target"), u->ref.target) ||
       !equal(get(u, "reference"), u->ref.version) ||
       !equal(get(u, "apiHash"), u->ref.api_hash) ||
@@ -284,6 +287,7 @@ static int reload(MuonUpdate *u) {
       !equal(get(u, "exact"), u->settings.cef_exact_version)) {
     clear_candidate(u);
     set(u, "app", u->app);
+    set(u, "source", source);
     set(u, "target", u->ref.target);
     set(u, "reference", u->ref.version);
     set(u, "apiHash", u->ref.api_hash);
@@ -535,6 +539,7 @@ fail:
 }
 
 int muon_update_begin(MuonUpdate *u, int allow_activation) {
+  u->retry = !allow_activation;
   if (muon_acquire_lock(u->lock)) return -1;
   int result = reload(u);
   if (!result && u->exclusive && get(u, "operationId")) {
@@ -562,13 +567,38 @@ int muon_update_begin(MuonUpdate *u, int allow_activation) {
   return result;
 }
 
+// A forwarded invocation or a recycle request can exit before the first
+// browser exists. Put back just the verified CEF entries for the next start.
+static int defer_activation(MuonUpdate *u) {
+  yyjson_doc *next = manifest(u->runtime);
+  if (!next) return -1;
+  yyjson_val *files = yyjson_obj_get(yyjson_doc_get_root(next), "files");
+  int failure = muon_ensure_directory(u->payload) ||
+      move_portable(u->runtime, u->payload, files, 0) ||
+      move_member(u->runtime, u->payload, MANIFEST);
+  yyjson_doc_free(next);
+  return failure;
+}
+
 int muon_update_finish(MuonUpdate *u, int code) {
-  if (!u || !u->trial) return 0;
+  if (!u) return 0;
+  int deferred = code == 0 || code == 88;
+  if (u->retry && !u->started && !deferred) {
+    if (muon_acquire_lock(u->lock)) return -1;
+    yyjson_mut_val *last = yyjson_mut_obj_get(u->data, "lastActivation");
+    int failed = !last || !yyjson_mut_obj_put(last, yyjson_mut_str(u->doc, "status"),
+        yyjson_mut_str(u->doc, "failed")) || save(u);
+    muon_release_lock(u->lock);
+    muon_print_error("Neither the updated nor the previous CEF started successfully.\n");
+    return failed ? -1 : 0;
+  }
+  if (!u->trial) return 0;
   if (muon_acquire_lock(u->lock)) return -1;
+  if (deferred && defer_activation(u)) deferred = 0;
   int failed = rollback(u);
-  if (!failed && code != 88) failed = outcome(u, "rolled-back");
+  if (!failed && !deferred) failed = outcome(u, "rolled-back");
   muon_release_lock(u->lock);
-  return failed ? -1 : code != 88;
+  return failed ? -1 : !deferred;
 }
 
 void muon_update_close(MuonUpdate *u) {

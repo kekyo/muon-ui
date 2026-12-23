@@ -2190,6 +2190,10 @@ lastCatalogUpdateUnix=0
     "changed",
     "portable",
     "portable-rollback",
+    "recycle",
+    "portable-recycle",
+    "both-failed",
+    "source-changed",
     "cancel",
     "concurrent",
     "interrupted",
@@ -2264,6 +2268,15 @@ async function receive(id) {
 async function run() {
   const call = async (op) => { socket.write("1 " + op + "\\n"); return await receive("1"); };
   const version = readFileSync("libcef.so","utf8").startsWith("next") ? "fake-cef.2" : "fake-cef";
+  if (process.env.TEST_CASE === "both-failed" && process.env.SIMULATE_FAILURE) process.exit(11);
+  if (process.env.TEST_CASE.endsWith("recycle") && version === "fake-cef.2") {
+    const fs = require("node:fs");
+    const marker = process.env.XDG_STATE_HOME + "/recycled";
+    if (!fs.existsSync(marker)) {
+      fs.writeFileSync(marker, "ok");
+      process.exit(88);
+    }
+  }
   if (process.env.TEST_CASE.endsWith("rollback") && version === "fake-cef.2") process.exit(11);
   const results = [];
   await call("started " + version + " fake-api-hash");
@@ -2286,6 +2299,8 @@ run().catch(e => {console.error(e); process.exitCode=1; socket.destroy()});
 `,
       );
       await chmod(core, 0o755);
+      let catalog = fixture.catalogPath;
+      let simulateFailure = "";
       const run = async (...commands: string[]) =>
         JSON.parse(
           (
@@ -2295,7 +2310,8 @@ run().catch(e => {console.error(e); process.exitCode=1; socket.destroy()});
                 ...process.env,
                 DISPLAY: "",
                 XDG_STATE_HOME: stateHome,
-                MUON_CEF_CATALOG_URL: fixture.catalogPath,
+                MUON_CEF_CATALOG_URL: catalog,
+                SIMULATE_FAILURE: simulateFailure,
                 MUON_CACHE_DIR: fixture.cacheDir,
                 TEST_COMMANDS: JSON.stringify(commands),
                 TEST_CASE: scenario,
@@ -2386,6 +2402,25 @@ run().catch(e => {console.error(e); process.exitCode=1; socket.destroy()});
         ).toEqual([false, true, false]);
       }
       expect(await current()).toBe("cef library\n");
+      if (scenario === "source-changed") {
+        catalog += ".other";
+        expect((await run("get"))[0]).toMatchObject({
+          currentVersion: "fake-cef",
+          phase: "idle",
+        });
+        expect(await run("schedule " + id)).toEqual([false]);
+        return;
+      }
+      if (scenario === "both-failed") {
+        simulateFailure = "yes";
+        await expect(run("get")).rejects.toThrow();
+        simulateFailure = "";
+        expect((await run("get"))[0]).toMatchObject({
+          currentVersion: "fake-cef",
+          lastActivation: { status: "failed", candidateId: id },
+        });
+        return;
+      }
       if (scenario === "changed") {
         await writeLauncherIni(runtime, "[cef]\nupdateMode=manual\n");
         expect((await run("get"))[0]).toMatchObject({
@@ -2406,6 +2441,7 @@ run().catch(e => {console.error(e); process.exitCode=1; socket.destroy()});
               TEST_CASE: scenario,
               TEST_COMMANDS: '["get"]',
               XDG_STATE_HOME: stateHome,
+              MUON_CEF_CATALOG_URL: catalog,
               MUON_CACHE_DIR: fixture.cacheDir,
               DISPLAY: "",
             },

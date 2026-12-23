@@ -71,6 +71,8 @@ int muon_cef_check_candidate(const char *cache, const MuonCefReference *referenc
                              const char *policy, const char *exact,
                              const char *current, const char *excluded,
                              MuonCefArtifact *artifact);
+/** Bind a pending update to its catalog without saving a potentially private URL. */
+int muon_cef_catalog_identity(char digest[65]);
 /** Reconstruct a previously selected archive using the configured source. */
 int muon_cef_artifact_from_candidate(const MuonCefReference *reference,
                                       const char *version, const char *name,

@@ -173,6 +173,19 @@ static char *get_catalog_url(void) {
   return url == NULL ? muon_duplicate_string(kDefaultCefCatalogUrl) : url;
 }
 
+int muon_cef_catalog_identity(char digest[65]) {
+  char *url = get_catalog_url();
+  if (!url) return -1;
+  SHA256_CTX context;
+  uint8_t bytes[SHA256_DIGEST_LENGTH];
+  SHA256_Init(&context);
+  muon_sha256_update_string(&context, url);
+  SHA256_Final(bytes, &context);
+  muon_sha256_digest_to_hex(bytes, digest);
+  free(url);
+  return 0;
+}
+
 static char *url_encode_artifact_name(const char *file_name) {
   size_t size = 1;
   for (const char *cursor = file_name; *cursor != '\0'; cursor += 1) {

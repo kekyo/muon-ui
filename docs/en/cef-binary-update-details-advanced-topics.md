@@ -1,22 +1,49 @@
 # CEF binary update details (Advanced topics)
 
-This information describes details of the CEF and Node.js runtime preparation process and is provided for analysis when problems occur.
-Be careful: `muon-launcher.ini` is not intended to be configured manually.
+Desktop apps can prepare a CEF update while the current browser keeps running. The launcher switches versions only at a subsequent start.
+
+## First launch and update settings
+
+Pass `--include-cef` to [build or pack](./muon-cli-advanced-topics.md#distribution-builds) to include the CEF version tested with muon-core (the reference version). Otherwise the launcher obtains that version from the cache or downloads it on first use. An app with Node.js services may still need a separate Node.js download.
+
+For example, this `muon.json` configuration prepares an update within the same major version after the first window opens. The app decides when to offer it to the user.
+
+```json
+{
+  "launcher": {
+    "defaultVersionPolicy": "same-major-latest",
+    "cefUpdateMode": "prepare-only"
+  }
+}
+```
 
 ## CEF version policy
 
-The following values may be specified for `versionPolicy` in the `[cef]` section of `muon-launcher.ini`:
+| Policy | Selection |
+| --- | --- |
+| `tested` (default) | Use the reference version. Once it is running, the state is `pinned` and periodic checks stop. |
+| `same-major-latest` | Look for newer stable releases within the reference major version. |
+| `compat-latest` | Look for newer stable releases across major versions. |
+| `exact` | Set `cefVersionPolicy` and `cefExactVersion` together with `setSettings()` to select a specific release. |
 
-| Value | Behavior |
-| :---- | :------- |
-| `tested` | Uses the embedded CEF artifact verified when muon-core was built. This is the default. |
-| `same-major-latest` | Uses the latest artifact from stable/minimal candidates with the same CEF major as `cefReference.version` and a matching CEF API hash. Falls back to `tested` if none is found. |
-| `compat-latest` | Uses the latest artifact from all stable/minimal candidates with a matching CEF API hash. Falls back to `tested` if none is found. |
-| `exact` | Uses the CEF version specified by `exactVersion`. A matching CEF API hash is required for versions different from `tested`. |
+The launcher selects a minimal build for the target OS and CPU. Catalog availability alone cannot establish compatibility. Before accepting another version, the launcher checks the CEF API number and platform hash against the requirements of muon-core.
 
-These policies and `exactVersion` apply only to CEF and do not affect Node.js version selection.
+## Choosing when to ask the user
 
-When embedding `muon.json` into an executable with `muon embed-config`, specify not only `muon-core` but also the final `muon-launcher` executable if you want `launcher.defaultVersionPolicy` to take effect at `muon-launcher` startup:
+| `cefUpdateMode` | Check catalog | Download, verify and extract | Schedule activation |
+| --- | --- | --- | --- |
+| `auto` (default) | Automatic | Automatic | Automatic |
+| `prepare-only` | Automatic | Automatic | App |
+| `check-only` | Automatic | App | App |
+| `manual` | App | App | App |
+
+Use `check-only` to show the download size before asking for consent. With `prepare-only`, the app can offer a restart after the update is ready. See the [launcher API example](./muon-built-in-plugin-reference.md#muonlauncher-namespace).
+
+An `available` candidate can be downloaded. A `ready` candidate stays inactive until scheduled. A `scheduled` update waits for a launch with no other app or service using the runtime. If the runtime is busy, `blockedReason` is `in-use`.
+
+After startup, check `currentVersion` and `lastActivation`. The latter reports whether the candidate started (`applied`), muon restored the previous version (`rolled-back`), or activation failed (`failed`). Restoring CEF leaves browser profiles and service data as they are.
+
+To embed these defaults manually, specify both muon-core and the launcher that starts the app.
 
 ```bash
 muon embed-config \
@@ -28,9 +55,7 @@ muon embed-config \
 ## Catalogs, version selection, and caches
 
 The CEF catalog is stored as `cef-catalog.json`, and the official Node.js release index is stored as `node-catalog.json`, directly under the muon cache.
-`catalogRefreshIntervalSeconds` in `[runtime]` is the automatic refresh interval for catalogs applicable during each launch.
-The default is 7 days (`604800`), and specifying `0` disables interval-based automatic refresh.
-If a refresh fails while an existing catalog remains available, the existing catalog is used as a fallback.
+The default refresh interval is 7 days (604800 seconds). Set `catalogRefreshIntervalSeconds` to zero to disable periodic checks. Call `checkCefUpdate()` for an explicit check.
 
 For CEF, an artifact is selected from the official CEF catalog according to the policy.
 For Node.js services, muon selects an official release for the target platform that satisfies every service’s `engines.node` range and the versions muon supports. See the [official Node.js release index](https://nodejs.org/dist/index.json).
@@ -58,9 +83,7 @@ CEF archives are verified with the SHA1 and size supplied by the external CEF ca
 For a Node.js archive, muon selects exactly one value for the target file name from the release's official `SHASUMS256.txt` and verifies the archive with SHA-256.
 SHA-256 is also used for consistency verification of plugins, asset archives generated by muon, and launcher preparation state.
 
-When both CEF and Node.js are required, the catalogs and archives applicable to each are prepared in parallel.
-Calls from the parallel work into the progress callback are serialized.
-If progress serialization is unavailable, preparation runs sequentially instead.
+Prepared updates live in `cef-update/` beside `runtime/` or under the extraction directory of a portable app. Once ready, a candidate can be applied offline even after removing the shared cache. Changing the source configured in `MUON_CEF_CATALOG_URL` invalidates the previous candidate and reservation.
 
 For tests and mirror operation, the `MUON_CEF_CATALOG_URL` environment variable can override the CEF catalog URL.
 Artifact URLs are resolved relative to the same directory as the catalog URL.
@@ -76,7 +99,8 @@ For Node.js, `MUON_NODE_DIST_URL` can override the default `https://nodejs.org/d
 catalogRefreshIntervalSeconds=604800
 
 [cef]
-versionPolicy=tested
+versionPolicy=same-major-latest
+updateMode=prepare-only
 lastCatalogUpdateUnix=0
 
 [node]
@@ -87,11 +111,7 @@ requested=false
 requestedAtUnix=0
 ```
 
-`lastCatalogUpdateUnix` in `[cef]` and `[node]` is updated only when the corresponding catalog is actually replaced.
-Calling `triggerUpdate()` from the launcher plugin saves `requested=true` in the shared `[update]` section, and applicable catalog refreshes are attempted the next time `muon-launcher` starts.
-The Node.js catalog is not applicable to an app that does not require a Node.js runtime.
-The request is reset to `requested=false` only when every applicable catalog is refreshed during that launch.
-Falling back to an existing catalog does not count as a successful refresh, so the request remains set in that case.
+Calling `triggerUpdate()` saves a request for the next launch. The launcher refreshes the Node.js catalog before startup when required and the CEF catalog after the window opens, even in manual mode. The update mode still governs downloads and activation. The request is cleared once each required catalog has been refreshed successfully for that request. Using an older cached catalog leaves the request pending.
 
 ## Publishing a runtime transaction
 
@@ -107,3 +127,15 @@ A runtime whose fingerprints match is reused.
 When normal staging updates runtime contents, muon files, CEF, Node.js, `muon-launcher.ini`, and the ready marker are all written into a temporary directory, and the completed candidate is then published as the runtime directory. When the fingerprints match, the existing runtime is reused and only the launcher state is replaced atomically.
 For in-place preparation of a portable distribution, the existing ready marker is invalidated before changes begin, and a new marker is published only after CEF and Node.js placement and launcher state persistence all succeed.
 Consequently, a partially prepared runtime or a runtime whose state was published prematurely is not treated as ready.
+
+## Setuid deb packages
+
+All users share the system runtime in a deb built with `--linux-sandbox setuid`. Page-level CEF update controls report `unsupported`. By default, the helper may check for updates at startup after the initial installation.
+
+To schedule preparation separately, an administrator can follow these steps for a package called `sample-app` on `linux-amd64`.
+
+1. After first launch, create `/var/lib/muon/apps/sample-app/linux-amd64/scheduled` with owner root and mode `0700`.
+2. Schedule `/usr/lib/sample-app/dist-muon/linux-amd64/muon-runtime-helper` as root without arguments. It uses the installed settings to prepare a candidate.
+3. On the next launch, the helper verifies the candidate again and switches only when no user is using the runtime.
+
+The helper ignores per-user caches and environment variables. To resume launch-time checks, stop the scheduled task and remove its directory after handling any pending candidate.

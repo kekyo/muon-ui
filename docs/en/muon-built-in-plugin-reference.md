@@ -269,26 +269,48 @@ await window.muon.browser.recycle();
 
 ## muon.launcher namespace
 
-`window.muon.launcher` handles runtime catalog update settings used the next time `muon-launcher` starts.
-Settings are saved in `muon-launcher.ini` in the runtime directory and do not affect the currently running CEF or Node.js services.
+Use `window.muon.launcher` to control CEF updates in a distributed app. See [first launch and update settings](./cef-binary-update-details-advanced-topics.md) for bundling, version selection and automation.
 
-| Function | Arguments | Return value | Description |
-| :------- | :-------- | :----------- | :---------- |
-| `getSettings()` | none | `Promise<MuonLauncherSettings>` | Returns the currently effective launcher settings. |
-| `setSettings(settings)` | `MuonLauncherSettingsPatch` | `Promise<void>` | Saves the CEF version policy and runtime catalog refresh interval used on the next launch. Items specified as `null` remove explicit settings. |
-| `triggerUpdate()` | none | `Promise<void>` | Requests update attempts for the applicable CEF and Node.js catalogs on the next `muon-launcher` launch. |
+| Function | Return type | Behavior |
+| --- | --- | --- |
+| `getSettings()` | `Promise<MuonLauncherSettings>` | Read effective settings. |
+| `setSettings(settings)` | `Promise<void>` | Save the fields supplied in a `MuonLauncherSettingsPatch`. Use `null` to restore a default. |
+| `triggerUpdate()` | `Promise<void>` | Request a CEF catalog refresh and any required Node.js catalog refresh at the next launch. |
+| `getCefUpdateState()` | `Promise<MuonCefUpdateState>` | Read the current state without a network request. |
+| `watchCefUpdate(listener)` | `Promise<{ close(): Promise<void> }>` | Receive the initial state and subsequent changes. Use `await subscription.close()` to unsubscribe. |
+| `checkCefUpdate()` | `Promise<MuonCefUpdateState>` | Check now. Further automatic work follows the effective mode. |
+| `prepareCefUpdate(candidateId)` | `Promise<MuonCefUpdateState>` | Download, verify and extract the selected candidate in the background. |
+| `scheduleCefUpdate(candidateId)` | `Promise<boolean>` | Schedule activation at the next launch. Only a new, successfully saved reservation returns `true`. |
+| `cancelCefUpdate(operationId)` | `Promise<boolean>` | Return `true` if the requested check or preparation was cancelled. |
 
-```js
-await window.muon.launcher.setSettings({
-  cefVersionPolicy: "compat-latest",
-  catalogRefreshIntervalSeconds: 604800,
-});
-await window.muon.launcher.triggerUpdate();
+Grant the page permission to call each function it uses. Enabling more automatic work also requires permission for those operations. The CEF version policy and exact version apply only to CEF. Node.js selection follows the service requirements.
+
+### Offer an update after saving a document
+
+Set `launcher.defaultVersionPolicy` to `compat-latest` and `launcher.cefUpdateMode` to `prepare-only`. Call this function at a convenient point after saving the user's work. Supply a dialog that returns `restart`, `next-start`, or another value to defer the decision.
+
+```ts
+async function offerCefUpdate() {
+  const { launcher, browser } = window.muon;
+  const state = await launcher.getCefUpdateState();
+  if (state.phase !== "ready" || !state.candidate) return;
+
+  const { id, version } = state.candidate;
+  const choice = await askCefUpdate(state.currentVersion, version);
+  if (choice !== "restart" && choice !== "next-start") return;
+
+  const scheduled = await launcher.scheduleCefUpdate(id);
+  if (scheduled && choice === "restart") await browser.recycle();
+}
 ```
 
-- `cefVersionPolicy` and `cefExactVersion` apply only to CEF. The Node.js version is selected from the Node runtime requirement embedded into the launcher at build time; this API exposes no Node.js version-policy setting.
-- `catalogRefreshIntervalSeconds` and `triggerUpdate()` apply to every catalog that is applicable during the next runtime preparation. The Node.js catalog is applicable only when the application requires Node.js at runtime.
-- Catalog updates and runtime replacement are not performed while the application is running. The current CEF and all Node.js services continue unchanged, and updates take effect during the next launcher startup.
+This leaves the app running if the user defers the decision, the candidate changes or another window schedules it first. A failure to save the reservation rejects the promise.
+
+### Ask before downloading
+
+In `check-only` mode, wait for `available` and show `candidate.version` and `candidate.sizeBytes`. In `manual` mode, call `checkCefUpdate()` first. After consent, call `prepareCefUpdate(candidate.id)` and check for `ready` before scheduling.
+
+Observe `receivedBytes` and, when known, `totalBytes` through `watchCefUpdate()`. Closing the page ends its subscription. Preparation continues while the app runs, and another page can read the current state.
 
 ## muon.environments namespace
 

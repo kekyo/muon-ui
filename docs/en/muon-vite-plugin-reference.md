@@ -219,6 +219,7 @@ When an app defines Node.js services, `muon build` and `muon pack` include the s
 | `configPath` | `string` | automatic search | muon configuration file embedded into the runtime and launcher. |
 | `iconPath` | `string` | `muon.json` or muon default icon | PNG file used as the static application icon. |
 | `distributionFiles` | `readonly string[]` | `files` from `package.json` | File list additionally copied to the root of the distribution directory. |
+| `includeCef` | `boolean` | `false` | Include the [CEF runtime for first launch](./cef-download-and-update.md) in desktop distributions. |
 | `windowsResource` | `object` | `windows.resource` | Resource metadata embedded into the Windows launcher and NSIS installer/uninstaller. |
 | `windowsCodeSigning` | `object \| false` | `windows.codeSigning` | External code-signing command for Windows executables. |
 | `linuxDesktop` | `object` | `linux.desktop` | Metadata for Linux desktop entries and icons. |

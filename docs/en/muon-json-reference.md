@@ -490,6 +490,9 @@ The settings below configure desktop remote debugging. On Android, omit `cdp.ena
 | Key | Type | Default | Summary |
 | :-- | :--- | :------ | :------ |
 | `defaultVersionPolicy` | `string` | `"tested"` | CEF version policy used when `versionPolicy` is not saved in `muon-launcher.ini`. |
+| `cefUpdateMode` | `string` | `"auto"` | Choose `"auto"`, `"prepare-only"`, `"check-only"` or `"manual"` for CEF updates. |
+
+[Launcher settings](./muon-built-in-plugin-reference.md#muonlauncher-namespace) saved at runtime take precedence. See [CEF updates](./cef-binary-update-details-advanced-topics.md). The build generates `launcher.cefBundle` when bundling CEF. Specifying it manually causes a build error.
 
 > Note: `appId`, which is not listed here, is automatically calculated and inserted during `muon build` or `muon pack`.
 > For Node.js services, muon generates `launcher.nodeRuntime` from each service’s `engines.node` and the versions muon supports. Setting this field in user configuration produces a build error.

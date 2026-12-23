@@ -1,18 +1,15 @@
 # CEF download and update
 
-CEF binary asset files are known for being very large.
-When a vulnerability is found in CEF, the CEF binaries need to be updated.
-If a muon app directly included those binaries, updating CEF would require updating the entire muon app distribution.
+The desktop launcher can update CEF independently of your app. The default distribution downloads the tested CEF runtime on first use if necessary. To include it at build time, pass `--include-cef` to [build or pack](./muon-cli-advanced-topics.md#distribution-builds).
 
-To reduce app distribution size and simplify CEF updates, the desktop version of muon downloads the required CEF binaries when the app starts and prepares the runtime environment.
+The default version policy pins CEF to the reference version. To check for newer versions after the first window opens, set `launcher.defaultVersionPolicy` to `same-major-latest` or `compat-latest`. [Choose an update mode](./cef-binary-update-details-advanced-topics.md) to control automatic preparation and activation. With `prepare-only`, for instance, an app can use [muon.launcher](./muon-built-in-plugin-reference.md#muonlauncher-namespace) to offer the update when the user saves a document.
+
 For desktop apps that define [Node.js services](services.md), muon also prepares a Node.js runtime that satisfies the `engines.node` ranges in the service projects.
 `muon build` and `muon pack` include the service code, runtime dependencies, and Node.js version requirements. The launcher prepares the Node.js executable.
 
-When you run `npm run dev`, build `muon-core`, or distribute generated build output and an end user starts the muon app, required CEF binaries are automatically downloaded from the official CEF distribution site if they are not present locally.
-This takes some time, but downloaded CEF tarballs are cached locally, so later launches use the cache.
-When a Node.js runtime is required, it is also obtained from the official Node.js distribution site during development or a distributed launcher startup, and the same muon cache is reused.
-If both CEF and Node.js are required, they are prepared in parallel.
-Notifications to the progress display are serialized, so concurrent downloads can safely update a single progress display.
+## Reusing downloads
+
+The launcher caches downloaded CEF and Node.js archives for later use.
 
 - The local cache is placed under `~/.cache/muon/` on Linux and `$HOME\.cache\muon\` on Windows.
 - The `MUON_CACHE_DIR` environment variable can override the cache directory.
@@ -41,7 +38,7 @@ If all services omit `engines.node`, muon selects the latest compatible LTS rele
 If any service specifies `engines.node`, muon still prefers the latest compatible LTS. When none is available, it selects the latest compatible release.
 
 For `muon build` output and normal installer runtimes, the distributed `dist-muon/<target>` directory is treated as read-only source data.
-When an end user starts the application, `muon-launcher` stages the whole dist directory into `runtime/` under the user state directory before execution, extracts the CEF binaries and, when required, the Node.js runtime there, and then launches `muon-core`.
+When an end user starts the application, `muon-launcher` stages the application files into `runtime/` under the user state directory before execution, extracts the CEF binaries and, when required, the Node.js runtime there, and then launches `muon-core`.
 The Node.js runtime is kept separate from the application root under `runtimes/node/`.
 It contains only `LICENSE` and `bin/node` (`bin/node.exe` on Windows); npm, Corepack, and other files from the official archive are not installed into the runtime.
 The CEF profile is placed in `profile/` under the same application state root:
@@ -49,7 +46,6 @@ The CEF profile is placed in `profile/` under the same application state root:
 - Linux: `$XDG_STATE_HOME/<appId>/runtime/` and `$XDG_STATE_HOME/<appId>/profile/`, or `$HOME/.local/state/<appId>/runtime/` and `$HOME/.local/state/<appId>/profile/`
 - Windows: `%LOCALAPPDATA%\<appId>.<arch>\runtime\` and `%LOCALAPPDATA%\<appId>.<arch>\profile\`. `<arch>` is `amd64` or `i686`.
 
-During launch preparation, the CEF version and catalog refresh are decided according to `muon-launcher.ini` in the user state directory.
 The CEF version policy in this file applies only to CEF; the Node.js version is determined from the embedded runtime requirement.
 See the separate chapter for details.
 

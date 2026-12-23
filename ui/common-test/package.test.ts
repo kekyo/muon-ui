@@ -720,6 +720,11 @@ exit 99
       const runtimeDirectory = join(root, "core/cef", `dist-${target}`);
       await mkdir(builderDirectory, { recursive: true });
       await mkdir(runtimeDirectory, { recursive: true });
+      const reference = JSON.stringify({
+        target,
+        artifact: { sha256: "a".repeat(64) },
+      });
+      await writeFile(join(builderDirectory, "cef-reference.json"), reference);
       for (const executableName of [
         "muon-builder",
         "muon-launcher",
@@ -779,6 +784,12 @@ exit 99
         "runtime",
         target,
       );
+      await expect(
+        readFile(
+          join(workspaceDirectory, "dist/native", target, "cef-reference.json"),
+          "utf8",
+        ),
+      ).resolves.toBe(reference);
       const supervisorPath = join(
         stagedRuntimeDirectory,
         "muon-executor-supervisor",
@@ -840,6 +851,17 @@ exit 99
         { cwd: root },
       );
     const manifest = join(runtime, "linux-dependencies.json");
+    const reference = join(native, "cef-reference.json");
+    await expect(verify()).rejects.toThrow("cef-reference.json");
+    await writeFile(reference, "{}");
+    await expect(verify()).rejects.toThrow("Invalid CEF bundle reference");
+    await writeFile(
+      reference,
+      JSON.stringify({
+        target: "linux-amd64",
+        artifact: { sha256: "a".repeat(64) },
+      }),
+    );
     await expect(verify()).rejects.toThrow("linux-dependencies.json");
     await writeFile(manifest, "{}\n");
     await expect(verify()).rejects.toThrow("no libc6 dependency");
@@ -855,6 +877,9 @@ exit 99
     await expect(verify()).rejects.toThrow("linux-dependencies.json.txt");
     await writeFile(join(runtime, "linux-dependencies.json.txt"), "audit\n");
     await expect(verify()).resolves.toMatchObject({ stderr: "" });
+    await mkdir(join(runtime, "cef-bundle"));
+    await expect(verify()).rejects.toThrow("cef-bundle");
+    await rm(join(runtime, "cef-bundle"), { recursive: true });
     await writeFile(join(runtime, "libcef.so"), "CEF");
     await expect(verify()).rejects.toThrow("libcef.so");
   });

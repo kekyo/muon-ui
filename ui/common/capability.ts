@@ -516,6 +516,7 @@ const createFunctionPathCatalog = (
             "muon.fs.readTextFile",
             "muon.fs.writeTextFile",
             "muon.environments.getRuntimeInfo",
+            "muon.services.acquire",
           ]
         : defaultMuonCapabilityFunctionPaths),
     ...(functionPaths ?? []),

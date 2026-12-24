@@ -5,7 +5,7 @@
 
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join, relative } from "node:path";
-import type { MuonDesktopTarget } from "./targets.ts";
+import type { MuonPluginTarget } from "muon-plugin-sdk";
 import type { MuonResolvedService } from "../common/service-config.ts";
 import { mergeMuonServicePlugins } from "../common/service-plugins.ts";
 import { stageMuonNativePlugins } from "../common/native-plugins.ts";
@@ -55,7 +55,7 @@ export type MuonDesktopServiceEntry = MuonDesktopServiceSettings &
  */
 export const stageMuonDesktopServices = async (
   definitions: readonly MuonResolvedService[],
-  target: MuonDesktopTarget,
+  target: MuonPluginTarget,
   output: string,
   runtimeDirectory: string = output,
   onInput?: MuonServiceInputObserver,

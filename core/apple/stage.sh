@@ -9,12 +9,16 @@ case "$target" in
   ios)
     test -s .run/apple/ios/MuonRuntime.xcframework/Info.plist
     cp -R .run/apple/ios "$stage/"
+    mkdir -p "$stage/native/macos-arm64"
+    cp core/common-test/.build/macosx/muon-quickjs-compiler "$stage/native/macos-arm64/"
     ;;
   macos-arm64|macos-amd64)
     dist="core/cef/dist-$target"
     mkdir -p "$stage/runtime/$target" "$stage/native/$target"
     cp "$dist/cef-reference.json" "$stage/native/$target/"
     cp "$dist"/{muon-core,muon-helper,libcardio.dylib} "$stage/runtime/$target/"
+    cp "$dist/muon-service-host" "$stage/runtime/$target/"
+    cp core/common-test/.build/macosx/muon-quickjs-compiler "$stage/native/$target/"
     chmod +x "$stage/runtime/$target"/muon-*
     ;;
   *) exit 2 ;;

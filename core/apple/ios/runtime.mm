@@ -4,6 +4,7 @@
 #import <WebKit/WebKit.h>
 #include "config/muon_glob.h"
 #import "plugins.h"
+#import "services.h"
 
 static BOOL Matches(NSArray* patterns, NSString* target, const char* separator) {
   if (![patterns isKindOfClass:NSArray.class] || !target.UTF8String) return NO;
@@ -40,6 +41,7 @@ typedef void (^Reply)(id, NSString*);
 @property (nonatomic, strong) NSDictionary* plugin;
 @property (nonatomic) NSUInteger generation;
 @property (nonatomic, strong) MuonNativePlugins* native;
+@property (nonatomic, strong) MuonServices* services;
 @property (nonatomic, strong) dispatch_queue_t io;
 @end
 
@@ -75,12 +77,15 @@ typedef void (^Reply)(id, NSString*);
     ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
 }
 - (void)webView:(WKWebView*)view didStartProvisionalNavigation:(WKNavigation*)navigation {
+  [self releasePage];
+}
+- (void)releasePage {
+  [self.services releasePage];
   [self.native releasePage];
   ++self.generation;
 }
 - (void)webViewWebContentProcessDidTerminate:(WKWebView*)view {
-  [self.native releasePage];
-  ++self.generation;
+  [self releasePage];
 }
 - (BOOL)permits:(WKScriptMessage*)message call:(NSDictionary*)call {
   WKSecurityOrigin* origin = message.frameInfo.securityOrigin;
@@ -117,6 +122,10 @@ typedef void (^Reply)(id, NSString*);
     NSDictionary* info = @{@"platform":@"ios", @"appId":NSBundle.mainBundle.bundleIdentifier};
     reply([[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:info options:0 error:nil]
                                encoding:NSUTF8StringEncoding],nil);
+    return;
+  }
+  if ([method hasPrefix:@"muon.services."]) {
+    [self.services invoke:method json:[call[@"arguments"] firstObject] completion:reply];
     return;
   }
   if (![method hasPrefix:@"muon.fs."]) {
@@ -172,6 +181,8 @@ typedef void (^Reply)(id, NSString*);
 @property(nonatomic,strong) MuonBridge* bridge;
 @end
 @implementation MuonScene
+- (void)sceneDidEnterBackground:(UIScene*)scene { [self.bridge releasePage]; }
+- (void)sceneDidDisconnect:(UIScene*)scene { [self.bridge releasePage]; }
 - (void)scene:(UIScene*)scene willConnectToSession:(UISceneSession*)session
       options:(UISceneConnectionOptions*)options {
   NSData* data = [NSData dataWithContentsOfFile:[Resources() stringByAppendingString:@"/muon.json"]];
@@ -182,7 +193,8 @@ typedef void (^Reply)(id, NSString*);
   bridge.start = [NSURL URLWithString:config[@"browser"][@"startPage"]];
   bridge.plugin = config[@"plugin"];
   bridge.native = [[MuonNativePlugins alloc] initWithEntries:bridge.plugin[@"plugins"]];
-  if (!bridge.native) { NSLog(@"Failed to start Muon native plugins"); return; }
+  bridge.services = [[MuonServices alloc] initWithResources:Resources()];
+  if (!bridge.services || !bridge.native) { NSLog(@"Failed to start Muon native plugins"); return; }
   WKWebViewConfiguration* web = [WKWebViewConfiguration new];
   [web setURLSchemeHandler:bridge forURLScheme:@"asset"];
   [web.userContentController addScriptMessageHandlerWithReply:bridge contentWorld:WKContentWorld.pageWorld name:@"muon"];

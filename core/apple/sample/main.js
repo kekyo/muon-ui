@@ -6,6 +6,11 @@ const run=async version=>{
  if(import.meta.env.VITE_MUON_PLUGINS==="true"){
    const {counter,echo}=globalThis.muon;
    if(await echo.echo(await counter.increment(41))!==42)throw Error("Plugin result mismatch");
+   for(const id of ["worker","source","compiled"]){
+     const handle=await globalThis.muon.services.acquire(id);
+     try{if(await handle.echo("日本語")!=="日本語")throw Error("Service mismatch "+id);}
+     finally{await handle.release();}
+   }
  }
  const text="Muon 日本語 "+version;
  await fs.writeTextFile("sample.txt",text,"utf8");

@@ -36,6 +36,7 @@ import type {
 } from "../common/build-types.ts";
 import type { MuonRuntimePluginConfig } from "../common/capability.ts";
 import { appleMetadata, packagedAssets } from "./config.ts";
+import { stageAppleServices } from "./services.ts";
 import { stageApplePlugins } from "./plugins.ts";
 import type { InternalMuonBuildOptions } from "../common/build-types.ts";
 import { buildIos, prepareIos, validateNetwork } from "./ios.ts";
@@ -83,6 +84,7 @@ export const buildAppleApps = async (
   const {
     macos,
     ios,
+    services,
     android: _android,
     windows: _windows,
     linux: _linux,
@@ -173,6 +175,21 @@ export const buildAppleApps = async (
           mobile ? frameworks : join(app, "Contents/Frameworks"),
         )) as unknown as JsonObject;
       }
+      const staged = await stageAppleServices(
+        services,
+        root,
+        source.directory,
+        pkg,
+        target,
+        resources,
+        frameworks,
+        options,
+      );
+      if (staged.registry)
+        Object.assign(generated, {
+          serviceHost: { registry: "./" + staged.registry },
+          ...(mobile ? { serviceRevision: staged.revision } : {}),
+        });
       await writeFile(join(resources, "muon.json"), JSON.stringify(generated));
       let exe: string;
       if (mobile) {
@@ -184,14 +201,23 @@ export const buildAppleApps = async (
           resources,
           app,
           !!url,
-          native?.nativeArtifacts?.size ? frameworks : undefined,
+          native?.nativeArtifacts?.size || staged.hasFrameworks
+            ? frameworks
+            : undefined,
         );
         if (url) continue;
         exe = join(app, "MuonApp");
       } else {
         if (options.includeCef === false)
           throw new Error("macOS requires the bundled CEF framework.");
-        exe = await buildMac(pkg, target, appName, meta, app);
+        exe = await buildMac(
+          pkg,
+          target,
+          appName,
+          meta,
+          app,
+          !!staged.registry,
+        );
       }
       try {
         await rename(dest, join(tmp, "previous.app"));

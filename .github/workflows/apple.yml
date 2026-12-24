@@ -45,7 +45,9 @@ jobs:
       - name: Check UIKit sources against Xcode
         if: matrix.target == 'ios'
         run: |
-          xcrun --sdk iphonesimulator clang++ -std=c++20 -target arm64-apple-ios15.0-simulator \
+          node core/common/prepare-quickjs-source.mjs
+          quick=$(node -p 'require("./core/common/quickjs-source.json").version')
+          xcrun --sdk iphonesimulator clang++ -isystem "core/common/.deps/quickjs/quickjs-$quick"  -std=c++20 -target arm64-apple-ios15.0-simulator \
             -Wall -Werror -fobjc-arc -fsyntax-only -DCARDIO_WITH_CFRUNLOOP=1 -Icore/common/src \
             -Isdk/include -Ideps/cardio/include -Ideps/tra-ffic/include core/apple/ios/*.mm
       - name: Build native applications and host runtime
@@ -66,6 +68,11 @@ jobs:
       - name: Build static XCFramework
         if: matrix.target == 'ios'
         run: bash core/apple/build-ios.sh
+      - name: Check portable services and stage the host compiler
+        run: |
+          sdk=macosx
+          if [[ "${{ matrix.target }}" == ios ]]; then sdk=iphonesimulator; fi
+          bash core/apple/verify-services.sh "$sdk"
       - run: bash core/apple/stage.sh "${{ matrix.target }}"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
@@ -82,13 +89,8 @@ jobs:
       - name: Verify signed plugin calls and service drivers
         run: |
           platform=macos
-          sdk=macosx
-          if [[ "${{ matrix.target }}" == ios ]]; then
-            platform=ios
-            sdk=iphonesimulator
-          fi
+          if [[ "${{ matrix.target }}" == ios ]]; then platform=ios; fi
           bash sdk/scripts/check-apple-plugins.sh "$platform"
-          bash core/apple/verify-services.sh "$sdk"
           node core/apple/smoke.mjs "${{ matrix.target }}" .run/apple/muon-ui-*.tgz sdk/.build/apple-plugins/"$platform"/*.tgz
       - name: Collect diagnostics
         if: failure()

@@ -5,6 +5,14 @@ output="$PWD/.run/apple/ios"
 mkdir -p "$output/renderer" "$output/licenses"
 node --test core/apple/ios/renderer.test.mjs
 node_modules/.bin/rolldown core/apple/ios/renderer.mts --format iife --file "$output/renderer/bridge.js"
+bash core/cef/build_yyjson.sh
+node core/common/prepare-quickjs-source.mjs
+quick_version=$(node -p 'require("./core/common/quickjs-source.json").version')
+quick="core/common/.deps/quickjs/quickjs-$quick_version"
+yyjson=core/cef/.deps/src/yyjson-0.12.0/src
+cp "$quick/LICENSE" "$output/licenses/QuickJS"
+cp "$yyjson/../LICENSE" "$output/licenses/yyjson"
+cp deps/tra-ffic/deps/libffi/LICENSE "$output/licenses/libffi"
 libs=()
 for sdk in iphoneos iphonesimulator; do
   dest="$PWD/.run/apple/$sdk"
@@ -16,9 +24,17 @@ for sdk in iphoneos iphonesimulator; do
   ffi="$dest/$sdk-$version/arm64-15.0/libffi"
   if [[ ! -f "$ffi/.libs/libffi.a" ]]; then bash core/apple/verify-runtime.sh "$sdk"; fi
   compiler+=(-Isdk/include -Ideps/sha2 -Ideps/cardio/include -Ideps/tra-ffic/include
-    -isystem "$ffi/include" -DCARDIO_WITH_CFRUNLOOP=1)
+    -isystem "$ffi/include" -DCARDIO_WITH_CFRUNLOOP=1
+    -I"$yyjson" -isystem "$quick" "-DMUON_QUICKJS_VERSION=\"$quick_version\"")
   objects=("$dest/sha2.o" "$ffi/.libs/libffi.a")
-  for file in core/apple/ios/*.mm core/common/src/{config/muon_glob,muon_filesystem,muon_sha256,rpc/muon_rpc,rpc/muon_rpc_host}.cpp core/common/src/plugins/*.cpp; do
+  for file in "$quick"/{quickjs,dtoa,libregexp,libunicode,cutils}.c "$yyjson"/yyjson.c; do
+    obj="$dest/$(basename "$file").o"
+    xcrun --sdk "$sdk" clang -target "$triple" -std=gnu11 -O2 -fwrapv "-DCONFIG_VERSION=\"$quick_version\"" -c "$file" -o "$obj"
+    objects+=("$obj")
+  done
+  for file in core/common/src/quickjs/muon_quickjs_engine.cpp \
+    core/common/src/services/muon_{service_broker,service_controller,service_lifecycle,service_http,service_io,service_files,service_value,service_interface,service_execution_router,native_service_library,native_service_host,quickjs_service_host}.cpp \
+    core/apple/ios/*.mm core/common/src/{config/muon_glob,muon_filesystem,muon_sha256,rpc/muon_rpc,rpc/muon_rpc_host}.cpp core/common/src/plugins/*.cpp; do
     flags=()
     if [[ "$file" == *.mm ]]; then flags=(-fobjc-arc); fi
     obj="$dest/$(basename "$file").o"

@@ -103,6 +103,7 @@ export const buildMac = async (
   name: string,
   meta: ReturnType<typeof appleMetadata>,
   app: string,
+  services = false,
 ) => {
   const runtime = join(pkg, "runtime", target);
   const archive = await prepareMac(pkg, target);
@@ -116,6 +117,11 @@ export const buildMac = async (
     await appPlist(name, meta, false),
   );
   await copyFile(join(runtime, "muon-core"), executable);
+  if (services) {
+    const host = join(contents, "MacOS/muon-service-host");
+    await copyFile(join(runtime, "muon-service-host"), host);
+    await run("codesign", ["--force", "--sign", "-", host]);
+  }
   const temp = await mkdtemp(join(dirname(app), ".framework-"));
   try {
     await run("tar", ["-xjf", archive, "-C", temp]);

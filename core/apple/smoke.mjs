@@ -19,6 +19,12 @@ run("npm",["install","--no-fund","--no-audit",archive,"vite@8",...packages]);
 if(packages.length){
  const config=JSON.parse(readFileSync("muon.json","utf8"));
  for(const name of ["echo","counter"])config.plugin.plugins.push({name,allow:["muon."+name+".*"],native:{package:"muon-sample-"+name}});
+ config.plugin.plugins[0].allow.push("muon.services.*");
+ config.services={
+   worker:{runtime:"native",artifact:"node_modules/muon-sample-worker/muon-service.json"},
+   source:{runtime:"quickjs",entry:"worker.js"},
+   compiled:{runtime:"quickjs",entry:"worker.js",bytecode:true}
+ };
  writeFileSync("muon.json",JSON.stringify(config));
  writeFileSync(".env","VITE_MUON_PLUGINS=true");
 }

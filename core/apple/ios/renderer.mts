@@ -1,5 +1,6 @@
 // muon - Injected only into the application's main frame.
 import {installMuonWebViewCapabilityBridge} from "../../android/renderer/webview-rpc.ts";
+import {createMuonServicesApi} from "../../common/renderer/services.ts";
 import {createIosClient} from "./transport.mts";
 
 declare const webkit:{messageHandlers:{muon:{postMessage:(request:unknown)=>Promise<unknown>}}};
@@ -11,7 +12,8 @@ if(__muonSimple){
   const methods=["readTextFile","writeTextFile","readFile","writeFile"];
   const fs=Object.fromEntries(methods.map(name=>[name,(...args:unknown[])=>client.call("","muon.fs."+name,args)]));
   const environments={getRuntimeInfo:async()=>JSON.parse(String(await client.call("","muon.environments.getRuntimeInfo",[])))};
-  Object.defineProperty(globalThis,"muon",{value:{fs,environments}});
+  const services=createMuonServicesApi((name,json)=>client.call("","muon.services."+name,[json]));
+  Object.defineProperty(globalThis,"muon",{value:{fs,environments,services}});
   for(const path of __muonFunctions){
     const parts=path.split(".");
     const name=parts.pop()!;

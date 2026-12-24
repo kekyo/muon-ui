@@ -42,9 +42,9 @@ jobs:
             brew list --versions "$tool" >/dev/null || brew install "$tool"
           done
           npm ci
-      - name: Run native Mac tests
+      - name: Build native applications and host runtime
         if: matrix.target != 'ios'
-        run: bash core/apple/verify-runtime.sh macosx
+        run: bash core/cef/build_macos.sh "${{ matrix.target }}"
       - name: Link for iPhone and run the same driver in Simulator
         if: matrix.target == 'ios'
         run: |
@@ -54,9 +54,9 @@ jobs:
           echo "MUON_SIMULATOR=$MUON_SIMULATOR" >> "$GITHUB_ENV"
           xcrun simctl bootstatus "$MUON_SIMULATOR" -b
           bash core/apple/verify-runtime.sh iphonesimulator
-      - name: Build native applications and host runtime
+      - name: Run native Mac tests
         if: matrix.target != 'ios'
-        run: bash core/cef/build_macos.sh "${{ matrix.target }}"
+        run: bash core/apple/verify-runtime.sh macosx
       - name: Build static XCFramework
         if: matrix.target == 'ios'
         run: bash core/apple/build-ios.sh
@@ -73,6 +73,17 @@ jobs:
           npm pack --ignore-scripts --workspace muon-ui --pack-destination .run/apple
       - name: Exercise offline and development launches
         run: node core/apple/smoke.mjs "${{ matrix.target }}" .run/apple/muon-ui-*.tgz
+      - name: Verify signed plugin calls and service drivers
+        run: |
+          platform=macos
+          sdk=macosx
+          if [[ "${{ matrix.target }}" == ios ]]; then
+            platform=ios
+            sdk=iphonesimulator
+          fi
+          bash sdk/scripts/check-apple-plugins.sh "$platform"
+          bash core/apple/verify-services.sh "$sdk"
+          node core/apple/smoke.mjs "${{ matrix.target }}" .run/apple/muon-ui-*.tgz sdk/.build/apple-plugins/"$platform"/*.tgz
       - name: Collect diagnostics
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

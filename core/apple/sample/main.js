@@ -3,6 +3,10 @@ import { revision } from "./revision.js";
 const output=document.querySelector("output");
 const run=async version=>{
  const fs=globalThis.muon.fs;
+ if(import.meta.env.VITE_MUON_PLUGINS==="true"){
+   const {counter,echo}=globalThis.muon;
+   if(await echo.echo(await counter.increment(41))!==42)throw Error("Plugin result mismatch");
+ }
  const text="Muon 日本語 "+version;
  await fs.writeTextFile("sample.txt",text,"utf8");
  if(await fs.readTextFile("sample.txt","utf8")!==text)throw Error("Text mismatch");

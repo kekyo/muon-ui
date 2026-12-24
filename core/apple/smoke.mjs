@@ -6,7 +6,8 @@ import {join,resolve} from "node:path";
 import {tmpdir} from "node:os";
 import {setTimeout as wait} from "node:timers/promises";
 import assert from "node:assert/strict";
-const [target,file]=process.argv.slice(2);
+const [target,file,...plugins]=process.argv.slice(2);
+const packages=plugins.map(p=>resolve(p));
 const archive=resolve(file);
 const root=mkdtempSync(join(tmpdir(),"muon-consumer-"));
 cpSync(new URL("sample",import.meta.url),root,{recursive:true});
@@ -14,7 +15,13 @@ process.chdir(root);
 console.log(root,target);
 const run=(command,args)=>execFileSync(command,args,{stdio:"inherit"});
 const output=(command,args)=>execFileSync(command,args,{encoding:"utf8",stdio:["ignore","pipe","inherit"]}).trim();
-run("npm",["install","--no-fund","--no-audit",archive,"vite@8"]);
+run("npm",["install","--no-fund","--no-audit",archive,"vite@8",...packages]);
+if(packages.length){
+ const config=JSON.parse(readFileSync("muon.json","utf8"));
+ for(const name of ["echo","counter"])config.plugin.plugins.push({name,allow:["muon."+name+".*"],native:{package:"muon-sample-"+name}});
+ writeFileSync("muon.json",JSON.stringify(config));
+ writeFileSync(".env","VITE_MUON_PLUGINS=true");
+}
 const cli="./node_modules/.bin/muon";
 const ios=target==="ios";
 const id="org.muon.sample";

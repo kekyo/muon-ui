@@ -9,12 +9,15 @@
 #include <cassert>
 #include <iostream>
 
+struct TransportFailure {};
+
 struct Channel {
   std::vector<std::string> sent;
   std::optional<cardio::promise_source<std::string>> next;
   std::optional<cardio::promise_source<void>> written;
   bool closed = false;
   bool fail_write = false;
+  bool nonstandard_close = false;
   int connects = 0;
   std::function<void(const std::string&)> on_sent;
 
@@ -40,7 +43,8 @@ struct Channel {
           if (next) {
             auto current = std::move(*next);
             next.reset();
-            current.try_reject(std::make_exception_ptr(std::runtime_error("channel closed")));
+            if (nonstandard_close) current.try_reject(std::make_exception_ptr(TransportFailure{}));
+            else current.try_reject(std::make_exception_ptr(std::runtime_error("channel closed")));
           }
         }};
   }
@@ -66,6 +70,40 @@ static cardio::promise<std::string> Failure(cardio::promise<std::string> pending
 }
 
 static cardio::promise<void> Tests(bool& passed) {
+  {
+    // Closing a page cancels an outstanding read. The disposal barrier must
+    // still open if the native transport reports a non-std exception.
+    Channel channel;
+    channel.nonstandard_close = true;
+    MuonServiceClient client([&](cardio::cancellation) -> cardio::promise<MuonServiceTransport> {
+      co_return channel.Transport();
+    });
+    auto pending = Failure(client.Call("acquire", R"({"serviceId":"worker"})"));
+    co_await channel.WaitSent(1);
+    auto first = client.Close();
+    auto second = client.Close();
+    assert(co_await pending == "Service page session ended");
+    co_await first;
+    co_await second;
+    assert(channel.closed);
+  }
+  for (const std::string stage : {"connect", "read", "write"}) {
+    Channel channel;
+    MuonServiceClient client([&](cardio::cancellation) -> cardio::promise<MuonServiceTransport> {
+      if (stage == "connect") throw TransportFailure{};
+      auto transport = channel.Transport();
+      if (stage == "read")
+        transport.read = []() -> cardio::promise<std::string> { throw TransportFailure{}; };
+      if (stage == "write")
+        transport.write = [](std::string) -> cardio::promise<void> { throw TransportFailure{}; };
+      co_return transport;
+    });
+    const auto reason = co_await Failure(client.Call("acquire", R"({"serviceId":"worker"})"));
+    assert(reason == "Service transport " + stage + " failed");
+    co_await client.Close();
+    assert(client.IsClosed());
+    assert(stage == "connect" || channel.closed);
+  }
   {
     Channel channel;
     MuonServiceClient client([&](cardio::cancellation) -> cardio::promise<MuonServiceTransport> {

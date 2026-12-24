@@ -1476,6 +1476,11 @@ if(APPLE)
   target_include_directories(muon_server_socket_test PRIVATE "${MUON_COMMON_ROOT}/src")
   target_link_libraries(muon_server_socket_test PRIVATE muon_cardio)
   add_test(NAME server_socket COMMAND muon_server_socket_test)
+  add_executable(muon_service_client_test ../common-test/muon_service_client_test.cpp)
+  target_compile_features(muon_service_client_test PRIVATE cxx_std_20)
+  target_compile_options(muon_service_client_test PRIVATE -UNDEBUG)
+  target_link_libraries(muon_service_client_test PRIVATE muon_service_desktop)
+  add_test(NAME service_client COMMAND muon_service_client_test)
   add_library(muon_macos_test_service SHARED ../../sdk/examples/services/native-echo.c)
   target_include_directories(muon_macos_test_service PRIVATE ../../sdk/include)
   add_executable(muon_macos_services_test
@@ -1488,7 +1493,7 @@ if(APPLE)
     $<TARGET_FILE:muon_service_host> $<TARGET_FILE:muon_macos_test_service>)
   add_test(NAME macos_services_browser COMMAND muon_macos_services_test
     $<TARGET_FILE:muon_service_host> $<TARGET_FILE:muon_macos_test_service> --browser)
-  set_tests_properties(macos_services macos_services_browser PROPERTIES TIMEOUT 30
+  set_tests_properties(service_client macos_services macos_services_browser PROPERTIES TIMEOUT 30
     ENVIRONMENT "DYLD_LIBRARY_PATH=$<TARGET_FILE_DIR:cardio_shared>")
   return()
 endif()

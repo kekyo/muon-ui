@@ -15,7 +15,7 @@
 #include <unistd.h>
 
 template<class Session>
-static cardio::promise<void> CheckSession(Session& session, bool& passed) {
+static cardio::promise<void> CheckSession(Session& session, bool& passed, bool shutdown) {
   const auto caller = std::this_thread::get_id();
   try {
     // The browser can submit its first acquire while the monitor is connecting.
@@ -51,7 +51,7 @@ static cardio::promise<void> CheckSession(Session& session, bool& passed) {
     std::cerr << error.what() << '\n';
   }
   try {
-    co_await session.Stop(true);
+    co_await session.Stop(shutdown);
     if (std::this_thread::get_id() != caller) {
       throw std::runtime_error("Service shutdown resumed outside the UI thread");
     }
@@ -64,7 +64,8 @@ static cardio::promise<void> CheckSession(Session& session, bool& passed) {
 
 static cardio::promise<void> CheckBrowser(MuonMacServiceSession& session, bool& passed,
                                          cardio::dispatcher_group& group) {
-  co_await CheckSession(session, passed);
+  // Closing the last browser window relies on EOF on the bootstrap channel.
+  co_await CheckSession(session, passed, false);
 #if CARDIO_WITH_CFRUNLOOP
   (void)group;
   CFRunLoopStop(CFRunLoopGetCurrent());
@@ -122,7 +123,7 @@ auto main(int argc, char** argv) -> int {
     cardio::dispatcher_host dispatcher;
     cardio::set_current_dispatcher(&dispatcher);
     MuonServiceSession session(std::move(options));
-    auto pending = CheckSession(session, passed);
+    auto pending = CheckSession(session, passed, true);
     dispatcher.park();
     cardio::set_current_dispatcher(nullptr);
   }

@@ -78,7 +78,7 @@ cmake -S . -B "$build" -G Ninja \
   -DMUON_CEF_SHA1="$sha1" -DMUON_CEF_SHA256="$sha256" \
   -DMUON_RUNTIME_DIR="$dist" -DMUON_RUNTIME_INCLUDE_APP_FILES=OFF \
   -DMUON_CONFIG_COPY_MODE=none -DMUON_BUILD_TESTS=OFF
-cmake --build "$build" --target muon-core muon_service_host muon_macos_services_test muon_server_socket_test muon_macos_paths_test muon_builtin_fs_posix_test
+cmake --build "$build" --target muon-core muon_service_host muon_macos_services_test muon_service_client_test muon_server_socket_test muon_macos_paths_test muon_builtin_fs_posix_test
 ctest --test-dir "$build" --output-on-failure
 cp "$build/generated/cef-reference.json" "$dist/"
 cp "$build/cardio/libcardio.dylib" "$dist/"

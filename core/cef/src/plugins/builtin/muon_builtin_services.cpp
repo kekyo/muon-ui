@@ -134,10 +134,19 @@ static void ReleaseOwner(const char* owner) { if (session && owner) session->Rel
 static cardio::promise<void> StopAsync(std::shared_ptr<BuiltinServiceSession> state,
     std::shared_ptr<UiOnlyLogin> local, bool shutdown, muon_plugin_stop_completion completion, void* data) {
   try {
-    if (state) co_await state->Stop(shutdown);
+    if (state) {
+#if defined(__APPLE__)
+      LogMuonMessage(kMuonLogSourceMuon, kMuonLogLevelInfo, "Stopping service session");
+#endif
+      co_await state->Stop(shutdown);
+#if defined(__APPLE__)
+      LogMuonMessage(kMuonLogSourceMuon, kMuonLogLevelInfo, "Service session stopped");
+#endif
+    }
     else if (local) { auto lock = std::move(co_await local->access.lock()); }
   }
   catch (const std::exception& error) { std::fprintf(stderr, "muon services shutdown: %s\n", error.what()); }
+  catch (...) { std::fprintf(stderr, "muon services shutdown: unknown transport failure\n"); }
   completion(data);
 }
 static void Stop(muon_plugin_stop_completion completion, void* data) {

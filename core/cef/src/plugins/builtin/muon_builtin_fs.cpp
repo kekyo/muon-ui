@@ -2561,6 +2561,7 @@ static cardio::promise<void> EnsureDirectoryAsync(
       throw std::runtime_error("Path already exists");
     }
   }
+  co_return;
 }
 
 static cardio::promise<std::string> StatAsync(

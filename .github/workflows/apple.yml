@@ -1,15 +1,13 @@
 name: Apple
 on:
-  push:
-    branches: ['feature/plan31', develop, main]
-  pull_request:
+  workflow_call:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   runtime:
     concurrency:
-      group: apple-package-${{ matrix.target }}-${{ github.event.pull_request.number || github.ref }}
+      group: apple-${{ github.workflow }}-${{ matrix.target }}-${{ github.event.pull_request.number || github.ref }}
       cancel-in-progress: true
     strategy:
       fail-fast: false
@@ -104,6 +102,13 @@ jobs:
           name: examples-${{ matrix.target }}
           path: sdk/.build/apple-plugins/*/*.tgz
           if-no-files-found: error
+      - name: Capture Simulator diagnostics
+        if: failure() && matrix.target == 'ios' && env.MUON_SIMULATOR != ''
+        run: |
+          mkdir -p .run/apple
+          xcrun simctl io "$MUON_SIMULATOR" screenshot .run/apple/screen.png || true
+          xcrun simctl spawn "$MUON_SIMULATOR" log show --last 5m --style compact --predicate 'process == "MuonApp"' > .run/apple/simulator.log || true
+          tail -80 .run/apple/simulator.log
       - name: Collect diagnostics
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -111,5 +116,7 @@ jobs:
           name: diagnostics-${{ matrix.target }}
           path: |
             .run/apple/**/*.log
+            .run/apple/screen.png
+            ~/Library/Logs/DiagnosticReports/MuonApp*.ips
             ~/Library/Logs/DiagnosticReports/muon*.ips
           include-hidden-files: true

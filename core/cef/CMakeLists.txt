@@ -787,23 +787,34 @@ MUON_APPLY_SANITIZERS(muon_rpc_core)
 include("${MUON_COMMON_ROOT}/cmake/MuonPluginRuntimeCore.cmake")
 muon_add_plugin_runtime_core(muon_plugin_runtime_core)
 
-if(NOT APPLE)
 if(WIN32)
   set(MUON_SERVICE_PLATFORM windows)
 else()
   set(MUON_SERVICE_PLATFORM linux)
 endif()
-set(MUON_SERVICE_LOGIN_SOURCES
-  ../service-host/muon_service_policy_${MUON_SERVICE_PLATFORM}.cpp
-  ../service-host/muon_service_login.cpp
-  ../service-host/muon_service_startup.cpp)
+if(APPLE)
+  # The POSIX host and transport are shared. macOS launches with posix_spawn
+  # and intentionally has no Node, login policy or session monitor backends.
+  set(MUON_SERVICE_PROCESS_SOURCES ../service-host/muon_service_process_macos.cpp)
+else()
+  set(MUON_SERVICE_LOGIN_SOURCES
+    ../service-host/muon_service_policy_${MUON_SERVICE_PLATFORM}.cpp
+    ../service-host/muon_service_login.cpp
+    ../service-host/muon_service_startup.cpp)
+  set(MUON_SERVICE_PROCESS_SOURCES
+    ../service-host/muon_service_process_lock_${MUON_SERVICE_PLATFORM}.cpp
+    ../service-host/muon_service_process_${MUON_SERVICE_PLATFORM}.cpp)
+  set(MUON_SERVICE_HOST_SOURCES
+    ../service-host/muon_node_service_host.cpp
+    ../../node/native/node_process.cpp
+    src/config/muon_autostart.cpp)
+endif()
 add_library(muon_service_desktop STATIC
   ${MUON_SERVICE_LOGIN_SOURCES}
   ${MUON_COMMON_ROOT}/src/services/muon_service_client.cpp
   ${MUON_COMMON_ROOT}/src/services/muon_service_session.cpp
   ../service-host/muon_service_transport_${MUON_SERVICE_PLATFORM}.cpp
-  ../service-host/muon_service_process_lock_${MUON_SERVICE_PLATFORM}.cpp
-  ../service-host/muon_service_process_${MUON_SERVICE_PLATFORM}.cpp)
+  ${MUON_SERVICE_PROCESS_SOURCES})
 target_compile_features(muon_service_desktop PRIVATE cxx_std_20)
 target_include_directories(muon_service_desktop PUBLIC
   "${MUON_COMMON_ROOT}/src" "${MUON_COMMON_ROOT}/include"
@@ -816,13 +827,11 @@ string(JSON MUON_QUICKJS_VERSION GET "${MUON_QUICKJS_PROFILE}" version)
 muon_add_quickjs(muon_service_quickjs
   "${MUON_COMMON_ROOT}/.deps/quickjs/quickjs-${MUON_QUICKJS_VERSION}")
 add_executable(muon_service_host
-  ../service-host/muon_node_service_host.cpp
-  ../../node/native/node_process.cpp
+  ${MUON_SERVICE_HOST_SOURCES}
   ../service-host/muon_service_host_${MUON_SERVICE_PLATFORM}.cpp
   ${MUON_SERVICE_LOGIN_SOURCES}
   ../service-host/muon_service_protocol.cpp
   ../service-host/muon_service_plugins.cpp
-  src/config/muon_autostart.cpp
   src/config/muon_paths.cpp
   src/config/muon_startup.cpp
   src/muon_string_helpers.cpp
@@ -864,12 +873,16 @@ if(WIN32)
   target_compile_definitions(muon_service_desktop PRIVATE _WIN32_WINNT=0x0601)
   target_compile_definitions(muon_service_host PRIVATE _WIN32_WINNT=0x0601 NOMINMAX)
   target_link_options(muon_service_host PRIVATE -municode)
+elseif(APPLE)
+  target_compile_definitions(muon_service_host PRIVATE MUON_SERVICE_MACOS=1)
+  set_target_properties(muon_service_host PROPERTIES
+    BUILD_WITH_INSTALL_RPATH ON
+    INSTALL_RPATH "@executable_path/../Frameworks;@executable_path/../Frameworks/Services")
 else()
   target_sources(muon_service_host PRIVATE ../service-host/muon_service_http_linux.cpp ../service-host/muon_service_session_monitor.cpp)
   target_link_libraries(muon_service_host PRIVATE muon_llhttp)
 endif()
 MUON_APPLY_SANITIZERS(muon_service_host)
-endif()
 
 set(APP_SOURCES
   src/main.cpp
@@ -1040,7 +1053,6 @@ endif()
 if(APPLE)
   list(REMOVE_ITEM APP_SOURCES
     src/config/muon_autostart.cpp
-    src/plugins/builtin/muon_builtin_services.cpp
     src/plugins/builtin/muon_builtin_fs_gio_read_source.cpp)
   list(APPEND APP_SOURCES
     src/platform/muon_macos.mm
@@ -1051,19 +1063,19 @@ if(APPLE)
     src/ui/muon_ui_notification_activation.cpp
     src/ui/muon_ui_title_bar.cpp)
 else()
-add_library(muon_ui SHARED
-  ${MUON_COMMON_ROOT}/src/muon_json_helpers.cpp
-  ${MUON_COMMON_ROOT}/src/muon_json_helpers.h
-  src/plugins/builtin/muon_builtin_fs_dialogs.cpp
-  src/plugins/builtin/muon_builtin_fs_dialogs.h
-  src/plugins/builtin/muon_builtin_fs_helpers.cpp
-  src/plugins/builtin/muon_builtin_fs_helpers.h
-  src/ui/muon_ui_fs_dialogs.h
-  src/ui/muon_ui_notification_activation.cpp
-  src/ui/muon_ui_notification_activation.h
-  src/ui/muon_ui_title_bar.cpp
-  src/ui/muon_ui_title_bar.h
-  )
+  add_library(muon_ui SHARED
+    ${MUON_COMMON_ROOT}/src/muon_json_helpers.cpp
+    ${MUON_COMMON_ROOT}/src/muon_json_helpers.h
+    src/plugins/builtin/muon_builtin_fs_dialogs.cpp
+    src/plugins/builtin/muon_builtin_fs_dialogs.h
+    src/plugins/builtin/muon_builtin_fs_helpers.cpp
+    src/plugins/builtin/muon_builtin_fs_helpers.h
+    src/ui/muon_ui_fs_dialogs.h
+    src/ui/muon_ui_notification_activation.cpp
+    src/ui/muon_ui_notification_activation.h
+    src/ui/muon_ui_title_bar.cpp
+    src/ui/muon_ui_title_bar.h
+    )
 endif()
 set_target_properties(muon_ui PROPERTIES
   OUTPUT_NAME "muon-ui"
@@ -1115,6 +1127,7 @@ if(APPLE)
   set(MUON_CORE_PAYLOAD_ITEMS
     "${APP_EXECUTABLE_NAME}"
     "muon-helper"
+    "muon-service-host"
     "${MUON_CARDIO_RUNTIME_LIBRARY_NAME}")
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   list(APPEND MUON_CORE_PAYLOAD_ITEMS
@@ -1360,7 +1373,7 @@ if(APPLE)
   target_compile_definitions(${APP_NAME} PRIVATE ${CEF_COMPILER_DEFINES})
   set_target_properties(${APP_NAME} PROPERTIES
     BUILD_WITH_INSTALL_RPATH ON
-    INSTALL_RPATH "@executable_path/../Frameworks;@executable_path/../../..")
+    INSTALL_RPATH "@executable_path/../Frameworks;@executable_path/../Frameworks/Plugins;@executable_path/../../..")
 else()
   SET_EXECUTABLE_TARGET_PROPERTIES(${APP_NAME})
 endif()
@@ -1372,7 +1385,7 @@ target_link_libraries(${APP_NAME} PRIVATE
   muon_ui
   muon_cardio
   muon_plugin_runtime_core
-  $<$<NOT:$<BOOL:${APPLE}>>:muon_service_desktop>
+  muon_service_desktop
   muon_rpc_core
   muon_sha2
   muon_sha1
@@ -1463,6 +1476,17 @@ if(APPLE)
   target_include_directories(muon_server_socket_test PRIVATE "${MUON_COMMON_ROOT}/src")
   target_link_libraries(muon_server_socket_test PRIVATE muon_cardio)
   add_test(NAME server_socket COMMAND muon_server_socket_test)
+  add_library(muon_macos_test_service SHARED ../../sdk/examples/services/native-echo.c)
+  target_include_directories(muon_macos_test_service PRIVATE ../../sdk/include)
+  add_executable(muon_macos_services_test
+    ../cef-test/native/muon_macos_services_test.cpp)
+  target_compile_features(muon_macos_services_test PRIVATE cxx_std_20)
+  target_link_libraries(muon_macos_services_test PRIVATE muon_service_desktop)
+  add_dependencies(muon_macos_services_test muon_macos_test_service)
+  add_test(NAME macos_services COMMAND muon_macos_services_test
+    $<TARGET_FILE:muon_service_host> $<TARGET_FILE:muon_macos_test_service>)
+  set_tests_properties(macos_services PROPERTIES TIMEOUT 30
+    ENVIRONMENT "DYLD_LIBRARY_PATH=$<TARGET_FILE_DIR:cardio_shared>")
   return()
 endif()
 

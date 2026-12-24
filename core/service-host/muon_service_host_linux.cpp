@@ -24,7 +24,12 @@
 #include <cardio.h>
 #include <yyjson.h>
 #include <sys/file.h>
+#if defined(MUON_SERVICE_MACOS)
+#include <fstream>
+#include <fcntl.h>
+#else
 #include <sys/signalfd.h>
+#endif
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -60,6 +65,42 @@ static bool ValidId(const std::string& id) {
       id.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-") ==
           std::string::npos;
 }
+
+#if defined(MUON_SERVICE_MACOS)
+using ServiceDispatcherGroup = cardio::dispatcher_group;
+using ServiceDispatcher = cardio::dispatcher_host;
+
+auto RunMuonServiceFileWork(std::function<void()> work) -> cardio::promise<void> {
+  return cardio::promises::start_new(std::move(work));
+}
+
+static auto MakeDirectory(std::filesystem::path path) -> cardio::promise<void> {
+  return RunMuonServiceFileWork([path = std::move(path)] {
+    std::filesystem::create_directories(path);
+  });
+}
+
+static auto ReadServiceFile(std::filesystem::path path, cardio::cancellation cancel)
+    -> cardio::promise<std::string> {
+  return cardio::promises::start_new([path = std::move(path), cancel] {
+    std::ifstream input(path, std::ios::binary);
+    if (!input) throw std::runtime_error("Cannot open service file: " + path.string());
+    std::string contents;
+    std::array<char, 65536> bytes;
+    while (input) {
+      cancel.throw_if_cancellation_requested();
+      input.read(bytes.data(), bytes.size());
+      contents.append(bytes.data(), static_cast<size_t>(input.gcount()));
+      if (contents.size() > 8 * 1024 * 1024)
+        throw std::invalid_argument("Service file exceeds 8 MiB");
+    }
+    if (!input.eof()) throw std::runtime_error("Cannot read service file: " + path.string());
+    return contents;
+  });
+}
+#else
+using ServiceDispatcherGroup = cardio::dispatcher_group_glib;
+using ServiceDispatcher = cardio::dispatcher_host_glib;
 
 static cardio::promise<void> MakeDirectory(std::filesystem::path path) {
   if (path.empty() || path == path.root_path()) co_return;
@@ -101,6 +142,8 @@ static cardio::promise<std::string> ReadServiceFile(std::filesystem::path path,
   co_return contents;
 }
 
+#endif
+
 struct Peer {
   int fd;
   std::string owner;
@@ -117,8 +160,8 @@ struct Peer {
 // so all factory callbacks and transport lifecycle changes have one owner.
 class ServiceProcess final {
  public:
-  ServiceProcess(cardio::dispatcher_group_glib& group,
-                 cardio::dispatcher_host_glib& dispatcher,
+  ServiceProcess(ServiceDispatcherGroup& group,
+                 ServiceDispatcher& dispatcher,
                  std::string endpoint, std::string data_root, bool bootstrap, bool development)
       : group_(group), dispatcher_(dispatcher), endpoint_(std::move(endpoint)),
         data_root_(std::move(data_root)), bootstrap_open_(bootstrap), development_(development) {}
@@ -128,7 +171,9 @@ class ServiceProcess final {
     protocol_.reset();
     broker_.reset();
     controller_.reset();
+#if !defined(MUON_SERVICE_MACOS)
     node_.reset();
+#endif
     quickjs_.reset();
     plugin_startup_.reset();
     plugins_.reset();
@@ -142,7 +187,12 @@ class ServiceProcess final {
 
   cardio::promise<void> Run(std::string config, sigset_t signals, std::string startup, muon_service_start_reason resident_reason) {
     try {
+#if defined(MUON_SERVICE_MACOS)
+      (void)signals;
+      (void)startup;
+#else
       co_await RunMuonServiceFileWork([this] { runtime_lease_.Acquire(); });
+#endif
       co_await MakeDirectory(std::filesystem::path(endpoint_).parent_path());
       co_await MakeDirectory(data_root_);
       LockEndpoint();
@@ -183,21 +233,32 @@ class ServiceProcess final {
           }
         }
         co_await MakeDirectory(directory);
+#if defined(MUON_SERVICE_MACOS)
+        if (runtime == "node" || yyjson_get_bool(autostart))
+          throw std::invalid_argument("Node.js and login autostart are unavailable on macOS");
+        const auto preference = std::nullopt;
+#else
         const auto preference = co_await LoadMuonServiceAutostart(std::filesystem::path(data_root_) / ".autostart" / id);
+#endif
         definitions.push_back({id, yyjson_get_bool(autostart), preference});
         if (yyjson_arr_size(yyjson_obj_get(value, "plugins"))) plugin_services_.insert(id);
-        const auto resolve_node_path = [&](const char* name) { return (std::filesystem::path(config).parent_path() / StringValue(yyjson_obj_get(value, name))).lexically_normal().string(); };
         spec.io = CreateDesktopMuonServiceIo(yyjson_obj_get(value, "io"));
+#if !defined(MUON_SERVICE_MACOS)
+        const auto resolve_node_path = [&](const char* name) { return (std::filesystem::path(config).parent_path() / StringValue(yyjson_obj_get(value, name))).lexically_normal().string(); };
         if (runtime == "node") nodes_.emplace(id, MuonNodeServiceSpec{
             id, library, StringValue(yyjson_obj_get(value, "entry")),
             resolve_node_path("executable"), resolve_node_path("bridge"), spec.data_directory, std::move(spec.config),
             MUON_SERVICE_START_ACQUIRE, {}, spec.io});
-        else if (runtime == "native") specs_.emplace(id, std::move(spec));
+        else
+#endif
+        if (runtime == "native") specs_.emplace(id, std::move(spec));
         else scripts_.emplace(id, MuonQuickJsServiceSpec{
             id, spec.library_path, {}, spec.data_directory, std::move(spec.config),
             std::nullopt, MUON_SERVICE_START_ACQUIRE, {}, spec.io});
       }
+#if !defined(MUON_SERVICE_MACOS)
       login_ = std::move(co_await CreateMuonServiceLoginPolicy(data_root_, definitions, std::move(startup)));
+#endif
       const auto post = [this](std::function<void()> task) { Post(std::move(task)); };
       plugins_ = CreateMuonDesktopServicePlugins(yyjson_doc_get_root(document.get()),
           std::filesystem::path(config).parent_path(), dispatcher_, [this](std::function<void()> task) {
@@ -234,46 +295,75 @@ class ServiceProcess final {
             std::cerr << id << ": " << message << '\n';
           }, quickjs_platform.delay});
       if (plugins_) plugin_startup_ = std::make_unique<MuonQuickJsServicePlugins>(*plugins_, quickjs_platform.delay);
+#if !defined(MUON_SERVICE_MACOS)
       node_ = std::make_unique<MuonNodeServiceHost>(MuonNodeServicePlatform{
           post, quickjs_platform.delay, quickjs_platform.log, quickjs_platform.exited, std::chrono::seconds(10)});
+#endif
       quickjs_ = std::make_unique<MuonQuickJsServiceHost>(std::move(quickjs_platform));
       controller_ = std::make_unique<MuonServiceController>(definitions, MuonServiceBackend{
           [this](const MuonServiceSnapshot& state, auto complete) {
+#if !defined(MUON_SERVICE_MACOS)
             if (nodes_.contains(state.id)) node_->Start(MuonServiceSpecForGeneration(nodes_.at(state.id), state), state.generation, std::move(complete));
-            else if (scripts_.contains(state.id))
+            else
+#endif
+            if (scripts_.contains(state.id))
               cardio::fire_and_forget(StartScript(state, std::move(complete)));
             else native_->Start(MuonServiceSpecForGeneration(specs_.at(state.id), state), state.generation, std::move(complete));
           },
           [this](const MuonServiceSnapshot& state, auto complete) {
+#if !defined(MUON_SERVICE_MACOS)
             if (nodes_.contains(state.id)) node_->Stop(state.id, state.generation, std::move(complete), state.stop);
-            else if (scripts_.contains(state.id)) quickjs_->Stop(state.id, state.generation, std::move(complete), state.stop);
+            else
+#endif
+            if (scripts_.contains(state.id)) quickjs_->Stop(state.id, state.generation, std::move(complete), state.stop);
             else native_->Stop(state.id, state.generation, std::move(complete), state.stop);
           },
           [this](const std::string& id, bool enabled, auto complete) {
+#if defined(MUON_SERVICE_MACOS)
+            (void)id;
+            (void)enabled;
+            complete("Autostart is unavailable on macOS");
+#else
             cardio::fire_and_forget(SavePolicy(id, enabled, std::move(complete)));
+#endif
           },
           [this](const MuonServiceEvent& event) {
             protocol_->Notify(event);
+#if !defined(MUON_SERVICE_MACOS)
             if (event.kind == MuonServiceEventKind::Changed)
               std::cout << SerializeMuonServiceSnapshot(event.snapshot) << std::endl;
+#endif
           }, post}, resident_reason);
       broker_ = std::make_unique<MuonServiceBroker>(*controller_, RouteMuonServiceExecutions(
+#if defined(MUON_SERVICE_MACOS)
+          {native_->Execution(), quickjs_->Execution()},
+#else
           {native_->Execution(), quickjs_->Execution(), node_->Execution()},
+#endif
           [this](const std::string& id) { return nodes_.contains(id) ? size_t{2} : scripts_.contains(id) ? size_t{1} : size_t{0}; }));
       protocol_ = std::make_unique<MuonServiceProtocol>(*controller_,
           [this](const std::string& owner, const std::string& json) { Send(owner, json); },
+#if defined(MUON_SERVICE_MACOS)
+          MuonServiceUiPolicy{},
+#else
           MuonServiceUiPolicy{[this] { return login_->UiEnabled(); },
             [this](bool enabled, auto complete) {
               cardio::fire_and_forget(SavePolicy("", enabled, std::move(complete)));
             }, [this](std::string startup, auto complete) {
               cardio::fire_and_forget(ConfigureStartup(std::move(startup), std::move(complete)));
-            }}, MuonServiceCommunication{
+            }},
+#endif
+          MuonServiceCommunication{
             [this](const auto& reference, const auto& action, const auto& payload, auto reply) {
               broker_->Request(reference, action, payload, std::move(reply));
             }, [this](const auto& reference) { broker_->Release(reference); },
             [this](const auto& owner) { broker_->CloseOwner(owner); },
             [this] { broker_->Shutdown(); }});
       OpenListener();
+#if defined(MUON_SERVICE_MACOS)
+      ++io_count_;
+      cardio::fire_and_forget(Accept());
+#else
       signal_fd_ = signalfd(-1, &signals, SFD_CLOEXEC | SFD_NONBLOCK);
       Check(signal_fd_ >= 0, "signalfd");
       io_count_ += 2;
@@ -282,6 +372,7 @@ class ServiceProcess final {
       close_monitor_ = WatchMuonServiceSession([this] {
         Post([this] { controller_->Shutdown("Desktop session ending", {MUON_SERVICE_STOP_SESSION_ENDING}); });
       });
+#endif
       controller_->Activate();
       initialized_ = true;
       std::cout << "{\"ready\":true}" << std::endl;
@@ -338,6 +429,7 @@ class ServiceProcess final {
     MaybeFinish();
   }
 
+#if !defined(MUON_SERVICE_MACOS)
   cardio::promise<void> ConfigureStartup(std::string startup,
       std::function<void(const std::string&)> complete) {
     ++policy_jobs_;
@@ -360,6 +452,8 @@ class ServiceProcess final {
     MaybeFinish();
   }
 
+#endif
+
   void LockEndpoint() {
     struct stat parent{};
     const auto directory = std::filesystem::path(endpoint_).parent_path().string();
@@ -378,7 +472,14 @@ class ServiceProcess final {
       throw std::invalid_argument("Service endpoint path is too long");
     address.sun_family = AF_UNIX;
     std::memcpy(address.sun_path, endpoint_.c_str(), endpoint_.size() + 1);
+#if defined(__APPLE__)
+    address.sun_len = sizeof(address);
+    listener_ = socket(AF_UNIX, SOCK_STREAM, 0);
+    Check(listener_ >= 0 && fcntl(listener_, F_SETFD, FD_CLOEXEC) == 0 &&
+          fcntl(listener_, F_SETFL, O_NONBLOCK) == 0, "configure service listener");
+#else
     listener_ = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+#endif
     Check(listener_ >= 0, "socket");
     if (unlink(endpoint_.c_str()) != 0 && errno != ENOENT) Check(false, "unlink stale endpoint");
     Check(bind(listener_, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0, "bind");
@@ -442,7 +543,7 @@ class ServiceProcess final {
         size_t offset = 0;
         while (offset < output.size()) {
           const auto written = send(peer->fd, output.data() + offset, output.size() - offset,
-                                    MSG_NOSIGNAL);
+                                    0);  // This host ignores SIGPIPE before starting any threads.
           if (written < 0 && errno == EINTR) continue;
           if (written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
             co_await cardio::from_fd(peer->fd, cardio::fd_event::write,
@@ -498,6 +599,15 @@ class ServiceProcess final {
       while (!transport_stopping_) {
         co_await cardio::from_fd(listener_, cardio::fd_event::read,
                                 transport_cancellation_.get_cancellation());
+#if defined(__APPLE__)
+        const auto fd = accept(listener_, nullptr, nullptr);
+        if (fd < 0 && (errno == EAGAIN || errno == EINTR)) continue;
+        Check(fd >= 0, "accept");
+        uid_t uid = 0;
+        gid_t gid = 0;
+        if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0 || fcntl(fd, F_SETFL, O_NONBLOCK) < 0 ||
+            getpeereid(fd, &uid, &gid) || uid != geteuid()) {
+#else
         const auto fd = accept4(listener_, nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK);
         if (fd < 0 && (errno == EAGAIN || errno == EINTR)) continue;
         Check(fd >= 0, "accept");
@@ -505,6 +615,7 @@ class ServiceProcess final {
         socklen_t length = sizeof(credentials);
         if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &credentials, &length) != 0 ||
             credentials.uid != geteuid()) {
+#endif
           close(fd);
           continue;
         }
@@ -527,6 +638,7 @@ class ServiceProcess final {
     MaybeFinish();
   }
 
+#if !defined(MUON_SERVICE_MACOS)
   cardio::promise<void> WatchSignals() {
     try {
       co_await cardio::from_fd(signal_fd_, cardio::fd_event::read,
@@ -543,6 +655,8 @@ class ServiceProcess final {
     --io_count_;
     MaybeFinish();
   }
+
+#endif
 
   cardio::promise<void> WatchBootstrap() {
     bool updated = false;
@@ -573,17 +687,28 @@ class ServiceProcess final {
     }
     bootstrap_open_ = false;
     ever_connected_ = true;
+#if defined(MUON_SERVICE_MACOS)
+    if (!controller_->IsShuttingDown()) controller_->Shutdown("Browser session ended");
+#endif
     if (development_) controller_->Shutdown("Development session ended",
         {updated ? MUON_SERVICE_STOP_DEVELOPMENT_UPDATE : MUON_SERVICE_STOP_DEVELOPMENT_EXIT});
     --io_count_;
     MaybeFinish();
   }
 
+  bool NodeIsIdle() const {
+#if defined(MUON_SERVICE_MACOS)
+    return true;
+#else
+    return node_->IsIdle();
+#endif
+  }
+
   void MaybeFinish() {
     if (!initialized_ || finishing_ || policy_jobs_ != 0) return;
     if (!controller_->IsShuttingDown()) {
       if (ever_connected_ && !bootstrap_open_ && peers_.empty() &&
-          controller_->IsQuiescent() && native_->IsIdle() && quickjs_->IsIdle() && node_->IsIdle() && (!plugins_ || plugins_->IsIdle()) &&
+          controller_->IsQuiescent() && native_->IsIdle() && quickjs_->IsIdle() && NodeIsIdle() && (!plugins_ || plugins_->IsIdle()) &&
           (!plugin_startup_ || plugin_startup_->IsIdle()) && runtime_jobs_ == 0)
         controller_->Shutdown("No service references remain");
       else return;
@@ -595,7 +720,7 @@ class ServiceProcess final {
       transport_stopping_ = true;
       transport_cancellation_.cancel();
     }
-    if (controller_->IsQuiescent() && native_->IsIdle() && quickjs_->IsIdle() && node_->IsIdle() && (!plugins_ || plugins_->IsIdle()) &&
+    if (controller_->IsQuiescent() && native_->IsIdle() && quickjs_->IsIdle() && NodeIsIdle() && (!plugins_ || plugins_->IsIdle()) &&
           (!plugin_startup_ || plugin_startup_->IsIdle()) && runtime_jobs_ == 0 && posted_ == 0) {
       std::vector<std::shared_ptr<Peer>> peers;
       for (const auto& [owner, peer] : peers_) {
@@ -608,21 +733,25 @@ class ServiceProcess final {
     finishing_ = false;
   }
 
-  cardio::dispatcher_group_glib& group_;
-  cardio::dispatcher_host_glib& dispatcher_;
+  ServiceDispatcherGroup& group_;
+  ServiceDispatcher& dispatcher_;
   std::string endpoint_;
   MuonRuntimeLease runtime_lease_;
   std::string data_root_;
   std::map<std::string, MuonNativeServiceSpec> specs_;
   std::map<std::string, MuonQuickJsServiceSpec> scripts_;
   std::map<std::string, MuonNodeServiceSpec> nodes_;
+#if !defined(MUON_SERVICE_MACOS)
   std::unique_ptr<MuonNodeServiceHost> node_;
+#endif
   std::unique_ptr<MuonQuickJsServiceHost> quickjs_;
   std::unique_ptr<MuonServicePluginPool> plugins_;
   std::unique_ptr<MuonQuickJsServicePlugins> plugin_startup_;
   std::set<std::string> plugin_services_;
   size_t runtime_jobs_ = 0;
+#if !defined(MUON_SERVICE_MACOS)
   std::unique_ptr<MuonServiceLoginPolicy> login_;
+#endif
   size_t policy_jobs_ = 0;
   std::unique_ptr<MuonNativeServiceHost> native_;
   std::unique_ptr<MuonServiceController> controller_;
@@ -670,10 +799,12 @@ int main(int argc, char** argv) {
     // Block before GIO or a native service can create supporting threads.
     sigset_t signals;
     sigemptyset(&signals);
+#if !defined(MUON_SERVICE_MACOS)
     sigaddset(&signals, SIGTERM);
     sigaddset(&signals, SIGINT);
     sigaddset(&signals, SIGHUP);
     Check(sigprocmask(SIG_BLOCK, &signals, nullptr) == 0, "block shutdown signals");
+#endif
     // Readiness stdout may close with the UI while resident services keep
     // running. A later diagnostic/state write must never terminate the host.
     struct sigaction broken_pipe{};
@@ -681,12 +812,21 @@ int main(int argc, char** argv) {
     sigemptyset(&broken_pipe.sa_mask);
     Check(sigaction(SIGPIPE, &broken_pipe, nullptr) == 0, "ignore broken output pipe");
     umask(0077);
-    cardio::dispatcher_group_glib group;
-    cardio::dispatcher_host_glib dispatcher(group);
+#if defined(MUON_SERVICE_MACOS)
+    ServiceDispatcherGroup group(cardio::exit_condition::exit_by_manual);
+    ServiceDispatcher dispatcher(group);
+    cardio::set_current_dispatcher(&dispatcher);
+#else
+    ServiceDispatcherGroup group;
+    ServiceDispatcher dispatcher(group);
+#endif
     ServiceProcess process(group, dispatcher, arguments.at("--endpoint"), arguments.at("--data-root"), bootstrap, development);
     cardio::fire_and_forget(process.Run(arguments.at("--config"), signals,
         arguments.contains("--startup") ? arguments.at("--startup") : "", resident_reason));
     dispatcher.park();
+#if defined(MUON_SERVICE_MACOS)
+    cardio::set_current_dispatcher(nullptr);
+#endif
     return process.ExitCode();
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

@@ -137,11 +137,9 @@ CreateDesktopPlatformAdapter(
     if (const auto* metadata = GetMuonBuiltinNotificationsMetadata()) {
       initialization->plugins.push_back({metadata, "<builtin muon notifications>"});
     }
-#if !defined(__APPLE__)
     if (const auto* metadata = GetMuonBuiltinServicesMetadata()) {
       initialization->plugins.push_back({metadata, "<builtin muon services>"});
     }
-#endif
     InitializeMuonBuiltinServer(context);
     initialization->plugins.push_back({GetMuonBuiltinServerMetadata(), "<builtin muon server>"});
     initialization->cancel_owner_operations.push_back(
@@ -149,9 +147,7 @@ CreateDesktopPlatformAdapter(
     return true;
   };
   adapter->shutdown = []() {
-#if !defined(__APPLE__)
     ShutdownMuonBuiltinServices();
-#endif
     ShutdownMuonBuiltinServer();
     ShutdownMuonBuiltinNotifications();
     ShutdownMuonBuiltinExecutor();

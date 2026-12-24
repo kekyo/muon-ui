@@ -39,6 +39,7 @@ struct UiOnlyLogin {
 };
 static std::shared_ptr<UiOnlyLogin> ui_only;
 
+#if !defined(__APPLE__)
 static cardio::promise<bool> UiOnlyPreference(std::shared_ptr<UiOnlyLogin> state,
     std::optional<bool> enabled) {
   auto lock = std::move(co_await state->access.lock());
@@ -64,10 +65,16 @@ static cardio::promise<bool> UiOnlyPreference(std::shared_ptr<UiOnlyLogin> state
   co_return policy->UiEnabled();
 }
 
+#endif
+
 static cardio::promise<void> Start(std::shared_ptr<MuonServiceSession> state, std::shared_ptr<UiOnlyLogin> local) {
   try {
     if (state) co_await state->Start();
+#if !defined(__APPLE__)
     else co_await UiOnlyPreference(local, std::nullopt);
+#else
+    (void)local;
+#endif
   }
   catch (const std::exception& error) { std::fprintf(stderr, "muon services startup: %s\n", error.what()); }
 }
@@ -147,6 +154,7 @@ static std::string IdentityDigest(const std::string& identity) {
   return digest;
 }
 
+#if !defined(__APPLE__)
 static std::string StartupMetadata(const MuonConfig& config,
     const std::vector<std::filesystem::path>& paths, const std::string& identity, bool refresh) {
   if (config.service_development) return {};
@@ -181,10 +189,13 @@ static std::string StartupMetadata(const MuonConfig& config,
   return {json.get(), size};
 }
 
+#endif
+
 static std::string ProfileIdentity(const MuonConfig& config) {
   return config.app_id + "\n" + muon_internal::FilesystemPathToUtf8(config.browser.profile.lexically_normal());
 }
 
+#if !defined(__APPLE__)
 static std::shared_ptr<UiOnlyLogin> CreateUiOnlyLogin(const MuonConfig& config,
     const std::vector<std::filesystem::path>& paths, bool refresh) {
   auto local = std::make_shared<UiOnlyLogin>();
@@ -199,6 +210,8 @@ cardio::promise<bool> ReadMuonUiOnlyLogin(const MuonConfig& config,
   return UiOnlyPreference(CreateUiOnlyLogin(config, config_paths, refresh), std::nullopt);
 }
 
+#endif
+
 std::shared_ptr<MuonServiceSession> CreateMuonBuiltinServiceSession(const MuonConfig& config,
     const std::vector<std::filesystem::path>& config_paths, bool refresh, bool login_launch) {
   if (!config.service_endpoint.empty()) {
@@ -210,7 +223,16 @@ std::shared_ptr<MuonServiceSession> CreateMuonBuiltinServiceSession(const MuonCo
   }
   if (config.service_registry.empty() && !config.service_development) return nullptr;
   auto identity = ProfileIdentity(config);
+#if defined(__APPLE__)
+  (void)config_paths;
+  (void)refresh;
+  const auto startup = std::string{};
+  // This host belongs to one browser session. Its inherited bootstrap channel
+  // closes when the browser exits, even if the UI cannot request shutdown.
+  identity += "\n" + std::to_string(getpid());
+#else
   const auto startup = StartupMetadata(config, config_paths, identity, refresh);
+#endif
 #if defined(_WIN32)
   DWORD logon_session = 0;
   if (!ProcessIdToSessionId(GetCurrentProcessId(), &logon_session))
@@ -240,10 +262,13 @@ void InitializeMuonBuiltinServices(const MuonConfig& config,
   const auto arguments = GetMuonStartupCommandLine();
   const auto login = std::find(arguments.begin(), arguments.end(), "--muon-autostart") != arguments.end();
   session = CreateMuonBuiltinServiceSession(config, config_paths, !login, login);
+#if !defined(__APPLE__)
   ui_only = session ? nullptr : CreateUiOnlyLogin(config, config_paths, !login);
+#endif
   cardio::fire_and_forget(Start(session, ui_only));
 }
 
+#if !defined(__APPLE__)
 static cardio::promise<void> CompleteUiOnlyPreference(std::shared_ptr<UiOnlyLogin> local,
     muon_completion_func completion, std::optional<bool> enabled) {
   try {
@@ -271,6 +296,8 @@ void SetMuonBuiltinUiAutostart(muon_completion_func completion, bool enabled) {
   if (ui_only) cardio::fire_and_forget(CompleteUiOnlyPreference(ui_only, completion, enabled));
   else cardio::fire_and_forget(SetUiAutostart(session, completion, enabled));
 }
+
+#endif
 
 const muon_plugin_metadata* GetMuonBuiltinServicesMetadata() { return session || ui_only ? &metadata : nullptr; }
 void RequestMuonBuiltinServicesShutdown() { shutdown_requested = true; }

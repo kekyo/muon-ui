@@ -67,6 +67,8 @@ std::unique_ptr<MuonServicePluginPool> CreateMuonDesktopServicePlugins(
         muon_internal::FilesystemPathFromUtf8(Text(yyjson_obj_get(value,"library"))));
 #if defined(_WIN32)
     const auto filename = entry.plugin + ".dll";
+#elif defined(__APPLE__)
+    const auto filename = entry.plugin + ".dylib";
 #else
     const auto filename = entry.plugin + ".so";
 #endif

@@ -3185,15 +3185,7 @@ class MuonBuiltinFsRuntime final {
                                   args_tuple = std::move(args_tuple)]() mutable {
         AppendMuonFsDiagnosticLog(operation_id, "complete_dispatch");
         if (completions_enabled->load()) {
-          std::apply(
-              [&complete_copy](auto&&... values) {
-                if constexpr (sizeof...(values) == 0) {
-                  complete_copy();
-                } else {
-                  complete_copy(std::forward<decltype(values)>(values)...);
-                }
-              },
-              std::move(args_tuple));
+          std::apply(complete_copy, std::move(args_tuple));
         }
         cancel_function_ref->Release();
       };

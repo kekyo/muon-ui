@@ -27,7 +27,7 @@ test("targets the native Simulator CPU and rejects unsupported hosts", () => {
 });
 test("reuses only the matching app still installed on the selected device", async () => {
   const read = async (path: string) =>
-    path === "/app/Resources/development.sha256" ? "active" : undefined;
+    path === "/app/MuonResources/development.sha256" ? "active" : undefined;
   expect(await matchesInstallation("/app", "active", read)).toBe(true);
   expect(await matchesInstallation("/app", "changed", read)).toBe(false);
   expect(await matchesInstallation("/other", "active", read)).toBe(false);
@@ -61,6 +61,8 @@ test("produces a Simulator application target with local frameworks and resource
   expect(project).toContain("PRODUCT_BUNDLE_IDENTIFIER = com.example.notes;");
   expect(project).toContain("CURRENT_PROJECT_VERSION = 18;");
   expect(project).toContain("MuonRuntime.xcframework");
+  expect(project).toContain("path = MuonResources;");
+  expect(project).not.toContain("path = Resources;");
   expect(project).toContain("CoreGraphics");
   expect(project).not.toContain("-lc++");
   expect(project).not.toContain("{{");

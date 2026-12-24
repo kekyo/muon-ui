@@ -119,7 +119,7 @@ export const iosProject = async (
  A00000000000000000000005 = {isa = PBXNativeTarget; name = MuonApp; productName = MuonApp; productType = "com.apple.product-type.application"; productReference = A00000000000000000000009; buildConfigurationList = A00000000000000000000011; buildPhases = (A00000000000000000000012,A00000000000000000000013,A00000000000000000000014); buildRules = (); dependencies = ();};
  A00000000000000000000006 = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = main.mm; sourceTree = "<group>";};
  A00000000000000000000007 = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = MuonRuntime.xcframework; sourceTree = "<group>";};
- A00000000000000000000008 = {isa = PBXFileReference; lastKnownFileType = folder; path = Resources; sourceTree = "<group>";};
+ A00000000000000000000008 = {isa = PBXFileReference; lastKnownFileType = folder; path = MuonResources; sourceTree = "<group>";};
  A00000000000000000000009 = {isa = PBXFileReference; explicitFileType = wrapper.application; path = MuonApp.app; sourceTree = BUILT_PRODUCTS_DIR;};
  A00000000000000000000010 = {isa = XCBuildConfiguration; name = Release; buildSettings = {SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = {{minimum}}; CLANG_ENABLE_MODULES = YES; CLANG_ENABLE_OBJC_ARC = YES;};};
  A00000000000000000000011 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000015); defaultConfigurationName = Release;};
@@ -190,7 +190,8 @@ export const matchesInstallation = async (
   app: string,
   fingerprint: string,
   read = readOptional,
-) => (await read(join(app, "Resources/development.sha256"))) === fingerprint;
+) =>
+  (await read(join(app, "MuonResources/development.sha256"))) === fingerprint;
 
 /** Build the bundled static runtime for Simulator. Only web-only edits reuse the installation. */
 export const buildIos = async (
@@ -264,13 +265,16 @@ int main(int argc, char** argv) { return muon_main(argc, argv); }
   await writeFile(join(dir, "main.mm"), main);
   await writeFile(join(dir, "Info.plist"), plist);
   for (const [input, name] of [
-    [resources, "Resources"],
+    // Core Foundation reserves a top-level Resources folder for other bundle layouts.
+    [resources, "MuonResources"],
     [path, "MuonRuntime.xcframework"],
   ] as const) {
     const dest = join(dir, name);
     await rm(dest, { recursive: true, force: true });
     await cp(input, dest, { recursive: true });
   }
+  const product = join(dir, "Products/MuonApp.app");
+  await rm(product, { recursive: true, force: true });
   await run(
     "xcodebuild",
     [
@@ -295,7 +299,7 @@ int main(int argc, char** argv) { return muon_main(argc, argv); }
     });
   });
   await rm(app, { recursive: true, force: true });
-  await cp(join(dir, "Products/MuonApp.app"), app, { recursive: true });
+  await cp(product, app, { recursive: true });
   if (frameworks) {
     await cp(frameworks, join(app, "Frameworks"), { recursive: true });
     await run("codesign", ["--force", "--sign", "-", app]);

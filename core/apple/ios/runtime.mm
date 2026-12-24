@@ -24,7 +24,7 @@ static BOOL SameOrigin(NSURL* a, NSURL* b) {
 }
 
 static NSString* Resources() {
-  return [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"Resources"];
+  return [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"MuonResources"];
 }
 
 static NSString* Mime(NSString* path) {

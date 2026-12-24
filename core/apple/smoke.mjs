@@ -165,14 +165,18 @@ if (!ios) run("codesign", ["--verify", "--deep", "--strict", app]);
 const relocated = join(root, "Moved Sample.app");
 renameSync(app, relocated);
 let child;
+if (ios) {
+  assert.equal(output("plutil", ["-extract", "CFBundleIdentifier", "raw", join(relocated, "Info.plist")]), id);
+  assert.ok(existsSync(join(relocated, "MuonResources/muon.json")));
+  assert.ok(!existsSync(join(relocated, "Resources")));
+  sim("install", relocated);
+  sim("launch", id);
+} else {
+  child = spawn(join(relocated, "Contents/MacOS/muon-apple-sample"), [], {
+    stdio: "inherit",
+  });
+}
 try {
-  if (ios) {
-    sim("install", relocated);
-    sim("launch", id);
-  } else
-    child = spawn(join(relocated, "Contents/MacOS/muon-apple-sample"), [], {
-      stdio: "inherit",
-    });
   await result(1);
   if (!ios) {
     await evaluate(9132, "setTimeout(() => window.close(), 50); true");
@@ -235,6 +239,8 @@ try {
   try {
     process.kill(-dev.pid, "SIGTERM");
   } catch {}
-  if (ios) sim("terminate", id);
-  else await stopped();
+  if (ios) {
+    // Vite may have failed before the Simulator application was launched.
+    try { sim("terminate", id); } catch {}
+  } else await stopped();
 }

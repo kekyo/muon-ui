@@ -263,12 +263,13 @@ const runViteBuild = async (
 };
 
 /**
- * Uses a separate Vite invocation so Android assets and permissions agree.
+ * Uses a separate Vite invocation so mobile assets and permissions agree.
  * @param inline Original command-line or programmatic Vite settings.
  * @returns A build callback writing only to the supplied temporary directory.
  */
 export const androidViteBundle =
-  (inline: InlineConfig) => async (directory: string) =>
+  (inline: InlineConfig, target: "android" | "ios" = "android") =>
+  async (directory: string) =>
     await runViteBuild(
       {
         ...inline,
@@ -279,7 +280,7 @@ export const androidViteBundle =
           watch: null,
         },
       },
-      ["android"],
+      [target],
     );
 
 const hasExplicitTargets = (options: MuonBuildSequenceOptions): boolean =>
@@ -430,6 +431,10 @@ export const resolveMuonBuildSequenceOptions = async (
     );
     (buildOptions as InternalMuonBuildOptions).androidBundle =
       androidViteBundle(inline);
+    (buildOptions as InternalMuonBuildOptions).iosBundle = androidViteBundle(
+      inline,
+      "ios",
+    );
     if (runtimePluginConfig.runtime !== undefined) {
       buildOptions.runtimePluginConfig = runtimePluginConfig.runtime;
     }

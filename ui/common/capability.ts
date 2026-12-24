@@ -42,7 +42,7 @@ export interface MuonCapabilityImportOptions {
  */
 export interface MuonCapabilityOptions {
   /** Renderer calling convention and built-in catalog. Defaults to CEF. */
-  backend?: "cef" | "android";
+  backend?: "cef" | "android" | "ios";
   /**
    * Capability imports allowed by importer path.
    */
@@ -205,7 +205,7 @@ interface ResolvedRule {
   namespace: string;
   moduleName: string;
   functionPaths: readonly string[];
-  backend: "cef" | "android";
+  backend: "cef" | "android" | "ios";
 }
 
 const virtualModulePrefix = "\0muon-capability:";
@@ -502,14 +502,22 @@ const getExportedFunctions = (
 
 const createFunctionPathCatalog = (
   functionPaths: readonly string[] | undefined,
-  backend: "cef" | "android",
+  backend: "cef" | "android" | "ios",
 ): readonly string[] => {
   const catalog: string[] = [];
   const seen = new Set<string>();
   for (const functionPath of [
     ...(backend === "android"
       ? getMuonAndroidBuiltinFunctionPaths(false)
-      : defaultMuonCapabilityFunctionPaths),
+      : backend === "ios"
+        ? [
+            "muon.fs.readFile",
+            "muon.fs.writeFile",
+            "muon.fs.readTextFile",
+            "muon.fs.writeTextFile",
+            "muon.environments.getRuntimeInfo",
+          ]
+        : defaultMuonCapabilityFunctionPaths),
     ...(functionPaths ?? []),
   ]) {
     if (!seen.has(functionPath)) {
@@ -1496,7 +1504,7 @@ export const createMuonCapabilityModuleResolver = (
     backend,
   );
   const rules = (options?.imports ?? []).map((rule) => {
-    if (backend !== "android") {
+    if (backend === "cef") {
       const unavailable = rule.allow.find(
         (path) =>
           path.startsWith("muon.android.") ||
@@ -1516,7 +1524,9 @@ export const createMuonCapabilityModuleResolver = (
         isGlobMatch(pattern, path, "."),
       );
       if (matched.length === 0)
-        throw new Error(`Muon function is unavailable for Android: ${pattern}`);
+        throw new Error(
+          `Muon function is unavailable for ${backend === "ios" ? "iOS" : "Android"}: ${pattern}`,
+        );
       for (const path of matched) allow.add(path);
     }
     return { ...rule, allow: [...allow] };

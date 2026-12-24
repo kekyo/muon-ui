@@ -125,14 +125,20 @@ const developmentTarget = (
     if (
       !Array.isArray(selected) ||
       !selected.length ||
-      selected.some((t) => t !== "android" && t !== "cef")
+      selected.some((t) => t !== "android" && t !== "cef" && t !== "ios")
     )
       throw new Error("Expected dev.targets to contain android, cef, or both.");
-    return selected.includes("cef") ? "cef" : "android";
+    if (selected.includes("ios") && selected.includes("android"))
+      throw new Error("Cannot combine iOS and Android on this host.");
+    return selected.includes("cef")
+      ? "cef"
+      : selected.includes("ios")
+        ? "ios"
+        : "android";
   }
   const specified = cli ?? options.dev?.target;
   if (specified !== undefined) {
-    if (specified !== "android" && specified !== "cef")
+    if (specified !== "android" && specified !== "cef" && specified !== "ios")
       throw new Error("Expected --muon-target=android or --muon-target=cef.");
     return specified;
   }
@@ -140,6 +146,8 @@ const developmentTarget = (
     typeof options.build === "object"
       ? options.build.targets?.flatMap((value) => value.split(","))
       : undefined;
+  if (targets?.length && targets.every((t) => t.trim().toLowerCase() === "ios"))
+    return "ios";
   return targets?.length &&
     targets.every((target) => target.trim().toLowerCase() === "android")
     ? "android"
@@ -421,9 +429,9 @@ export interface MuonVitePluginAccessOptions extends MuonPluginAccessOptions {
  */
 export interface MuonViteDevOptions {
   /** Application to launch. Android-only builds default to Android, others to host CEF. */
-  readonly target?: "android" | "cef";
+  readonly target?: "android" | "cef" | "ios";
   /** Development backends to run together on independent Vite servers. Mutually exclusive with target. */
-  readonly targets?: readonly ("cef" | "android")[];
+  readonly targets?: readonly ("cef" | "android" | "ios")[];
   /** Android development options, ignored when packaging. */
   readonly android?: {
     /** One ADB serial or a list sharing the Android server. Defaults to ANDROID_SERIAL, then automatic or interactive selection. */
@@ -566,7 +574,7 @@ const createMuonPlugin = (
   let loadedCapabilityRuntimePluginConfig: MuonRuntimePluginConfig | undefined =
     undefined;
   let developmentNativeTarget: MuonPluginTarget | undefined;
-  let launchTarget: "android" | "cef" = "cef";
+  let launchTarget: "android" | "cef" | "ios" = "cef";
   let closeAndroid: (() => Promise<void>) | undefined;
   let developmentCa: string | undefined;
   let developmentInputs: MuonServiceInput[] = [];
@@ -608,7 +616,10 @@ const createMuonPlugin = (
         : normalizedTargets.length &&
             normalizedTargets.every((target) => target === "android")
           ? "android"
-          : "cef";
+          : normalizedTargets.length &&
+              normalizedTargets.every((t) => t === "ios")
+            ? "ios"
+            : "cef";
     // A mixed build starts with CEF. The Android pass uses its own module IDs.
     const desktopTargets = () =>
       resolveBuildTargets({
@@ -876,11 +887,27 @@ const createMuonPlugin = (
       const pluginOptions = args.includes("--no-muon")
         ? { ...options, open: false }
         : options;
-      if (process.platform === "darwin" && launchTarget === "cef") {
+      if (launchTarget === "ios") selectHostTargets(["ios"], false);
+      if (process.platform === "darwin" && launchTarget !== "android") {
+        if (
+          launchTarget === "cef" &&
+          pluginOptions.open !== false &&
+          options.dev?.targets?.includes("ios") &&
+          !args.some((arg) => arg.startsWith("--muon-target="))
+        )
+          closeAndroid = startAndroidCompanion(
+            server,
+            (child) => createMuonPlugin(child, server),
+            "ios",
+          );
         if (pluginOptions.open !== false)
           startAppleDevelopment(
             server,
-            process.arch === "arm64" ? "macos-arm64" : "macos-amd64",
+            launchTarget === "ios"
+              ? "ios"
+              : process.arch === "arm64"
+                ? "macos-arm64"
+                : "macos-amd64",
             typeof options.build === "object"
               ? options.build.configPath
               : undefined,
@@ -957,6 +984,8 @@ const createMuonPlugin = (
       const progressRenderer = createMuonProgressRenderer();
       (muonBuildOptions as InternalMuonBuildOptions).androidBundle =
         androidViteBundle(resolvedConfig.inlineConfig);
+      (muonBuildOptions as InternalMuonBuildOptions).iosBundle =
+        androidViteBundle(resolvedConfig.inlineConfig, "ios");
       (muonBuildOptions as InternalMuonBuildOptions).progress =
         progressRenderer.report;
       if (resolvedPluginAccess !== undefined)
@@ -1085,6 +1114,7 @@ const resolveMuonConfigPathForViteCommand = (
   if (
     typeof options.build !== "object" ||
     (config.command !== "build" &&
+      process.platform !== "darwin" &&
       developmentTarget(options, developmentArguments(process.argv)) !==
         "android")
   ) {

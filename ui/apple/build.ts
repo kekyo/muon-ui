@@ -36,6 +36,7 @@ import type {
 } from "../common/build-types.ts";
 import type { MuonRuntimePluginConfig } from "../common/capability.ts";
 import { appleMetadata, packagedAssets } from "./config.ts";
+import { buildIos, prepareIos, validateNetwork } from "./ios.ts";
 import { buildMac, prepareMac } from "./mac.ts";
 
 /** Paths produced by the native Apple build. */
@@ -53,7 +54,7 @@ export const prepareApple = async (
   pkg = resolvePackageDirectory(undefined),
 ) => {
   selectHostTargets([target], false);
-  if (target === "ios") throw new Error("Missing iOS runtime.");
+  if (target === "ios") return await prepareIos(pkg);
   await access(join(pkg, "runtime", target, "muon-core"));
   return { target, path: await prepareMac(pkg, target) };
 };
@@ -91,7 +92,8 @@ export const buildAppleApps = async (
     const settings = record(mobile ? ios : macos, target);
     const meta = appleMetadata(appId, settings, packageJson);
     const browser = record(config.browser, "browser");
-    const network = record(config.network, "network");
+    const network = { ...record(config.network, "network") };
+    if (mobile) validateNetwork(network);
     const startPage =
       url ??
       browser.startPage ??
@@ -160,10 +162,16 @@ export const buildAppleApps = async (
         );
       }
       await writeFile(join(resources, "muon.json"), JSON.stringify(generated));
-      if (mobile) throw new Error("Missing iOS runtime.");
-      if (options.includeCef === false)
-        throw new Error("macOS requires the bundled CEF framework.");
-      const exe = await buildMac(pkg, target, appName, meta, app);
+      let exe: string;
+      if (mobile) {
+        await buildIos(root, pkg, meta, settings, resources, app, !!url);
+        if (url) continue;
+        exe = join(app, "MuonApp");
+      } else {
+        if (options.includeCef === false)
+          throw new Error("macOS requires the bundled CEF framework.");
+        exe = await buildMac(pkg, target, appName, meta, app);
+      }
       try {
         await rename(dest, join(tmp, "previous.app"));
       } catch (e) {
@@ -212,7 +220,7 @@ export const startAppleDevelopment = (
           url,
         );
         const app = build.targets[0] as AppleResult;
-        if (closed) return;
+        if (closed || target === "ios") return;
         child = spawn(app.launcherPath, [], { stdio: "inherit" });
         child.on("error", (err) => server.config.logger.error(err.message));
         child.once("exit", (code) => {

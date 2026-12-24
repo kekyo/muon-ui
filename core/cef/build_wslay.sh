@@ -29,9 +29,9 @@ if [[ -f "${SOURCE_DIR}/.extracted" ]]; then
   done
   if [[ "${WSLAY_COMPLETE}" -eq 1 ]]; then exit 0; fi
 fi
-if [[ ! -f "${ARCHIVE}" ]] || ! echo "${WSLAY_SHA256}  ${ARCHIVE}" | sha256sum -c >/dev/null; then
+if [[ ! -f "${ARCHIVE}" ]] || [[ "$(sha256sum "$ARCHIVE" | awk '{print $1}')" != "${WSLAY_SHA256}" ]]; then
   curl -fL "https://github.com/tatsuhiro-t/wslay/archive/refs/tags/release-${WSLAY_VERSION}.tar.gz" -o "${TMP_ARCHIVE}"
-  echo "${WSLAY_SHA256}  ${TMP_ARCHIVE}" | sha256sum -c >/dev/null
+  [[ "$(sha256sum "$TMP_ARCHIVE" | awk '{print $1}')" == "${WSLAY_SHA256}" ]] || { echo "SHA-256 verification failed" >&2; exit 1; }
   mv "${TMP_ARCHIVE}" "${ARCHIVE}"
 fi
 mkdir -p "${TMP_SOURCE_DIR}"

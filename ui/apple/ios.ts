@@ -153,6 +153,7 @@ export const buildIos = async (
   resources: string,
   app: string,
   development: boolean,
+  frameworks?: string,
 ) => {
   const dir = join(root, ".muon/ios", development ? "development" : "build");
   const project = join(dir, "MuonApp.xcodeproj");
@@ -245,6 +246,10 @@ int main(int argc, char** argv) { return muon_main(argc, argv); }
   );
   await rm(app, { recursive: true, force: true });
   await cp(join(dir, "Products/MuonApp.app"), app, { recursive: true });
+  if (frameworks) {
+    await cp(frameworks, join(app, "Frameworks"), { recursive: true });
+    await run("codesign", ["--force", "--sign", "-", app]);
+  }
   if (development) {
     await run("xcrun", ["simctl", "install", simulator.udid, app]);
     await run("xcrun", [

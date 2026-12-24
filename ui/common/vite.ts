@@ -19,7 +19,11 @@ import type {
   WatchOptions,
 } from "vite";
 import { startAppleDevelopment } from "../apple/build.ts";
-import { isAppleTarget, selectHostTargets } from "./targets.ts";
+import {
+  appleDestination,
+  isAppleTarget,
+  selectHostTargets,
+} from "./targets.ts";
 import { isAbsolute, join, resolve } from "node:path";
 import {
   readBuildConfig,
@@ -662,9 +666,26 @@ const createMuonPlugin = (
           ? (android.abis ?? ["arm64-v8a", "x86_64"]).map(
               (abi) => `android-${abi}` as MuonPluginTarget,
             )
-          : config.command === "serve"
-            ? [getDefaultMuonBuildTarget() as MuonPluginTarget]
-            : desktopTargets();
+          : process.platform === "darwin"
+            ? backend === "ios"
+              ? [
+                  appleDestination(
+                    "ios",
+                    process.arch,
+                    false,
+                  ) as MuonPluginTarget,
+                ]
+              : (selectHostTargets(
+                  config.command === "serve" ? undefined : normalizedTargets,
+                  config.command === "serve"
+                    ? false
+                    : normalizedTargets.length
+                      ? false
+                      : undefined,
+                ).filter((t) => t.startsWith("macos-")) as MuonPluginTarget[])
+            : config.command === "serve"
+              ? [getDefaultMuonBuildTarget() as MuonPluginTarget]
+              : desktopTargets();
       const sdkPath =
         android.sdkPath === undefined
           ? undefined
@@ -690,7 +711,11 @@ const createMuonPlugin = (
         ...(sdkPath === undefined ? {} : { androidSdkPath: sdkPath }),
       });
       resolvedPluginAccess.nativeArtifacts = artifacts;
-      if (config.command === "serve" && backend === "cef") {
+      if (
+        config.command === "serve" &&
+        backend === "cef" &&
+        process.platform !== "darwin"
+      ) {
         const target = nativeTargets[0]!;
         developmentNativeTarget = target;
         const directory = join(config.root, ".muon/plugins/runtime", target);
@@ -912,6 +937,7 @@ const createMuonPlugin = (
               ? options.build.configPath
               : undefined,
             getRuntimePluginConfig,
+            resolvedPluginAccess,
           );
         return;
       }

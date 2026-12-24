@@ -36,6 +36,8 @@ import type {
 } from "../common/build-types.ts";
 import type { MuonRuntimePluginConfig } from "../common/capability.ts";
 import { appleMetadata, packagedAssets } from "./config.ts";
+import { stageApplePlugins } from "./plugins.ts";
+import type { InternalMuonBuildOptions } from "../common/build-types.ts";
 import { buildIos, prepareIos, validateNetwork } from "./ios.ts";
 import { buildMac, prepareMac } from "./mac.ts";
 
@@ -161,10 +163,29 @@ export const buildAppleApps = async (
           },
         );
       }
+      const frameworks = join(tmp, "Frameworks");
+      const native = (options as InternalMuonBuildOptions).nativePluginAccess;
+      if (native?.nativeArtifacts?.size) {
+        generated.plugin = (await stageApplePlugins(
+          target,
+          native,
+          plugin as unknown as MuonRuntimePluginConfig,
+          mobile ? frameworks : join(app, "Contents/Frameworks"),
+        )) as unknown as JsonObject;
+      }
       await writeFile(join(resources, "muon.json"), JSON.stringify(generated));
       let exe: string;
       if (mobile) {
-        await buildIos(root, pkg, meta, settings, resources, app, !!url);
+        await buildIos(
+          root,
+          pkg,
+          meta,
+          settings,
+          resources,
+          app,
+          !!url,
+          native?.nativeArtifacts?.size ? frameworks : undefined,
+        );
         if (url) continue;
         exe = join(app, "MuonApp");
       } else {
@@ -198,6 +219,7 @@ export const startAppleDevelopment = (
   target: AppleTarget,
   configPath: string | undefined,
   getPolicy: () => MuonRuntimePluginConfig,
+  nativePluginAccess: InternalMuonBuildOptions["nativePluginAccess"],
 ) => {
   let closed = false;
   let child: ReturnType<typeof spawn> | undefined;
@@ -215,6 +237,7 @@ export const startAppleDevelopment = (
             root: server.config.root,
             ...(configPath ? { configPath } : {}),
             runtimePluginConfig: getPolicy(),
+            ...(nativePluginAccess ? { nativePluginAccess } : {}),
           },
           [target],
           url,

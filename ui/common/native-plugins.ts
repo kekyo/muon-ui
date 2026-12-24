@@ -183,7 +183,12 @@ export const stageMuonNativePlugins = async (
     if (!entry) throw new Error(`Plugin ${name} does not support ${target}.`);
     const filename = target.startsWith("android-")
       ? basename(entry.library)
-      : name + (target.startsWith("windows-") ? ".dll" : ".so");
+      : name +
+        (target.startsWith("windows-")
+          ? ".dll"
+          : target.startsWith("macos-")
+            ? ".dylib"
+            : ".so");
     await add(entry.library, filename);
     for (const dependency of entry.dependencies)
       await add(dependency, basename(dependency));

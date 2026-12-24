@@ -37,8 +37,6 @@
 #include "services/muon_service_session.h"
 #if defined(__APPLE__)
 #include "platform/muon_macos.h"
-#include "plugins/builtin/muon_macos_service_session.h"
-#include <optional>
 #endif
 
 #if defined(__linux__)
@@ -141,7 +139,6 @@ NO_STACK_PROTECTOR static int RunMuon(int argc, char* argv[]) {
 
   // Initialize the dispatcher before CEF can invoke UI-thread callbacks.
   cardio::dispatcher* dispatcher = nullptr;
-  cardio::dispatcher* service_dispatcher = nullptr;
 #if CARDIO_WITH_GLIB
   cardio::dispatcher_group_glib group;
   cardio::dispatcher_host_glib_auto d(group);
@@ -151,17 +148,9 @@ NO_STACK_PROTECTOR static int RunMuon(int argc, char* argv[]) {
   cardio::dispatcher_host_win32_auto d(group);
   dispatcher = &d;
 #elif CARDIO_WITH_CFRUNLOOP
-  cardio::dispatcher_group group(cardio::exit_condition::exit_by_manual);
+  cardio::dispatcher_group group;
   cardio::dispatcher_host_cfrunloop_auto d(group);
   dispatcher = &d;
-  // Keep service sockets off CEF's run loop. They include the bootstrap
-  // channel that must become readable before any acquire can complete.
-  std::optional<MuonMacServiceWorker> service_worker;
-  if (!IsMuonMacOSHelper(argc, argv) && (!config.service_registry.empty() ||
-      config.service_development || !config.service_endpoint.empty())) {
-    service_worker.emplace(group);
-    service_dispatcher = &service_worker->dispatcher();
-  }
 #endif
 
 #if defined(__linux__)
@@ -217,7 +206,7 @@ NO_STACK_PROTECTOR static int RunMuon(int argc, char* argv[]) {
   auto main_args = CreateMainArgs(argc, argv);
 
   CefRefPtr<MuonApp> app(
-      new MuonApp(config, cef_log_path, config_paths, dispatcher, service_dispatcher));
+      new MuonApp(config, cef_log_path, config_paths, dispatcher));
 #if defined(__APPLE__)
   if (IsMuonMacOSHelper(argc, argv)) {
     const auto result = CefExecuteProcess(main_args, app.get(), nullptr);

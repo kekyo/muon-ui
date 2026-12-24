@@ -280,17 +280,14 @@ std::shared_ptr<MuonServiceSession> CreateMuonBuiltinServiceSession(const MuonCo
 }
 
 void InitializeMuonBuiltinServices(const MuonConfig& config,
-    const std::vector<std::filesystem::path>& config_paths, cardio::dispatcher* service_dispatcher) {
+    const std::vector<std::filesystem::path>& config_paths) {
   shutdown_requested = false;
   const auto arguments = GetMuonStartupCommandLine();
   const auto login = std::find(arguments.begin(), arguments.end(), "--muon-autostart") != arguments.end();
   auto connections = CreateMuonBuiltinServiceSession(config, config_paths, !login, login);
 #if defined(__APPLE__)
-  if (connections && !service_dispatcher) throw std::logic_error("Missing service dispatcher");
-  session = connections ? std::make_shared<MuonMacServiceSession>(
-      std::move(connections), *service_dispatcher) : nullptr;
+  session = connections ? std::make_shared<MuonMacServiceSession>(std::move(connections)) : nullptr;
 #else
-  (void)service_dispatcher;
   session = std::move(connections);
   ui_only = session ? nullptr : CreateUiOnlyLogin(config, config_paths, !login);
 #endif

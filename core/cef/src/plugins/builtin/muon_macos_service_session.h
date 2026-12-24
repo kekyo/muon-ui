@@ -7,53 +7,35 @@
 #pragma once
 
 #include "services/muon_service_session.h"
+
+#include <deque>
+#include <functional>
 #include <memory>
+#include <mutex>
+#include <stdexcept>
 #include <string>
-#include <thread>
+#include <type_traits>
 #include <utility>
 
-/** Owns the browser's POSIX socket dispatcher until CEF has shut down. */
-class MuonMacServiceWorker final {
- public:
-  /** @param group Manually stopped group shared with the UI dispatcher. */
-  explicit MuonMacServiceWorker(cardio::dispatcher_group& group)
-      : group_(group), io_(group), worker_([this] {
-          cardio::set_current_dispatcher(&io_);
-          io_.park();
-          cardio::set_current_dispatcher(nullptr);
-        }) {}
-
-  ~MuonMacServiceWorker() {
-    group_.shutdown();
-    worker_.join();
-  }
-
-  /** @return Dispatcher that watches the bootstrap channel and control sockets. */
-  cardio::dispatcher& dispatcher() { return io_; }
-
- private:
-  cardio::dispatcher_group& group_;
-  cardio::dispatcher_host io_;
-  std::thread worker_;
-};
-
 /**
- * Keep every access to the session on the same worker. The awaiting plugin
- * resumes on the UI dispatcher, where CEF can safely receive its completion.
+ * Run the bootstrap and control sockets on a dedicated POSIX dispatcher.
+ * Its group must drain independently of the UI: the last plugin completion
+ * can quit CEF before the UI runs its remaining fire-and-forget cleanup.
  */
 class MuonMacServiceSession final {
  public:
-  /**
-   * @param session Browser-owned service connections.
-   * @param io Service dispatcher in the same group as the UI dispatcher.
-   */
-  MuonMacServiceSession(std::shared_ptr<MuonServiceSession> session, cardio::dispatcher& io)
-      : session_(std::move(session)), io_(io) {}
+  /** @param session Browser-owned service connections. */
+  explicit MuonMacServiceSession(std::shared_ptr<MuonServiceSession> session)
+      : queue_(std::make_shared<Queue>()),
+        worker_(cardio::promises::start_new([queue = queue_, session = std::move(session)] {
+          return Run(queue, session);
+        })) {}
+
+  ~MuonMacServiceSession() { Close(false); }
 
   /** @return Completion of the initial service monitor connection. */
   cardio::promise<void> Start() {
-    co_await cardio::switch_to(io_);
-    co_await session_->Start();
+    return Dispatch<void>([](MuonServiceSession& session) { return session.Start(); });
   }
 
   /**
@@ -63,29 +45,101 @@ class MuonMacServiceSession final {
    * @return Serialized result from the host.
    */
   cardio::promise<std::string> Call(std::string owner, std::string operation, std::string json) {
-    co_await cardio::switch_to(io_);
-    co_return co_await session_->Call(std::move(owner), std::move(operation), std::move(json));
+    return Dispatch<std::string>([owner = std::move(owner), operation = std::move(operation),
+                                  json = std::move(json)](MuonServiceSession& session) mutable {
+      return session.Call(std::move(owner), std::move(operation), std::move(json));
+    });
   }
 
   /** @param owner Page whose service connections should be released. */
   void ReleaseOwner(std::string owner) {
-    cardio::fire_and_forget(Release(io_, session_, std::move(owner)));
+    Post([owner = std::move(owner)](MuonServiceSession& session) { session.ReleaseOwner(owner); });
   }
 
   /** @param shutdown Whether to shut down the host along with the UI session. */
   cardio::promise<void> Stop(bool shutdown) {
-    co_await cardio::switch_to(io_);
-    co_await session_->Stop(shutdown);
+    Close(shutdown);
+    co_await worker_;
   }
 
  private:
-  static cardio::promise<void> Release(cardio::dispatcher& io,
-                                       std::shared_ptr<MuonServiceSession> session,
-                                       std::string owner) {
-    co_await cardio::switch_to(io);
-    session->ReleaseOwner(owner);
+  using Job = std::function<void(MuonServiceSession&)>;
+  struct Queue {
+    std::mutex mutex;
+    std::deque<Job> pending;
+    cardio::primitives::conditional changed;
+    bool closed = false;
+    bool shutdown = false;
+  };
+
+  static cardio::promise<void> Run(std::shared_ptr<Queue> queue,
+                                   std::shared_ptr<MuonServiceSession> session) {
+    for (;;) {
+      std::unique_lock lock(queue->mutex);
+      if (!queue->pending.empty()) {
+        auto job = std::move(queue->pending.front());
+        queue->pending.pop_front();
+        lock.unlock();
+        job(*session);
+      } else if (queue->closed) {
+        break;
+      } else {
+        // Register under the lock so an arriving job cannot miss the waiter.
+        auto changed = queue->changed.wait();
+        lock.unlock();
+        co_await changed;
+      }
+    }
+    co_await session->Stop(queue->shutdown);
   }
 
-  std::shared_ptr<MuonServiceSession> session_;
-  cardio::dispatcher& io_;
+  bool Post(Job job) {
+    {
+      std::lock_guard lock(queue_->mutex);
+      if (queue_->closed) return false;
+      queue_->pending.push_back(std::move(job));
+    }
+    queue_->changed.trigger();
+    return true;
+  }
+
+  void Close(bool shutdown) {
+    {
+      std::lock_guard lock(queue_->mutex);
+      if (queue_->closed) return;
+      queue_->closed = true;
+      queue_->shutdown = shutdown;
+    }
+    queue_->changed.trigger();
+  }
+
+  template<class T, class Operation>
+  static cardio::promise<void> Execute(std::shared_ptr<cardio::promise_source<T>> result,
+                                        Operation operation, MuonServiceSession& session) {
+    try {
+      if constexpr (std::is_void_v<T>) {
+        co_await operation(session);
+        result->resolve();
+      } else {
+        result->resolve(co_await operation(session));
+      }
+    } catch (...) {
+      result->reject(std::current_exception());
+    }
+  }
+
+  template<class T, class Operation>
+  cardio::promise<T> Dispatch(Operation operation) {
+    auto result = std::make_shared<cardio::promise_source<T>>();
+    auto pending = result->get_promise();
+    if (!Post([result, operation = std::move(operation)](MuonServiceSession& session) mutable {
+      cardio::fire_and_forget(Execute(result, std::move(operation), session));
+    })) {
+      throw std::runtime_error("Service UI session is stopping");
+    }
+    return pending;
+  }
+
+  std::shared_ptr<Queue> queue_;
+  cardio::promise<void> worker_;
 };

@@ -12,10 +12,9 @@
 struct MuonConfig;
 class MuonServiceSession;
 /** @param config Resolves app/profile identity and starts a non-owning connection.
- *  @param config_paths Absolute configuration files to retain in login startup.
- *  @param service_dispatcher Dedicated macOS service dispatcher, if configured. */
+ *  @param config_paths Absolute configuration files to retain in login startup. */
 void InitializeMuonBuiltinServices(const MuonConfig& config,
-    const std::vector<std::filesystem::path>& config_paths, cardio::dispatcher* service_dispatcher);
+    const std::vector<std::filesystem::path>& config_paths);
 /** @param config Application and profile configuration.
  *  @param config_paths Absolute startup configuration paths.
  *  @param refresh Whether ordinary launch/setup should reconcile OS registration.

@@ -37,17 +37,11 @@ class MuonApp final : public CefApp,
  public:
   /**
    * Creates the application instance.
-   * @param config Application configuration.
-   * @param cef_log_path CEF log file location.
-   * @param config_paths Configuration files used to launch this application.
-   * @param dispatcher UI dispatcher.
-   * @param service_dispatcher Dedicated service dispatcher when required.
    */
   MuonApp(const MuonConfig& config,
           std::filesystem::path cef_log_path,
           std::vector<std::filesystem::path> config_paths,
-          cardio::dispatcher* dispatcher,
-          cardio::dispatcher* service_dispatcher);
+          cardio::dispatcher* dispatcher);
 
   /**
    * Returns this object as the browser-process handler.
@@ -169,7 +163,6 @@ class MuonApp final : public CefApp,
   std::filesystem::path cef_log_path_;
   std::vector<std::filesystem::path> config_paths_;
   cardio::dispatcher* dispatcher_ = nullptr;
-  cardio::dispatcher* service_dispatcher_ = nullptr;
   std::shared_ptr<MuonNetworkPolicy> plugin_page_policy_;
   std::shared_ptr<MuonNetworkPolicy> unsafe_parent_access_policy_;
   std::map<std::string, std::shared_ptr<MuonPluginPolicy>>

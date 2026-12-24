@@ -108,12 +108,12 @@ auto main(int argc, char** argv) -> int {
     cardio::dispatcher_host dispatcher(group);
 #endif
     cardio::set_current_dispatcher(&dispatcher);
-    MuonMacServiceWorker worker(group);
-    MuonMacServiceSession session(std::make_shared<MuonServiceSession>(std::move(options)),
-                                  worker.dispatcher());
-    auto pending = CheckBrowser(session, passed, group);
+    MuonMacServiceSession session(std::make_shared<MuonServiceSession>(std::move(options)));
+    // Like plugin shutdown, quit the browser loop from inside a completion.
+    // The service worker must be gone even if the UI has cleanup work queued.
+    cardio::fire_and_forget(CheckBrowser(session, passed, group));
 #if CARDIO_WITH_CFRUNLOOP
-    if (!pending.is_ready()) CFRunLoopRun();
+    CFRunLoopRun();
 #else
     dispatcher.park();
 #endif

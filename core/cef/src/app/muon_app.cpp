@@ -551,13 +551,11 @@ static int GetMuonResultContextId(CefRefPtr<CefProcessMessage> message) {
 MuonApp::MuonApp(const MuonConfig& config,
                  std::filesystem::path cef_log_path,
                  std::vector<std::filesystem::path> config_paths,
-                 cardio::dispatcher* dispatcher,
-                 cardio::dispatcher* service_dispatcher)
+                 cardio::dispatcher* dispatcher)
     : config_(config),
       cef_log_path_(std::move(cef_log_path)),
       config_paths_(std::move(config_paths)),
-      dispatcher_(dispatcher),
-      service_dispatcher_(service_dispatcher) {
+      dispatcher_(dispatcher) {
   if (!CreateMuonUrlPolicy(config_.browser.plugin.allow,
                            "plugin.pages", &plugin_page_policy_,
                            &plugin_page_policy_error_)) {
@@ -730,7 +728,7 @@ void MuonApp::OnContextInitialized() {
                                 std::move(launcher_policy), plugin_capability_policies_);
   InitializeMuonBuiltinEnvironments(config_.config);
   InitializeMuonBuiltinNotifications(config_);
-  InitializeMuonBuiltinServices(config_, config_paths_, service_dispatcher_);
+  InitializeMuonBuiltinServices(config_, config_paths_);
   const auto rpc_bridge = CreateMuonCefRpcBridge();
   const auto plugin_runtime =
       CreateMuonPluginRuntime(config_.plugin.path, std::move(plugins),

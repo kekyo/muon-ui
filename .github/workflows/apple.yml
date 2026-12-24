@@ -9,7 +9,7 @@ permissions:
 jobs:
   runtime:
     concurrency:
-      group: apple-${{ matrix.target }}-${{ github.event.pull_request.number || github.ref }}
+      group: apple-package-${{ matrix.target }}-${{ github.event.pull_request.number || github.ref }}
       cancel-in-progress: true
     strategy:
       fail-fast: false
@@ -45,21 +45,23 @@ jobs:
       - name: Check UIKit sources against Xcode
         if: matrix.target == 'ios'
         run: |
+          bash core/cef/build_yyjson.sh
           node core/common/prepare-quickjs-source.mjs
           quick=$(node -p 'require("./core/common/quickjs-source.json").version')
           xcrun --sdk iphonesimulator clang++ -isystem "core/common/.deps/quickjs/quickjs-$quick"  -std=c++20 -target arm64-apple-ios15.0-simulator \
             -Wall -Werror -fobjc-arc -fsyntax-only -DCARDIO_WITH_CFRUNLOOP=1 -Icore/common/src \
-            -Isdk/include -Ideps/cardio/include -Ideps/tra-ffic/include core/apple/ios/*.mm
+            -Icore/cef/.deps/src/yyjson-0.12.0/src -Isdk/include -Ideps/cardio/include -Ideps/tra-ffic/include core/apple/ios/*.mm
       - name: Build native applications and host runtime
         if: matrix.target != 'ios'
         run: bash core/cef/build_macos.sh "${{ matrix.target }}"
       - name: Link for iPhone and run the same driver in Simulator
         if: matrix.target == 'ios'
         run: |
-          bash core/apple/verify-runtime.sh iphoneos
           xcrun simctl list devices available
           export MUON_SIMULATOR=$(node core/apple/select-simulator.mjs)
           echo "MUON_SIMULATOR=$MUON_SIMULATOR" >> "$GITHUB_ENV"
+          xcrun simctl boot "$MUON_SIMULATOR"
+          bash core/apple/verify-runtime.sh iphoneos
           xcrun simctl bootstatus "$MUON_SIMULATOR" -b
           bash core/apple/verify-runtime.sh iphonesimulator
       - name: Run native Mac tests

@@ -103,7 +103,7 @@ export const iosProject = async (
  A00000000000000000000015 = {isa = XCBuildConfiguration; name = Release; buildSettings = {
  PRODUCT_NAME = MuonApp; PRODUCT_BUNDLE_IDENTIFIER = {{bundleId}}; CURRENT_PROJECT_VERSION = {{buildNumber}};
  MARKETING_VERSION = {{version}}; TARGETED_DEVICE_FAMILY = "1,2"; INFOPLIST_FILE = Info.plist;
- OTHER_LDFLAGS = ("-framework", UIKit, "-framework", WebKit, "-framework", UniformTypeIdentifiers);
+ OTHER_LDFLAGS = ("-lc++", "-framework", Foundation, "-framework", CoreFoundation, "-framework", UIKit, "-framework", WebKit, "-framework", UniformTypeIdentifiers);
  LD_RUNPATH_SEARCH_PATHS = ("@executable_path/Frameworks");
  };};
  A00000000000000000000016 = {isa = PBXBuildFile; fileRef = A00000000000000000000006;};
@@ -236,14 +236,15 @@ int main(int argc, char** argv) { return muon_main(argc, argv); }
       "-sdk",
       "iphonesimulator",
       "-destination",
-      "id=" + simulator.udid,
+      "platform=iOS Simulator,arch=arm64,id=" + simulator.udid,
+      "ARCHS=arm64",
       "-derivedDataPath",
       join(dir, "DerivedData"),
       "CONFIGURATION_BUILD_DIR=" + join(dir, "Products"),
       "build",
     ],
     { maxBuffer: 32 * 1024 * 1024 },
-  );
+  ).catch((error: Error & { stdout?: string })=>{throw new Error([error.message,error.stdout?.slice(-24000)].join("\n"),{cause:error})});
   await rm(app, { recursive: true, force: true });
   await cp(join(dir, "Products/MuonApp.app"), app, { recursive: true });
   if (frameworks) {

@@ -71,8 +71,7 @@ it.each(["simple", "validate"] as const)(
     const address = reservation.address();
     if (!address || typeof address === "string")
       throw new Error("Missing CDP port");
-    reservation.close();
-    await once(reservation, "close");
+    // Keep the CDP port reserved so the OS cannot reuse it for HTTP.
     const serverReservation = reservePort();
     serverReservation.listen(0, "127.0.0.1");
     await once(serverReservation, "listening");
@@ -80,6 +79,8 @@ it.each(["simple", "validate"] as const)(
     if (!serverAddress || typeof serverAddress === "string")
       throw new Error("Missing HTTP port");
     const port = serverAddress.port;
+    reservation.close();
+    await once(reservation, "close");
     serverReservation.close();
     await once(serverReservation, "close");
     const config = join(directory, "muon.json");

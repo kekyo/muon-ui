@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
-import { createAndroidFiles } from "./files.ts";
+import { createAndroidFiles, createSimulatorFiles } from "./files.ts";
 import type { FileTarget } from "./file-adb.ts";
 import type {
   AppAction,
@@ -23,7 +23,8 @@ export interface FileSession {
   /** Displayed device name. */
   model: string;
   /** Bound package and ADB transport. */
-  target: FileTarget;
+  target:
+    FileTarget | { serial: string; applicationId: string; documents: string };
   /** Process control owned by Vite or the standalone command. */
   control: (action: AppAction) => Promise<AppState>;
   /** Nonfatal transport and cleanup diagnostics. */
@@ -37,9 +38,13 @@ export interface FileSession {
  */
 export const startFileServer = async (session: FileSession) => {
   const { target, control, warn } = session;
-  const files = createAndroidFiles(target);
+  const files =
+    "documents" in target
+      ? createSimulatorFiles(target.documents)
+      : createAndroidFiles(target);
   const info: FileWindowInfo = {
     root: session.root,
+    ...("documents" in target ? { platform: "ios" as const } : {}),
     model: session.model,
     serial: target.serial,
     applicationId: target.applicationId,
@@ -53,7 +58,7 @@ export const startFileServer = async (session: FileSession) => {
   await once(server, "listening");
   const address = server.address();
   if (!address || typeof address === "string")
-    throw new Error("Failed to bind Android file server.");
+    throw new Error("Failed to bind device file server.");
   const host = "127.0.0.1:" + address.port;
   const path = "/files/" + randomUUID();
   let client: WebSocket | undefined;

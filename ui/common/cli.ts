@@ -848,10 +848,8 @@ const createCliCommand = (): Command => {
 
   program
     .command("files")
-    .description(
-      "Browse and transfer files in an installed Android debug application",
-    )
-    .requiredOption("--target <target>", "android")
+    .description("Browse Android application files or iOS Simulator Documents")
+    .requiredOption("--target <target>", "android or ios")
     .option(
       "--app-id <id>",
       "installed application ID (defaults to the development app)",
@@ -859,6 +857,10 @@ const createCliCommand = (): Command => {
     .option("--muon-avd <name>", "open this Android Virtual Device")
     .option("--muon-select-device", "choose a device or AVD again")
     .action(async (options: FileCommandOptions) => {
+      if (options.target === "ios") {
+        const { runSimulatorFiles } = await import("../apple/files.ts");
+        return await runSimulatorFiles(options);
+      }
       // Desktop packaging does not need the Android window or WebSocket server.
       const { runFilesCommand } = await import("../android/file-command.ts");
       await runFilesCommand(options);

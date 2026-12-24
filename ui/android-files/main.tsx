@@ -24,7 +24,7 @@ import "./style.css";
 type Channel = ReturnType<typeof connect>;
 const message = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
-const label = { local: "This computer", android: "Android storage" };
+
 const blank: Directory = {
   path: "/",
   tree: {},
@@ -36,6 +36,11 @@ const list = async (channel: Channel, side: FileSide, path: string) =>
 
 const App = () => {
   const [info, setInfo] = useState<FileWindowInfo>();
+  const ios = info?.platform === "ios";
+  const label = {
+    local: "This computer",
+    android: ios ? "Simulator Documents" : "Android storage",
+  };
   const [state, setState] = useState<AppState>("disconnected");
   const [error, setError] = useState("");
   const [dirs, setDirs] = useState({ local: blank, android: blank });
@@ -62,7 +67,7 @@ const App = () => {
 
   useEffect(() => {
     const channel = connect(setProgress, () =>
-      setError("File server disconnected. Reopen Android Files."),
+      setError("File server disconnected. Reopen Files."),
     );
     let timer: number | undefined;
     let active = true;
@@ -79,7 +84,11 @@ const App = () => {
       try {
         const data = await channel.request<FileWindowInfo>({ action: "info" });
         document.title =
-          "Android Files · " + data.applicationId + " · " + data.serial;
+          (data.platform === "ios" ? "Simulator" : "Android") +
+          " Files · " +
+          data.applicationId +
+          " · " +
+          data.serial;
         setInfo(data);
         await poll();
         await Promise.all([
@@ -181,6 +190,7 @@ const App = () => {
       }));
     return (
       <Pane
+        label={label[side]}
         side={side}
         data={data}
         busy={busy || !client}
@@ -287,7 +297,7 @@ const App = () => {
           <Icon name="transfer" />
         </div>
         <div className="identity">
-          <h1>Android Files</h1>
+          <h1>{ios ? "Simulator" : "Android"} Files</h1>
           <span title={info?.applicationId}>{info?.applicationId}</span>
         </div>
         <div className="identity device">
@@ -296,20 +306,26 @@ const App = () => {
         </div>
         <div className={"status " + state}>{state}</div>
         <div className="controls">
-          <Button
-            disabled={busy || !client || state === "disconnected"}
-            onClick={async () => await control(running ? "stop" : "start")}
-          >
-            <Icon name={running ? "stop" : "start"} />
-            {running ? "Stop" : "Start"}
-          </Button>
-          <Button
-            disabled={busy || !running}
-            onClick={async () => await control("restart")}
-          >
-            <Icon name="restart" />
-            Restart
-          </Button>
+          {ios ? (
+            <span>Use Simulator to manage the app process.</span>
+          ) : (
+            <>
+              <Button
+                disabled={busy || !client || state === "disconnected"}
+                onClick={async () => await control(running ? "stop" : "start")}
+              >
+                <Icon name={running ? "stop" : "start"} />
+                {running ? "Stop" : "Start"}
+              </Button>
+              <Button
+                disabled={busy || !running}
+                onClick={async () => await control("restart")}
+              >
+                <Icon name="restart" />
+                Restart
+              </Button>
+            </>
+          )}
         </div>
       </header>
       {error && (

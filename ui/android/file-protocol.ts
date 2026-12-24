@@ -44,6 +44,8 @@ export interface FileProgress {
 
 /** Identity fixed by the host for the lifetime of one window. */
 export interface FileWindowInfo {
+  /** The Android transport is the default. */
+  platform?: "ios";
   /** Initial PC directory. */
   root: string;
   /** Connected device model. */
@@ -58,7 +60,7 @@ export interface FileWindowInfo {
 export type AppAction = "status" | "start" | "stop" | "restart";
 
 /** Process state reported to the file window. */
-export type AppState = "stopped" | "running" | "disconnected";
+export type AppState = "stopped" | "running" | "available" | "disconnected";
 
 /** Requests never contain a device identifier or a shell command. */
 export type FileRequest =

@@ -97,6 +97,7 @@ jobs:
           platform=macos
           if [[ "${{ matrix.target }}" == ios ]]; then platform=ios; fi
           bash sdk/scripts/check-apple-plugins.sh "$platform"
+          npm pack --ignore-scripts --workspace muon-plugin-sdk --pack-destination sdk/.build/apple-plugins/"$platform"
           node core/apple/smoke.mjs "${{ matrix.target }}" .run/apple/muon-ui-*.tgz sdk/.build/apple-plugins/"$platform"/*.tgz
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:

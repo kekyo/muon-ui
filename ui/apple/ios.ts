@@ -68,6 +68,8 @@ export const prepareIos = async (pkg: string) => {
     JSON.parse(stdout).devices,
     process.env.MUON_SIMULATOR,
   );
+  if (process.env.MUON_SIMULATOR && device.udid !== process.env.MUON_SIMULATOR)
+    throw new Error("Selected Simulator unavailable.");
   return { target: "ios", path, device };
 };
 
@@ -103,7 +105,7 @@ export const iosProject = async (
  A00000000000000000000015 = {isa = XCBuildConfiguration; name = Release; buildSettings = {
  PRODUCT_NAME = MuonApp; PRODUCT_BUNDLE_IDENTIFIER = {{bundleId}}; CURRENT_PROJECT_VERSION = {{buildNumber}};
  MARKETING_VERSION = {{version}}; TARGETED_DEVICE_FAMILY = "1,2"; INFOPLIST_FILE = Info.plist;
- OTHER_LDFLAGS = ("-lc++", "-framework", Foundation, "-framework", CoreFoundation, "-framework", UIKit, "-framework", WebKit, "-framework", UniformTypeIdentifiers);
+ OTHER_LDFLAGS = ("-framework", Foundation, "-framework", CoreFoundation, "-framework", CoreGraphics, "-framework", UIKit, "-framework", WebKit, "-framework", UniformTypeIdentifiers);
  LD_RUNPATH_SEARCH_PATHS = ("@executable_path/Frameworks");
  };};
  A00000000000000000000016 = {isa = PBXBuildFile; fileRef = A00000000000000000000006;};

@@ -35,5 +35,7 @@ test("produces a Simulator application target with local frameworks and resource
   expect(project).toContain("PRODUCT_BUNDLE_IDENTIFIER = com.example.notes;");
   expect(project).toContain("CURRENT_PROJECT_VERSION = 18;");
   expect(project).toContain("MuonRuntime.xcframework");
+  expect(project).toContain("CoreGraphics");
+  expect(project).not.toContain("-lc++");
   expect(project).not.toContain("{{");
 });

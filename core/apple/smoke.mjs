@@ -110,16 +110,36 @@ const capture = async () => {
   }
   const processes = output("ps", ["-ax", "-o", "pid=,ppid=,state=,command="])
     .split("\n")
-    .filter((line) => line.includes(basename(root)) && line.includes(".app/Contents/"));
-  console.error("Running app processes", processes.map((line) => line.split(" --")[0]));
-  console.error("Renderer state", await evaluate(9132, "[location.href,document.readyState,document.body?.innerText]"));
+    .filter(
+      (line) =>
+        line.includes(basename(root)) && line.includes(".app/Contents/"),
+    );
+  console.error(
+    "Running app processes",
+    processes.map((line) => line.split(" --")[0]),
+  );
+  console.error(
+    "Renderer state",
+    await evaluate(
+      9132,
+      "[location.href,document.readyState,document.body?.innerText]",
+    ),
+  );
   for (const executable of ["muon-apple-sample", "muon-service-host"]) {
     const main = processes.find((line) =>
-      line.split(" --")[0].trim().endsWith("/MacOS/" + executable),
+      line
+        .split(" --")[0]
+        .trim()
+        .endsWith("/MacOS/" + executable),
     );
     if (main) {
       const pid = main.trim().split(/\s+/)[0];
-      run("sample", [pid, "2", "-file", join(diagnostics,executable + ".log")]);
+      run("sample", [
+        pid,
+        "2",
+        "-file",
+        join(diagnostics, executable + ".log"),
+      ]);
     }
   }
 };
@@ -151,10 +171,11 @@ const result = async (version) => {
       rmSync(marker);
       return true;
     }
-    const { value, step } = (await evaluate(
-      9132,
-      "(()=>{const e=document.querySelector('output');return {value:e?.value,step:e?.dataset.step}})()",
-    )) ?? {};
+    const { value, step } =
+      (await evaluate(
+        9132,
+        "(()=>{const e=document.querySelector('output');return {value:e?.value,step:e?.dataset.step}})()",
+      )) ?? {};
     if (step && step !== previous) {
       console.log("Renderer", target, version, step);
       previous = step;
@@ -166,8 +187,8 @@ const result = async (version) => {
     )
       throw Error(value);
     return value === "passed " + version;
-  }, 180).catch(async error => {
-    await capture().catch(e => console.error(e.message));
+  }, 180).catch(async (error) => {
+    await capture().catch((e) => console.error(e.message));
     throw error;
   });
   console.log("Verified renderer", target, version);
@@ -182,7 +203,15 @@ const relocated = join(root, "Moved Sample.app");
 renameSync(app, relocated);
 let child;
 if (ios) {
-  assert.equal(output("plutil", ["-extract", "CFBundleIdentifier", "raw", join(relocated, "Info.plist")]), id);
+  assert.equal(
+    output("plutil", [
+      "-extract",
+      "CFBundleIdentifier",
+      "raw",
+      join(relocated, "Info.plist"),
+    ]),
+    id,
+  );
   assert.ok(existsSync(join(relocated, "MuonResources/muon.json")));
   assert.ok(!existsSync(join(relocated, "Resources")));
   sim("install", relocated);
@@ -208,11 +237,24 @@ if (!ios) {
   run("codesign", ["--verify", "--deep", "--strict", relocated]);
 }
 let files;
-const dev = spawn(
-  "npm",
-  ["run", "dev", "--", "--", "--muon-target=" + (ios ? "ios" : "cef")],
-  { stdio: "inherit", detached: true },
-);
+const startDevelopment = () =>
+  spawn(
+    "npm",
+    ["run", "dev", "--", "--", "--muon-target=" + (ios ? "ios" : "cef")],
+    { stdio: "inherit", detached: true },
+  );
+const stopDevelopment = async (processHandle) => {
+  try {
+    process.kill(-processHandle.pid, "SIGTERM");
+  } catch {}
+  if (ios) {
+    // Vite may have failed before the Simulator application was launched.
+    try {
+      sim("terminate", id);
+    } catch {}
+  } else await stopped();
+};
+const dev = startDevelopment();
 try {
   await result(1);
   const installed = ios ? sim("get_app_container", id, "app") : undefined;
@@ -255,11 +297,45 @@ try {
   }
 } finally {
   files?.kill();
+  await stopDevelopment(dev);
+}
+
+// A web edit kept the same installation. Removing a permission must now change
+// the installed native policy and deny a call that just succeeded.
+if (ios && packages.length && !checkFiles) {
+  const fingerprint = () =>
+    readFileSync(
+      join(
+        sim("get_app_container", id, "app"),
+        "MuonResources/development.sha256",
+      ),
+      "utf8",
+    );
+  const before = fingerprint();
+  const config = JSON.parse(readFileSync("muon.json", "utf8"));
+  const internal = config.plugin.plugins.find(
+    (entry) => entry.name === "internal",
+  );
+  internal.allow = internal.allow.filter((path) => path !== "muon.fs.readFile");
+  writeFileSync("muon.json", JSON.stringify(config));
+  const changed = startDevelopment();
   try {
-    process.kill(-dev.pid, "SIGTERM");
-  } catch {}
-  if (ios) {
-    // Vite may have failed before the Simulator application was launched.
-    try { sim("terminate", id); } catch {}
-  } else await stopped();
+    await until(() => {
+      let docs;
+      try {
+        docs = join(sim("get_app_container", id, "data"), "Documents");
+      } catch {
+        return false;
+      }
+      const error = join(docs, "error.txt");
+      if (!existsSync(error)) return false;
+      assert.match(readFileSync(error, "utf8"), /access denied/i);
+      rmSync(error);
+      return true;
+    }, 120);
+    assert.notEqual(fingerprint(), before, "Stale installed permissions");
+    console.log("Verified Simulator reinstallation after removing readFile");
+  } finally {
+    await stopDevelopment(changed);
+  }
 }

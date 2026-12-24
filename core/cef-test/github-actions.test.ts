@@ -124,6 +124,7 @@ describe("GitHub Actions CI", () => {
       "Archive assembly",
     );
     expect(assembly.needs).toEqual(["platform-tests", "apple"]);
+    expect(assembly.if).toBe("!cancelled() && needs.apple.result == 'success'");
     const assemblySteps = requireSequence(assembly.steps, "Archive steps");
     const merge = findStep(assemblySteps, "Verify native inputs and pack once");
     expect(merge.run).toContain(
@@ -134,6 +135,9 @@ describe("GitHub Actions CI", () => {
     );
     const consumer = requireMapping(jobs.consumer, "Archive consumers");
     expect(consumer.needs).toBe("assembled-archive");
+    expect(consumer.if).toBe(
+      "!cancelled() && needs.assembled-archive.result == 'success'",
+    );
     expect(consumer.strategy).toEqual({
       "fail-fast": false,
       matrix: {

@@ -272,6 +272,9 @@ jobs:
 
   assembled-archive:
     needs: [platform-tests, apple]
+    # A failing desktop test must not hide results for an available package.
+    # The merge verifies all four artifacts. The final job still requires both suites.
+    if: "!cancelled() && needs.apple.result == 'success'"
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
@@ -306,6 +309,7 @@ jobs:
 
   consumer:
     needs: assembled-archive
+    if: "!cancelled() && needs.assembled-archive.result == 'success'"
     strategy:
       fail-fast: false
       matrix:

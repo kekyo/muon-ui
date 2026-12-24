@@ -4,6 +4,8 @@
 // Under MIT.
 // https://github.com/kekyo/muon-ui
 
+import { prepareApple } from "../apple/build.ts";
+import { isAppleTarget, selectHostTargets } from "./targets.ts";
 import { prepareMuonAndroid } from "./build.js";
 import { Command } from "commander";
 import type { FileCommandOptions } from "../android/file-command.ts";
@@ -525,6 +527,16 @@ const runPrepareCommand = async (
         ? JSON.stringify(result, null, 2)
         : result.sdkPath,
     );
+    return;
+  }
+  const apple =
+    commandOptions.target?.trim().toLowerCase() ??
+    (process.platform === "darwin"
+      ? selectHostTargets(undefined, false)[0]
+      : undefined);
+  if (apple && isAppleTarget(apple)) {
+    const prepared = await prepareApple(apple);
+    console.log(commandOptions.json ? JSON.stringify(prepared) : prepared.path);
     return;
   }
   const prepareOptions: MuonPrepareOptions = {

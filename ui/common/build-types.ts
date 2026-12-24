@@ -238,7 +238,9 @@ export interface MuonDesktopBuildTargetResult {
 
 /** A target result discriminated by its target field. */
 export type MuonBuildTargetResult =
-  MuonDesktopBuildTargetResult | MuonAndroidBuildTargetResult;
+  | MuonDesktopBuildTargetResult
+  | MuonAndroidBuildTargetResult
+  | import("../apple/build.ts").AppleResult;
 
 /**
  * Result of a muon app build.

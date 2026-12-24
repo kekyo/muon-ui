@@ -128,6 +128,8 @@ const requireDesktopTarget = (
 ): MuonBuildTargetResult => {
   if (target.target === "android")
     throw new Error("Android requires APK packaging.");
+  if (!("asset" in target))
+    throw new Error("Apple bundles require Apple packaging.");
   return target;
 };
 

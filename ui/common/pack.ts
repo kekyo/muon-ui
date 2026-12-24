@@ -11,7 +11,7 @@ import {
   resolveMuonViteBuildOptions,
 } from "./build-sequence.js";
 
-import { isAppleTarget, allMuonTargets } from "./targets.js";
+import { isAppleTarget, selectHostTargets } from "./targets.js";
 import { readBuildConfig, resolveBuildTargets } from "./build-config.ts";
 
 import type { MuonPackOptions, MuonPackResult } from "./pack-types.js";
@@ -43,18 +43,21 @@ export const packMuonApp = async (
   const cwd = resolve(options.root ?? process.cwd());
   const viteTargets =
     options.allTargets === true
-      ? allMuonTargets
+      ? selectHostTargets(undefined, true)
       : options.targets?.flatMap((selector) =>
           selector
             .split(",")
             .map((target) => target.trim().toLowerCase())
             .filter((target) => target.length > 0)
             .flatMap((target) =>
-              target === "android" || isAppleTarget(target)
-                ? [target]
-                : normalizePackTargetSelectors([target]),
+              target === "macos"
+                ? ["macos-" + (process.arch === "arm64" ? "arm64" : "amd64")]
+                : target === "android" || isAppleTarget(target)
+                  ? [target]
+                  : normalizePackTargetSelectors([target]),
             ),
         );
+  if (viteTargets?.length) selectHostTargets(viteTargets, false);
   const buildProject = await loadMuonBuildSequenceProject(cwd, viteTargets);
   const packageJson = await readPackageJson(buildProject.root);
   const project: MuonPackProject = {

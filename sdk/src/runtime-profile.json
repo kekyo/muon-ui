@@ -22,6 +22,20 @@
       "CARDIO_SHARED_LIB=1",
       "CARDIO_WITH_LINUX_IO_URING=0",
       "CARDIO_HAS_POSIX_FD=1"
+    ],
+    "macos": [
+      "CARDIO_SHARED_LIB=1",
+      "CARDIO_WITH_LINUX_IO_URING=0",
+      "CARDIO_WITH_SUPPLEMENTAL=1",
+      "CARDIO_HAS_POSIX_FD=1",
+      "CARDIO_WITH_CFRUNLOOP=1"
+    ],
+    "ios": [
+      "CARDIO_SHARED_LIB=1",
+      "CARDIO_WITH_LINUX_IO_URING=0",
+      "CARDIO_WITH_SUPPLEMENTAL=1",
+      "CARDIO_HAS_POSIX_FD=1",
+      "CARDIO_WITH_CFRUNLOOP=1"
     ]
   }
 }

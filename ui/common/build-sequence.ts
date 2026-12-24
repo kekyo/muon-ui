@@ -26,7 +26,7 @@ import type { MuonProgressCallback } from "./progress.js";
 import { assertMuonNodeProjectViteBuildIsSafe } from "../cef/node-project.js";
 import type { MuonRuntimePluginConfig } from "./capability.js";
 import type { InternalMuonBuildOptions } from "./build-types.ts";
-import { selectHostTargets, allMuonTargets } from "./targets.ts";
+import { selectHostTargets } from "./targets.ts";
 
 /**
  * Environment variable used to prevent the Vite plugin build hook from running
@@ -387,7 +387,7 @@ export const resolveMuonBuildSequenceOptions = async (
     loadedProject ??
     (await loadMuonBuildSequenceProject(
       options.root ?? process.cwd(),
-      options.allTargets ? allMuonTargets : options.targets,
+      options.allTargets ? selectHostTargets(undefined, true) : options.targets,
     ));
   const pluginBuildOptions = resolveMuonViteBuildOptions(project.pluginOptions);
   const usesViteAssets = project.pluginOptions !== undefined;
@@ -426,7 +426,7 @@ export const resolveMuonBuildSequenceOptions = async (
     const inline = { root: project.viteBuildRoot };
     const runtimePluginConfig = await runViteBuild(
       inline,
-      options.allTargets ? allMuonTargets : options.targets,
+      options.allTargets ? selectHostTargets(undefined, true) : options.targets,
     );
     (buildOptions as InternalMuonBuildOptions).androidBundle =
       androidViteBundle(inline);

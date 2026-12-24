@@ -18,7 +18,8 @@ import type {
   ViteDevServer,
   WatchOptions,
 } from "vite";
-import { isAppleTarget } from "./targets.ts";
+import { startAppleDevelopment } from "../apple/build.ts";
+import { isAppleTarget, selectHostTargets } from "./targets.ts";
 import { isAbsolute, join, resolve } from "node:path";
 import {
   readBuildConfig,
@@ -599,6 +600,8 @@ const createMuonPlugin = (
     const normalizedTargets = targets.flatMap((target) =>
       target.split(",").map((part) => part.trim().toLowerCase()),
     );
+    if (config.command === "build" && normalizedTargets.length)
+      selectHostTargets(normalizedTargets, false);
     const backend =
       config.command === "serve"
         ? launchTarget
@@ -707,7 +710,9 @@ const createMuonPlugin = (
           )
         : undefined;
     const notificationFunctionPaths: readonly string[] =
-      backend === "cef" && !projectConfigIgnored
+      backend === "cef" &&
+      !projectConfigIgnored &&
+      process.platform !== "darwin"
         ? resolveMuonCefNotificationFunctionPaths(
             (
               await readBuildConfig(
@@ -871,6 +876,18 @@ const createMuonPlugin = (
       const pluginOptions = args.includes("--no-muon")
         ? { ...options, open: false }
         : options;
+      if (process.platform === "darwin" && launchTarget === "cef") {
+        if (pluginOptions.open !== false)
+          startAppleDevelopment(
+            server,
+            process.arch === "arm64" ? "macos-arm64" : "macos-amd64",
+            typeof options.build === "object"
+              ? options.build.configPath
+              : undefined,
+            getRuntimePluginConfig,
+          );
+        return;
+      }
       if (launchTarget === "android") {
         const cleanup = await startAndroidDevelopment(
           server,

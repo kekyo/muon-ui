@@ -9,7 +9,6 @@ import {
   appleDestination,
   normalizeMuonTarget,
 } from "../common/targets.ts";
-import { resolveBuildTargets } from "../common/build-config.ts";
 
 it("distinguishes the host CPU from a target and the device SDK", () => {
   expect(appleDestination("ios", "arm64", false)).toBe("ios-simulator-arm64");
@@ -39,7 +38,7 @@ it("selects eligible hosts before SDK discovery or bundling", () => {
   expect(() => selectHostTargets(["ios"], false, "linux", "x64")).toThrow(
     /macOS/,
   );
-  expect(() => resolveBuildTargets({ targets: ["macos-amd64"] })).toThrow(
-    /macOS/,
-  );
+  expect(() =>
+    selectHostTargets(["macos-amd64"], false, "linux", "x64"),
+  ).toThrow(/macOS/);
 });

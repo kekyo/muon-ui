@@ -1,0 +1,436 @@
+# macOSのCEF版とiOSのWKWebView版の実装計画
+
+目標は、アプリ開発者が既存のViteプロジェクトに `muon-ui` をインストールし、設定を加えるだけでmacOSとiOSのアプリを作れることです。Linux・Windows・Androidと同じnpmパッケージ、Viteプラグイン、`muon` コマンドを使います。アプリ開発者がmuon本体をソースからビルドしたり、Xcodeプロジェクトを作成・保守したりする手順は設けません。
+
+画面の表示にはmacOSでChromium Embedded Framework（CEF）、iOSでAppleのWebView（`WKWebView`）を使います。この方針と、必要ならXcodeを前提にしてよい点は合意済みです。以下のコマンド、設定名、対応OSの下限、配布形式、実装順は提案です。
+
+2026年12月21日の調査時点（`b11289c0`）から12月24日の `develop`（`1cb684e4`）までの68コミット、181ファイルの変更を踏まえて見直しました。Apple向けのmuonアプリは未実装です。依存ライブラリの検証結果と、muonを組み合わせて今後確かめる項目を分けて記載します。
+
+## 1. アプリの作成から配布まで
+
+### 導入と開発
+
+[既存の導入手順](../getting-started.md)をそのまま使います。例えばReactとViteのプロジェクトでは、次のコマンドでパッケージを追加します。
+
+```bash
+npm install -D muon-ui
+```
+
+`vite.config.ts` で既存のプラグインに `muon()` を加えます。
+
+```ts
+import { defineConfig } from 'vite'
+import react from '@vitejs/plugin-react'
+import muon from 'muon-ui/vite'
+
+export default defineConfig({
+  plugins: [react(), muon()],
+})
+```
+
+Macで `npm run dev` を実行すると、マシンのCPUに合うCEF版を起動します。iOS向けの指定は[Androidの起動方法](../android.md)と同じ形式です。初回はMac上でiOSアプリを動かすSimulatorか実機を選び、次回から同じ端末を使えるようにします。
+
+| 操作の提案 | 期待する結果 |
+| --- | --- |
+| `npx muon prepare --target macos-arm64` | Mac用のツールを確認し、対象CPUのCEFを取得・検証してキャッシュする |
+| `npx muon prepare --target ios` | Xcode、SDK、Simulatorのランタイム、同梱したiOS用部品を確認する |
+| `npm run dev` | MacでCEFのウィンドウを開き、Viteの変更を反映する |
+| `npm run dev -- -- --muon-target=ios` | iOSアプリをビルドしてインストールし、Viteの開発サーバーに接続する |
+| `npx muon build --target macos-arm64` | Apple Silicon用の `.app` を作る。Intel用は `macos-amd64` を指定する |
+| `npx muon build --target ios` | 既定ではSimulator用の `.app` を作る。実機を選んだ場合は開発署名を付ける |
+| `npx muon pack --target macos --type dmg` | 対象CPUの `.app` を収めたディスクイメージを作る |
+| `npx muon pack --target ios --type ipa` | 実機向けにアーカイブを作り、指定した配布方法に従ってIPAを書き出す |
+| `npx muon build --all` / `npx muon pack --all` | その環境で作れる対象と形式を処理し、除外した理由を表示する |
+| `npx muon files --target ios` | 開発中のアプリから取得できるファイルを表示する |
+
+`prepare` は環境を事前に確認したい場合に使います。通常は `dev`、`build`、`pack` が必要な準備を行います。`macos` はパッケージ作成時にOSを選ぶ略記案です。CPUを指定した場合はそのCPU向けに作り、省略時はホストのCPUを既定とします。複数のCPUのコードを収めるUniversalアプリは別途検討します。
+
+### アプリの識別子と署名
+
+アプリ名、バージョン、アイコンの元画像とWebアセットには既存の設定を使います。Apple向けに追加する `muon.json` の例を示します。`15.0` はiOSの最低対応バージョンの候補です。署名者とチームの値は例です。
+
+```json
+{
+  "macos": {
+    "bundleId": "com.example.notes",
+    "signing": {
+      "identity": "Developer ID Application: Example Inc.",
+      "notaryProfile": "muon-notary"
+    }
+  },
+  "ios": {
+    "bundleId": "com.example.notes",
+    "deploymentTarget": "15.0",
+    "buildNumber": 1,
+    "signing": {
+      "teamId": "ABCDEFGHIJ",
+      "style": "automatic"
+    }
+  }
+}
+```
+
+[アプリIDを生成する処理](../../../ui/common/build-config.ts)が許す `_` は、Appleの[バンドルID](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleidentifier)には使えません。既存の登録と食い違うIDで署名するのを防ぐため、生成した値も明示値もビルド前に検査します。不正な場合は設定箇所を示して止めます。
+
+[パッケージのメタデータ](../../../ui/common/pack-metadata.ts)が `1.2.3-beta.1` の場合、利用者に表示する [CFBundleShortVersionString](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleshortversionstring) は `1.2.3` です。同じ表示バージョンで再提出したアプリを区別するため、[CFBundleVersion](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleversion) には別に指定したビルド番号を使います。
+
+### アプリ開発者が用意する環境
+
+最初の対応範囲はMac上のローカルビルドとmacOSの継続的インテグレーション（CI）です。Node.jsとnpmに加えてXcodeを標準の確認環境にします。Linux・Windowsの利用者はApple向けの工程だけMacのCIで実行できます。
+
+| 目的 | 用意するもの | muonが担当すること |
+| --- | --- | --- |
+| macOSで開発・ローカル実行 | Macと開発ツール | CEFの取得、アプリの組み立て、必要なローカル署名 |
+| macOSでストア外配布 | Developer IDの証明書と公証用の認証設定 | 署名、DMG作成、公証の申請と結果の添付 |
+| iOS Simulatorで開発 | Xcode、iOS SDK、対応するSimulatorランタイム | ビルド、端末の選択・起動、インストール。開発者プログラムへの有料登録は不要 |
+| iOS実機で開発 | Apple Account、開発チーム、Macとペアリングした端末、開発者モード | Xcodeの署名設定を使ってビルドし、端末で起動する |
+| iOSでTestFlight・App Store配布 | Apple Developer Program、対象アプリの署名・プロビジョニング、App Store Connectの権限 | アーカイブ作成と書き出し。ストアへの送信・公開は別の操作 |
+
+[Appleのアカウント区分](https://developer.apple.com/help/account/basics/about-your-developer-account/)に従い、無料のPersonal Teamで試す場合には署名の有効期間や利用できる機能の制限を案内します。CLIが自動化できるのは、開発者がアカウントや証明書を用意した後の作業です。秘密鍵やパスワードはKeychainやCIの秘密情報として管理し、設定には参照名だけを保存します。
+
+通常のアプリ作成でCMake、Homebrew、CocoaPodsを個別に導入する手順は設けません。macOSのローカル実行に必要なツールをどこまで減らせるかは、ビルド済みの部品とローカル署名だけで起動できる段階で確かめます。iOSでは[Xcode付属のコマンド](https://developer.apple.com/documentation/xcode/xcode-command-line-tool-reference)を使うため、Xcode本体を前提にします。
+
+## 2. 本体の変更を踏まえた設計
+
+### 前回の調査から変わった点
+
+| 現在のmuon-uiで利用できる仕組み | Apple向けに使う部分 | 新たに必要な作業 |
+| --- | --- | --- |
+| [CEFのビルド時同梱と更新](plan30.md) | 対象別の `cef-reference.json`、バージョン選択、ダウンロードと検証 | macOSのFrameworkを署名前に組み込み、更新単位を決める |
+| [Androidのビルドと配布](../android.md) | npmに収録したネイティブ部品、プロジェクト生成、SDKや署名条件による一括処理の対象選択 | iOSのSDK、実機とSimulatorの区別、Xcodeの署名設定 |
+| [Viteの開発対象](../muon-vite-plugin-reference.md)と権限処理 | CEFとAndroidで異なる画面用JavaScriptや許可済み機能の一覧を生成する仕組み | iOSの一覧を作り、同時起動や一括ビルドでも対象ごとに分離する |
+| [Androidの開発支援](plan28.md) | 仮想端末の選択と記憶、開発用アプリの再利用、Filesの画面と端末の管理 | Xcodeによる端末操作、Safariでの調査、アプリの保存領域へのアクセス |
+| [サービスとQuickJS](plan29.md) | 型付きのメソッド呼び出し、JavaScriptを事前コンパイルする仕組み | Mac上で動くコンパイラ、iOSの中断・復帰時の処理 |
+
+macOSでもWKWebViewを使うと、CEFの分だけ配布容量を減らせます。macOSでCEFを選んだ理由は、Chromiumのリクエスト制御、JavaScriptエンジンV8へのAPI登録、Chrome DevTools Protocol（CDP）による調査の仕組みを現在のデスクトップ版と共有できるためです。
+
+iOS用のCEFは[公式の配布カタログ](https://cef-builds.spotifycdn.com/index.json)にありません。[App Reviewガイドラインの2.5.6](https://developer.apple.com/app-store/review/guidelines/#software-requirements)と[特定地域向けの代替ブラウザーエンジンの条件](https://developer.apple.com/support/alternative-browser-engines-jp/)を踏まえ、地域や特別な権限に依存せずに配布できる構成としてUIKitとWKWebViewを使います。Androidと共有するのはWebViewとネイティブコードの間でやり取りする内容です。画面の生成、通信手段、アセットを配信する方法はOSごとに用意します。
+
+### ビルド対象と実行環境の分離
+
+[公開ターゲット](../../../ui/common/targets.ts)は現在、デスクトップ用の5種類と `android` です。[ホスト判定](../../../ui/cef/targets.ts)が扱うNode.jsのOS名は `linux` と `win32` です。[build](../../../ui/common/build.ts)と[pack](../../../ui/common/pack.ts)はAndroid以外をデスクトップとして処理します。このまま `ios` を追加するとCEFの準備やデスクトップ用の形式選択に進みます。
+
+次の項目を別々に扱い、`prepare`、`dev`、`build`、`pack` が同じ判定結果を使うようにします。
+
+| 判定項目 | 例 | 判定結果の使い道 |
+| --- | --- | --- |
+| CLIを動かすホスト | `darwin` の `arm64` / `x64` | 実行できるビルダー、プラグイン検査ツール、QuickJSコンパイラの選択 |
+| 公開ターゲット | `macos-arm64`、`macos-amd64`、`ios` | OS、出力先、用意するランタイムの選択 |
+| 画面の実装 | `cef`、`android`、`ios` | Viteプラグイン、API、権限、開発サーバーの選択 |
+| 実行先とCPU | iPhoneのarm64、Simulatorのarm64やx86_64 | 実行先のSDKとバイナリの選択 |
+| 配布の条件 | `.app`、DMG、IPA、開発用・配布用の署名 | 必要なツールと資格情報の確認 |
+
+例えばApple SiliconのMacからIntel版を作る場合、ビルダーはarm64版、アプリとCEFはx86_64版です。iOSの実機とSimulatorには同じarm64でも別のバイナリが必要です。
+
+### 一括ビルドと明示指定
+
+[対象の既定値](../../../ui/common/build-config.ts)は呼び出し方に応じて全対象かホストだけのどちらかです。[Viteを使わないCLI](../../../ui/common/cli.ts)では `defaultAllTargets: false` を渡します。この違いを保ったまま候補を列挙し、Viteの変換やネイティブプラグインの解決を始める前に、そのホストで作れる対象を確定します。
+
+現在の[Androidの選択処理](../../../ui/android/target.ts)はSDKの有無を調べますが、[準備処理](../../../ui/android/toolchain.ts)が対応するホストはLinux x64だけです。MacにAndroid SDKがあるという理由でAndroidを対象に加えると、準備の段階で一括処理が失敗します。MacでAndroidもビルドできるようにする作業は別に扱います。
+
+- 一括指定や既定の全対象では、ホストが未対応、SDKが未導入などの理由で扱えない候補を外します。Linux・Windowsでは従来の成果物を維持し、Apple向けのためにXcodeを要求しません。
+- 署名の用意がない場合、配布署名が必要なIPAなどを一括処理から外します。SimulatorやMacで開発用の `.app` を作る機能は使えます。
+- 対象や形式を明示した場合は、その指定を満たせなければ不足条件を示して失敗します。一括処理でも有効な組み合わせが一つも残らなければ失敗します。
+- 選んだ対象での設定ミス、必須プラグインの欠落、署名処理の失敗はエラーとします。除外理由は進捗出力に送り、`--json` の標準出力に混在させません。
+
+### Viteが生成する画面と権限
+
+[開発時の選択](../../../ui/common/vite.ts)は `dev.target` と `dev.targets` でCEFとAndroidを扱います。[ビルドの順序を管理する処理](../../../ui/common/build-sequence.ts)にはAndroid用にViteを別途実行する `androidViteBundle` があります。これを画面の実装ごとに実行できるようにし、出力ディレクトリと[開発サーバー](../../../ui/common/development-servers.ts)を分けます。`MUON_VITE_BUILD_TARGETS` の一時変更や再帰的なビルドの抑止は実行ごとに管理し、失敗時も復元します。
+
+[権限の生成処理](../../../ui/common/capability.ts)が画面に埋め込む機能IDと、ネイティブ側が許可する機能の一覧は同じビルドから作ります。例えば、iOSで使えないプロセス起動APIをMac用の画面から取り込まないようにします。同じCEFを使うOS同士でも、公開する機能とプラグインが一致する場合に限りWebアセットを共有します。
+
+## 3. npmパッケージとビルドの分担
+
+[muon-uiの配布設定](../../../ui/package.json)と[Androidの収録処理](../../../ui/scripts/stage-android-runtime.mjs)を手本にします。Androidではビルド済みのライブラリ（AAR）、画面側のコード、Gradleのテンプレート、SDK情報、ライセンスを配布しています。[アプリのビルド処理](../../../ui/android/build.ts)がテンプレートからプロジェクトを生成するため、利用者がネイティブ部分を保守する必要がありません。
+
+Apple向けもmuonの配布側でC/C++とObjective-C++の部品や依存ライブラリをビルドします。iOSでは実機用とSimulator用のライブラリをまとめた[XCFramework](https://developer.apple.com/documentation/xcode/creating-a-multiplatform-binary-framework-bundle)を配布します。npmパッケージの `dist` 以下に追加するファイルの配置案です。
+
+```text
+native/<macos-arm64 または macos-amd64>/
+    muon-builder
+    muon-plugin-inspector
+    muon-quickjs-compiler
+    cef-reference.json
+runtime/<macos-arm64 または macos-amd64>/
+    muon-core
+    muon-helper
+    muon-service-host
+    libcardio.dylib
+    libmuon-ui.dylib
+macos/templates/
+ios/
+    MuonRuntime.xcframework/
+    renderer/
+    templates/
+    licenses/
+    toolchain.json
+```
+
+ツールはホストのCPUで選び、`cef-reference.json` とランタイムは作成対象のCPUで選びます。CEF本体はnpmに含めず、必要なバージョンだけをMacで取得します。iOSのWebKitはOSの一部です。アプリの構成と署名はプロジェクトごとに異なるので、利用者側のビルドで確定します。
+
+[CI](../../../.github/workflows/ci.yml)、[パッケージ作成](../../../build_package.sh)、[ツールの収録](../../../ui/scripts/stage-muon-builder.mjs)、[収録内容の検査](../../../ui/scripts/verify-package-runtime.mjs)にはUbuntu上の工程やLinux・Windows向け5種類の列挙があります。既存のLinux・Windows・Android用ジョブとApple用のmacOSジョブを分け、同じリビジョンの成果物を一つのnpmパッケージに集めます。公開前には `npm pack` で作ったアーカイブをリポジトリ外の空のプロジェクトに入れ、ソースツリーや開発用のリンクに依存せず使えることを確認します。
+
+## 4. macOS版のCEFとアプリの構成
+
+### 参照版の取得と検証
+
+[現在のビルド](../../../core/cef/build.sh)が参照するCEFは `147.0.14+g76d2442+chromium-147.0.7727.138` です。調査時点の[CEF公式カタログ](https://cef-builds.spotifycdn.com/index.json)には、同じバージョンのmacOS用minimalアーカイブが両CPU向けにあります。容量はダウンロードする圧縮ファイルの値です。
+
+| muonのターゲット案 | CEFのターゲット | アーカイブのバイト数 |
+| --- | --- | ---: |
+| `macos-arm64` | `macosarm64` | 120,340,540 |
+| `macos-amd64` | `macosx64` | 125,748,439 |
+
+[CEFの7727系列のCMake設定](https://github.com/chromiumembedded/cef/blob/7727/cmake/cef_variables.cmake.in#L312)にあるmacOS 12.0という下限は、muonの動作保証を示す値ではありません。実際の配布バイナリ、ライブラリ、Xcodeの対応範囲と起動結果から最低対応OSを決めます。
+
+[参照情報の生成](../../../core/cef/cmake/cef-reference.json.in)、[ビルダーのターゲット判定](../../../builder/src/prepare.c)、[カタログとヘッダーの検査](../../../builder/src/prepare_cef.c)、[CLIの準備処理](../../../ui/cef/prepare.ts)に上表の対応を反映します。参照版のSHA-256検査とキャッシュを再利用します。
+
+APIハッシュはCEFのバイナリ互換性を照合する値です。`muon_cef_header_matches()` はヘッダー内の `OS_MAC` を認識しますが、比較先にはWindows以外で `OS_LINUX` を選びます。[CMake](../../../core/cef/CMakeLists.txt)はApple用に2番目の行を選び、[ビルドスクリプト](../../../core/cef/build.sh)にも先頭の一致に依存する箇所があります。各段階でOS条件とAPI番号が一致する定義を一意に選び、定義が欠ける場合や重複する場合は処理を止めます。
+
+### 署名前に完成させるアプリ
+
+[現在のCEF同梱処理](../../../ui/cef/build.ts)は [`cef-bundle/cef.tar.gz`](../../../builder/src/prepare.c#L955) を置き、起動時に展開する方式です。[展開処理](../../../builder/src/common.c)は `Release/` と `Resources/` を重ねて配置し、リンクを拒否します。[更新用の構成検査](../../../builder/src/cef_update.c)も `libcef.so` または `libcef.dll` を想定しています。
+
+[macOS用のCEF配布物](https://github.com/chromiumembedded/cef/blob/7727/tools/make_distrib.py#L1250)には `Release/Chromium Embedded Framework.framework` があり、リソースもこの中にあります。macOS専用の配置処理でディレクトリ構造を保ち、必要なリンクは展開先の内部を指すものだけを許可します。署名後はアプリ内のファイルを変更しません。
+
+[CEFのサンプルの構成](https://github.com/chromiumembedded/cef/blob/7727/tests/cefsimple/CMakeLists.txt.in#L97)に沿った配置案です。HelperはCEFがレンダリングなどを別プロセスに分けるために起動する小さなアプリです。
+
+```text
+MyApp.app/Contents/
+    Info.plist
+    MacOS/
+        MyApp
+        muon-service-host
+    Frameworks/
+        Chromium Embedded Framework.framework/
+        MyApp Helper.app/
+        MyApp Helper (Renderer).app/
+        MyApp Helper (GPU).app/
+        MyApp Helper (Plugin).app/
+        MyApp Helper (Alerts).app/
+        libcardio.dylib
+        libmuon-ui.dylib
+    Resources/
+        assets.zip
+        AppIcon.icns
+        licenses/
+```
+
+[現在のエントリーポイント](../../../core/cef/src/main.cpp)は同じ実行ファイルでブラウザーと子プロセスを扱います。macOSでは[CEFの起動例](https://github.com/chromiumembedded/cef/blob/7727/tests/cefsimple/cefsimple_mac.mm)に合わせ、Objective-C++で `CefAppProtocol` に対応する `NSApplication` を用意します。本体とHelperはそれぞれ適切な場所からFrameworkを読み込みます。[CEFのサンドボックス](https://chromiumembedded.github.io/cef/sandbox_setup.html)を使うHelperはFrameworkの読み込み前に初期化します。
+
+[MuonApp](../../../core/cef/src/app/muon_app.cpp)の `OnBeforeChildProcessLaunch` が子プロセスに渡す設定と、子プロセスが登録する処理を両方調べます。HelperでもV8へのAPI登録、プラグインの関数一覧、アセットの読み込み、ページの出所（オリジン）ごとの権限が必要です。完了の判定にはウィンドウ表示に加え、画面からのAPI呼び出し、権限の拒否、再読み込み、終了後のHelperの停止を含めます。
+
+### Linux固有の処理の置き換え
+
+[現行のCMake設定](../../../core/cef/CMakeLists.txt)はWindows以外でGLib、GIO、GTKを要求します。サービスにもLinux用の実装を選ぶ箇所があります。OSごとに必要なソースとリンク先を選び、共通の呼び出し側から各OS用の処理に委譲します。
+
+| 対象 | 課題と対応案 |
+| --- | --- |
+| [実行パス](../../../core/cef/src/config/muon_paths.cpp)と[ランチャー](../../../builder/src/muon_launcher.c) | `/proc/self/exe` に依存する探索を改め、アプリのバンドルから実行ファイルとリソースを探す。プロファイル、キャッシュ、ログは利用者の書き込み可能な領域に分ける |
+| ウィンドウ、ファイル選択、通知、トレイ | AppKitでウィンドウとダイアログを扱い、ステータス項目には `NSStatusItem` を使う。通知、ファイル監視、外部アプリ起動の権限とエラーを個別に扱う |
+| ファイルと非同期処理 | GIOを使う読み出しなどをPOSIXやFoundationで実装し、メインスレッドを占有しないようにする |
+| [共通サーバー](../../../core/common/src/server/muon_server_socket.cpp) | Linuxの `accept4`、`SOCK_NONBLOCK`、`SOCK_CLOEXEC` を使う箇所を分け、[DarwinのソケットAPI](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/socket.h)に合わせて非ブロッキングと子プロセスへの継承防止を設定する |
+| サービスのプロセス間通信と自動起動 | [シグナルの受信](../../../core/service-host/muon_service_host_linux.cpp)に使う `signalfd`、[ロックの監視](../../../core/service-host/muon_service_process_lock_linux.cpp)に使う `inotify`、[接続相手の確認](../../../core/service-host/muon_service_transport_linux.cpp)に使う `SO_PEERCRED` の代替手段を選ぶ。利用中のサービスの保持と解放を維持し、ログイン時の起動にはService Managementを検討する |
+
+### CEF更新と配布署名
+
+macOSの初版は参照版を選ぶ `tested` に固定し、CEFを既定で同梱します。`--no-include-cef` や単独更新の指定には未対応の理由を返します。Webアセットだけのアプリなら、キャッシュを空にした別のMacで初回からオフライン起動できることを確認します。[Node.jsの取得処理](../../../builder/src/prepare_node.c)は別にあるため、Node.jsサービスを使うアプリのオフライン起動には追加の対応が必要です。
+
+Linux・Windowsでは `--include-cef` の選択と `auto`、`prepare-only`、`check-only`、`manual` の更新モードを維持します。Macでは署名済みのFrameworkだけを差し替えるとアプリ全体の署名と整合しません。[更新API](../../../core/cef/src/plugins/builtin/muon_builtin_launcher.cpp)は更新経路がない場合の未対応状態を返し、CEFの更新時はアプリ全体を再配布します。アプリの自動更新や別署名の外部ランタイムは後続の検討対象です。
+
+[実行ファイルへの設定埋め込み](../../../ui/cef/embed-config.ts)やライブラリの参照先変更を済ませてから、内側のコード、Helper、外側のアプリの順に署名します。プラグインのハッシュを確定する時点は第7節で扱います。[CEFの署名手順](https://chromiumembedded.github.io/cef/code_signing.html)に従い、Hardened RuntimeでRendererのJIT実行やGPU処理に必要な権限をプロセスごとに確認します。署名チームをそろえ、[ライブラリの検証を無効にする権限](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.disable-library-validation)を一律に付けない構成を優先します。
+
+最初の配布先はDeveloper IDで署名したストア外配布です。DMGを作成し、[Appleの公証手順](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)に従って受理された結果を添付します。Mac App Store配布は[審査項目2.4.5](https://developer.apple.com/app-store/review/guidelines/#hardware-compatibility)のサンドボックスや追加コードの制約を別途検討します。
+
+## 5. iOS版のビルドとWKWebView
+
+### Xcodeプロジェクトの自動生成
+
+Android版と同様に `funcity` でテンプレートに設定を反映し、次の作業領域を作ります。アプリ開発者が保守するのはViteの設定、`muon.json`、アプリのコードと素材です。生成先を削除しても同じ入力から再生成できるようにします。
+
+```text
+.muon/ios/
+    MuonApp.xcodeproj/
+    App/
+        Info.plist
+        PrivacyInfo.xcprivacy
+    Frameworks/
+    Resources/
+    DerivedData/
+```
+
+1. CLIが使用するXcode、SDK、実行先を確認し、ビルドに必要な署名情報を検査します。実機とSimulatorの選択はこの時点で確定します。
+2. Viteが生成したアセット、許可した機能の一覧、アプリ設定、アイコン、プラグインとサービスを集めます。アプリの起動処理と `MuonRuntime.xcframework` への参照を生成し、必要な権限や利用目的の説明を設定します。
+3. `xcodebuild` にSDK、実行先、作業ディレクトリ、署名設定を渡します。`build` の成果物は例えば `dist-muon/ios/MyApp.app` です。Simulator用と実機用を取り違えないよう、出力とキャッシュを区別します。
+4. `pack` は実機向けに `xcodebuild archive` を実行し、配布方法に応じた設定で `-exportArchive` を実行します。[配布手順](https://developer.apple.com/documentation/xcode/distributing-your-app-for-beta-testing-and-releases)に合わせ、署名に失敗した段階や対象チームを診断に含めます。
+
+App Store Connectへの提出条件はアプリをインストールできる最低OSとは別に管理します。例えば[2026年4月28日からの提出要件](https://developer.apple.com/support/upcoming-requirements/requirement-20260428a/)にはXcode 26以降とiOS 26 SDK以降が含まれます。依存ライブラリの検証に使ったXcodeのバージョンだけでは、配布できるかどうかは分かりません。
+
+Appleが利用理由の宣言を求めるAPIについては、[ファイル操作の実装例](../../../core/android/runtime/src/main/cpp/muon_android_files.cpp)にある `stat`、`fstat`、`lstat` などをiOSでも使うか調べます。対象のAPIを使う部品には[プライバシーマニフェスト](https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api)を用意します。muonが利用する理由はSDKに収録し、アプリやプラグイン固有の[用途の宣言](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitype)も最終成果物で確認します。
+
+### 画面とネイティブ機能の通信
+
+画面からネイティブの関数を呼び、結果を受け取る仕組みをここではRPCと呼びます。[Androidの画面側RPC](../../../core/android/renderer/webview-rpc.ts)から、呼び出しID、引数、結果、例外、キャンセル、双方向のコールバック、バイナリの分割と復元を共有できるようにします。AndroidXとWebKitに依存する送受信処理は分けます。
+
+- UIKitの画面にWKWebViewを配置します。`WKUserScript` でメインフレームの文書の読み込み開始時にmuonのコードを用意し、`WKScriptMessageHandler` で呼び出しを受けます。
+- [Androidの受信処理](../../../core/android/runtime/src/main/java/dev/muon/runtime/MuonRpcBridge.java)に対応する検査として、[送信元フレーム](https://developer.apple.com/documentation/webkit/wkframeinfo)がメインフレームか、送信元のオリジンが許可されているか、呼び出す機能の権限があるかをネイティブ側で毎回確認します。オリジンはURLのスキーム、ホスト、ポートで識別します。
+- ページ遷移やWebコンテンツ用プロセスの終了時は、古い文書の呼び出し、コールバック、バッファを解放します。前のページへの応答を新しいページに渡さないよう、文書の世代も照合します。
+- [WebKitのメッセージ本文](https://developer.apple.com/documentation/webkit/wkscriptmessage/body)が受け取れる型の一覧には `ArrayBuffer` が含まれていません。最初はBase64でバイト列を渡し、空データ、大きなファイル、並列呼び出しの所要時間とメモリ使用量から分割方法を決めます。
+
+### Webアセットの配信方法
+
+[CEFの独自スキーム](../../../core/cef/src/app/muon_app_scheme.h)は `asset://main/` を安全なオリジンとして扱い、`fetch` や異なるオリジン間のアクセスを制御します。Android版は `https://main.asset.muon.invalid/` へのリクエストをアプリ内で処理します。WKWebViewの[独自スキーム登録](https://developer.apple.com/documentation/webkit/wkwebviewconfiguration/seturlschemehandler%28_%3Aforurlscheme%3A%29)では、WebKitが処理する `https` を置き換えられません。
+
+| 候補 | 判断するための確認事項 |
+| --- | --- |
+| `WKURLSchemeHandler` で `asset://main/` を処理 | 最初に試す方式。Viteの `base`、相対参照、ES Modules、動的import、CSS、フォント、`fetch`、Worker、WebAssemblyが動くか。ページのオリジンを一意に判定でき、IndexedDBが再起動後も使えるか |
+| 端末内のループバックHTTPサーバー | 独自スキームで必要な機能が使えない場合の候補。端末内だけで待ち受け、要求元を検査し、ほかのアプリからの読み出しを防げるか。再起動でポートが変わっても保存データを維持できるか |
+| `file:` での直接読み込み | ファイルの読み取り範囲、モジュールや通信の制約、オリジンごとの権限判定を評価する。静的なHTMLが開けることだけでは採用しない |
+
+開発サーバーで動く場合も、配布用のアセットを入れた同じアプリで起動と再読み込みを試します。配信方式が決まるまでは、iOSの公開URLや既存のデータを引き継ぐ方法を確定しません。
+
+### 通信制限とAPIの権限
+
+[外部通信の設定](../external-network.md)には接続先を指定する `network.allow`、特定の送信元に追加の通信を許す `network.authorizedOrigin`、ローカルへの接続を扱う `network.localAccess` があります。WebページからmuonのAPIを呼ぶ権限とは別に扱います。
+
+WKWebViewのナビゲーション制御と[コンテンツルール](https://developer.apple.com/documentation/webkit/wkcontentruleliststore)で扱える範囲を、メイン文書、サブリソース、リダイレクト、`fetch`、WebSocketごとに調べます。CEFの全リクエストに対する検査と同等の制約を表現できるとは限りません。指定した制限を保証できない場合は、対象の設定と理由をビルド時に伝えます。アクセス制限を緩めてそのまま配布する動作は避けます。
+
+## 6. iOSでの開発と調査
+
+[Androidの端末選択](../../../ui/android/development-device.ts)と[開発用アプリのキャッシュ](../../../ui/android/development-cache.ts)を参考にします。iOSでは[Xcodeの端末操作コマンド](https://developer.apple.com/documentation/xcode/interacting-with-devices-using-the-command-line)を使い、Simulatorは `xcrun simctl`、実機は `xcrun devicectl` で列挙、インストール、起動します。前回選んだ端末が使えなければ選び直せるようにします。
+
+Web部分の変更はViteのホットモジュールリプレースメント（HMR）で実行中の画面に反映します。ランタイム、プラグイン、サービス、権限、署名、実行先などアプリに組み込む内容が変われば、キャッシュを無効にして再ビルドします。iOSとCEFを同時に起動する場合も、接続するサーバーと権限を実行先ごとに選びます。
+
+実機の `localhost` はiPhone自身を指します。Androidで使うADBのポート転送を前提にせず、Macへ到達できるアドレス、ローカルネットワークの利用許可、TLS証明書の信頼、HMR用WebSocketの接続を確かめます。開発用の接続許可や証明書設定が配布用のアプリに残らないようにします。
+
+[Android用のCDP中継](../../../ui/android/development-devtools-relay.ts)とCEF付属のDevToolsはChromium向けです。iOSでは開発時だけ[SafariのWeb Inspector](https://webkit.org/blog/13936/)から調査できるようにし、対応OSを確認します。CLIにはネイティブ側のログと、端末の検出、署名、インストール、接続のどの段階で失敗したかを表示します。
+
+Filesについては[画面との通信](../../../ui/android/file-protocol.ts)と[ADBによるファイル操作](../../../ui/android/file-adb.ts)を分けます。MacのCEF上で既存の画面を使い、Simulatorはアプリのデータ領域、実機は `devicectl` の `appDataContainer` で許される一覧取得やコピーを先に試します。端末や署名によって使えない操作は理由を表示し、配布アプリには開発用の転送機能を残しません。
+
+## 7. 共通ランタイムとプラグインSDK
+
+### 依存ライブラリの検証状況
+
+[共通のプラグインランタイム](../../../core/common/src/plugins/muon_plugin_runtime.h)は `MuonPluginRuntimeServices` を通して、実行スレッドへの処理の依頼、バッファの確保、メッセージ送信、ログ、ライブラリの読み込みをホストに委譲しています。[RPCの共通処理](../../../core/common/src/rpc)と合わせ、CEF、Android、iOSから使えます。Apple向けに最初に確かめるのは、この境界でのスレッドの切り替えとコールバックの寿命です。
+
+| 依存先 | 利用できる仕組み | muon側で確かめること |
+| --- | --- | --- |
+| [cardio](../../../deps/cardio/docs/ja/apple-dispatchers.md) `a90ba9fd` | 非同期処理を実行するスレッドを管理。ワーカーでは `dispatcher_host_kqueue`、AppKitやUIKitのイベントループ上では `dispatcher_host_cfrunloop_auto` が候補 | `CARDIO_WITH_CFRUNLOOP=1` を関連するビルドでそろえ、CoreFoundationをリンクする。UIスレッドでの生成・破棄、別スレッドからの通知、タイマー、終了時の解放を確認する |
+| [tra-ffic](../../../deps/tra-ffic/README_ja.md) `526e80c9` | 引数の型情報に従ってネイティブ関数を呼び出す仕組み（FFI）。[libffi 3.8.0](../../../deps/tra-ffic/deps/libffi/configure.ac)にAppleのARM向けコールバック用コードを事前に用意する構成がある | macOSの署名済みアプリとiOS実機で、引数、構造体、戻り値、コールバックの作成・呼び出し・解放を繰り返す |
+
+両ライブラリのApple対応は実験段階です。両プロジェクトともmacOSではx86_64とarm64で実行し、iOSでは最低ターゲットを15.0にしてXcode 16.4とiOS 18.5 SDKを使用しています。iOS実機用の確認はコンパイルとリンクまでで、実行したのはiPhone 16 Simulatorです。署名したmuonアプリを実機で動かし、画面からネイティブ関数を呼んで応答が戻るところまでの検証が残ります。
+
+### バイナリ形式とロード方法
+
+[SDKのターゲット定義](../../../sdk/src/targets.ts)、[バイナリ検査](../../../sdk/src/binary.ts)、[依存ライブラリの解決](../../../sdk/src/dependencies.ts)、[ランタイムの定義](../../../sdk/src/runtime-profile.json)はLinux・Windows・Androidの `.so` と `.dll` に対応しています。Appleの実行ファイル形式であるMach-Oの検査を加え、CPU、対象OS、最低OS、依存先、公開シンボル、muonとのバイナリ互換性を確認します。
+
+- macOSのプラグインは `.dylib` としてアプリに組み込みます。`@rpath` を使ってアプリ内のライブラリを参照し、開発環境の絶対パスが残らないようにします。
+- iOSでは `ios-arm64` と `ios-simulator-arm64` を区別し、Xcodeの対応範囲に応じて `ios-simulator-amd64` を加えます。プラグイン作者はXCFrameworkをnpmに収録し、アプリのビルドで対象に合うバイナリを選びます。
+- [AppleのFrameworkの組み込み方](https://developer.apple.com/library/archive/technotes/tn2435/_index.html)に従い、iOSではアプリに同梱して署名する動的Frameworkを第一候補にします。プラグインごとに同名の `muon_init_plugin` を解決できます。静的リンクを選ぶ場合は同名の初期化関数が衝突するため、固有の関数名とビルド時に生成する登録表が必要です。
+- iOSではインストール後に実行コードを追加取得する仕組みを設けません。実行可能なプラグインはビルド時に選択し、署名に含めたものに限ります。
+
+### パッケージの検証と再署名の順序
+
+[現行のプラグイン設定](../../../ui/common/native-plugins.ts)は作者が配布したライブラリのSHA-256と許可された関数一覧をアプリに渡します。[起動時の検査](../../../core/common/src/plugins/muon_plugin_runtime.cpp)はファイルの内容からハッシュを計算し直します。ライブラリの参照先やコード署名を変更するとバイト列が変わるため、正規のアプリでも配布時のハッシュに一致しなくなります。また、ファイルパス以外で指定するパッケージ内プラグインには現状のハッシュ指定を使えません。
+
+1. npmから取り出した時点で作者のマニフェストと実ファイルを照合し、必要な関数と依存先を確認します。検査に失敗したファイルは署名しません。
+2. アプリ内の配置に合わせて参照先を調整し、内側のライブラリを署名します。
+3. macOSでは署名後のファイルから起動時の検査値を計算し直します。アプリに設定を埋め込んだ後に本体を署名し、外側の署名処理で内側を書き換えないようにします。
+4. iOSでは配布時の再署名も考慮し、[OSによるコード署名の検証](https://support.apple.com/guide/security/app-code-signing-process-sec7c917bf14/web)とmuon側の検査の分担を決めます。書き出し前後の実物を比較し、署名後も確認できる情報を特定します。
+
+両OSとも、読み込むプラグインの識別子、公開関数の一覧 `expectedFunctions`、アプリが許可した操作の照合を維持します。プラグインが複数ある場合の初期化、別CPU向けや異なる実行先用の混入、許可していない関数の呼び出しも確認します。
+
+## 8. サービスとOSごとの機能差
+
+[画面側のサービスAPI](../../../core/common/renderer/services.ts)では `services.acquire<T>(id)` で取得したサービスを `await service.foo(a, b)` のように呼べます。呼び出し方を共通にし、プロセスの構成や実行できる時間の違いは各OS向けの実装で扱います。
+
+| 機能 | macOS | iOS |
+| --- | --- | --- |
+| C/C++のサービス | `muon-service-host` とプロセス間通信を移植 | アプリに組み込み、まずはフォアグラウンドで実行 |
+| QuickJSで実行するJS/TS | ソース実行と事前コンパイルを用意 | アプリに同梱したサービスを実行し、中断・復帰に対応 |
+| Node.js | Darwin用の取得、配置、署名、起動が必要。CEFだけで動く初版と分けて進める | 初版の対象外。指定時は設定箇所を示して止める |
+| 常駐と自動起動 | サービス保持、切断時の解放、ログイン時の起動を検証 | 常駐やログイン時の自動起動は提供しない。必要な処理ごとに[Appleのバックグラウンド実行方式](https://developer.apple.com/documentation/backgroundtasks/choosing-background-strategies-for-your-app)を検討 |
+| ファイルと外部プロセス | 署名とOS権限の範囲でデスクトップAPIを移植 | アプリの保存領域とOSが許可したファイルを扱う。任意のプロセス起動や外部ライブラリの追加ロードは除外 |
+
+iOSでは画面が閉じた場合、アプリが中断した場合、OSがプロセスを終了した場合を分けます。未完了の呼び出しを取り消すか、復帰時に再接続するかを決め、終了前の要求に対する応答が新しい画面に届かないようにします。Androidのサービス用プロセスを前提とした自動再起動には依存しません。
+
+[サービスのビルド](../../../ui/common/service-build.ts)と[設定](../../../ui/common/service-config.ts)に合わせ、QuickJSの事前コンパイルは既定で無効にします。Mac上の `muon-quickjs-compiler` で変換するのは `bytecode: true` のサービスだけです。`--no-quickjs-bytecode` を指定すれば、その実行に限り変換を無効にできます。
+
+[バイトコードの形式](../../../core/common/src/quickjs/muon_quickjs_bytecode.h)が要求するエンジンのバージョン、チェックサム、リトルエンディアンの前提を確認します。Macで生成したものをiOS実機で実行し、ソース版との結果の一致や、バージョン違い・破損時の拒否を確かめます。
+
+## 9. 実装の順序と各段階の完了条件
+
+各段階で実行できるアプリかコマンドを残します。共通のサンプルには文字列とバイト列を往復させる画面、許可した操作と拒否される操作、ファイルの保存と再読み込みを用意します。サービスとプラグインを導入する段階で同じ画面に呼び出しを追加します。変更ごとに期待する動作をテストにして失敗を確かめ、実装後に成功と既存機能への影響を確認します。
+
+### 第1段階　ターゲットとホストの判定
+
+CLIとViteで対象、ホスト、出力形式の判定を共有します。既存のアプリをドライバーとして `prepare`、`build`、`pack` を実行します。
+
+完了条件はLinux・Windowsの出力とAndroidのAPK作成を維持し、SDKの有無、署名の有無、対象の明示指定に応じて、処理する対象と除外・失敗の理由を確認できることです。MacにAndroid SDKがある場合も判定に含めます。
+
+### 第2段階　Apple向け共通ランタイム
+
+macOS用の小さな実行プログラムとiOS Simulator用のアプリで、cardio、tra-ffic、RPC、プラグインランタイムを組み合わせます。画面の実装に先立ち、関数呼び出しを単独で観測できるようにします。
+
+完了条件は両環境で非同期の呼び出し、引数と結果の往復、コールバック、キャンセル、終了時の解放を確認できることです。実機向けのリンク結果とSimulatorでの実行結果を分けて記録します。
+
+### 第3段階　MacでのCEF開発起動
+
+Apple Siliconで先にホストツール、CEFの準備、アプリ本体とHelperの起動をつなぎます。開発用のnpmアーカイブをサンプルにインストールします。
+
+完了条件は、`npm run dev` でViteの画面が開き、muon APIの呼び出し、権限の拒否、HMR、DevTools、終了と再起動が動くことです。アプリ開発者がCEFを手作業で配置する手順は残しません。
+
+### 第4段階　macOSの配布用アプリ
+
+CPU別にCEFとアセットを組み込み、署名できる配置の `.app` を作ります。Intel版も対象に加えます。
+
+完了条件は、両CPU向けに `build` が成功し、対応するMacで開発サーバー、CEFキャッシュ、ネットワーク接続がない状態からサンプルを初回起動できることです。アプリを移動しても起動でき、設定やログの保存でバンドルが変化しないことも確認します。
+
+### 第5段階　iOS Simulatorでのアプリ起動
+
+XCFrameworkとテンプレートをnpmに入れ、CLIからXcodeプロジェクトを生成します。WKWebViewで開発用URLと配布用アセットを開き、第5節の候補から配信方法を選びます。
+
+完了条件は、`build --target ios` で作ったサンプルがSimulatorでオフライン起動し、画面の遷移、モジュールの読み込み、データの保存と再読み込み、許可したRPCの往復と不正な送信元の拒否を確認できることです。
+
+### 第6段階　iOS実機の開発とHMR
+
+端末選択、開発署名、インストール、開発サーバーへの接続、キャッシュの再利用をCLIで行います。実機でFFIとWebViewの通信を組み合わせます。
+
+完了条件は `npm run dev -- -- --muon-target=ios` でSimulatorと実機の両方で開発でき、画面だけを変更すると再インストールなしで反映されることです。権限やネイティブ部品の変更時には再ビルドし、バイナリ転送、再読み込み、中断と復帰、Safariからの調査も確認します。
+
+### 第7段階　プラグインSDK
+
+Mac向けの動的ライブラリとiOS向けのXCFrameworkを収録したサンプルプラグインをnpm経由で導入します。第7節の検証と署名の順序を実装します。
+
+完了条件は正規の再署名後も複数のプラグインを同時に使えることです。配布時のファイルと異なる入力、実行先の違うバイナリ、許可していない関数は拒否します。
+
+### 第8段階　ネイティブサービスとQuickJS
+
+サンプルにC/C++とQuickJSのサービスを追加します。macOSではサービスホストの接続と終了、iOSではアプリの中断・復帰を扱います。
+
+完了条件は同じ型付きの呼び出しを両OSで実行でき、QuickJSのソース版と事前コンパイル版で結果が一致することです。実行できないサービスを指定した場合のエラー、破損したバイトコードの拒否、切断時の処理も確認します。
+
+### 第9段階　署名と配布
+
+Developer IDで署名・公証したDMGと、選択した配布方法に合わせたiOSアーカイブとIPAを作ります。開発用の署名や接続設定が混入しないようにします。
+
+完了条件は別のMacで配布用アプリを起動でき、iOSでは対象の配布経路で実機にインストールしたアプリからプラグインとサービスを呼べることです。署名と公証の検査結果を残し、資格情報がない場合の一括処理と明示指定も確認します。
+
+### 第10段階　Filesとnpmパッケージの配布確認
+
+FilesにiOS端末を追加し、OSごとのCIで作った成果物を統合します。各段階のサンプルを最終的なnpmアーカイブで再実行します。
+
+Filesの完了条件は対応端末でアプリのファイルを取得・転送でき、許されない操作の理由が分かることです。配布の完了条件は同じ `muon-ui` パッケージを使う新規プロジェクトで、Linux・Windows・Android・macOS・iOSの開発起動、ビルド、パッケージ作成をそれぞれ対応するホストで再現できることです。既存のテスト一式も実行し、検証したOS、CPU、SDK、署名、端末を記録します。
+
+## 10. 対応範囲の確定と全体の完了条件
+
+最初の実装に入る前にすべての対応バージョンや機能差を決め切る必要はありません。判断に必要な結果を得られる段階で次の項目を確定します。
+
+| 判断する項目 | 判断に使う結果 |
+| --- | --- |
+| macOSとiOSの最低対応OS、Intel MacとSimulatorの対応範囲、必要なXcode | 第2～6段階の実行結果と第9段階の提出条件 |
+| iOSのアセットURL、通信制限、バイナリ転送方式 | 第5・6段階のオリジン判定、Web APIの動作、実機での転送量とメモリ使用量 |
+| iOSプラグインのリンク方式と署名後の検査 | 第7・9段階の複数プラグインの実行結果と配布時の再署名前後の比較 |
+| サービス、デスクトップ固有API、Filesの提供範囲 | 第6～10段階の中断・復帰、権限、配布構成での動作 |
+
+全体の完了条件は、アプリ開発者が対象OSの開発環境と必要な署名を用意し、同じViteプロジェクトに `muon-ui` を導入して構成するだけで、MacのCEF版とiOSのWKWebView版を起動・ビルド・配布用にパッケージ化できることです。手作業でのXcodeプロジェクトの修正、muon本体のビルド、配布後のネイティブ部品の追加取得を必須にしません。OSごとに利用できない機能とその理由を、開発者が配布前に確認できることも条件に含めます。

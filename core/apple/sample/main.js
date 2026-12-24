@@ -2,6 +2,7 @@
 import { revision } from "./revision.js";
 const output = document.querySelector("output");
 const run = async (version) => {
+  if (version === 1) await (await import("./navigation.js")).checkNavigation();
   const fs = globalThis.muon.fs;
   if (import.meta.env.VITE_MUON_PLUGINS === "true") {
     const { counter, echo } = globalThis.muon;
@@ -29,13 +30,16 @@ const run = async (version) => {
   await fs.writeFile("sample.bin", bytes.buffer);
   if (String(new Uint8Array(await fs.readFile("sample.bin"))) !== String(bytes))
     throw Error("Binary mismatch");
-  let denied = false;
-  try {
-    await globalThis.muon.environments.getRuntimeInfo();
-  } catch {
-    denied = true;
+  const info = globalThis.muon.environments?.getRuntimeInfo;
+  if (typeof info === "function") {
+    let denied = false;
+    try {
+      await info();
+    } catch (error) {
+      denied = /denied|permission|not allowed/i.test(String(error));
+    }
+    if (!denied) throw Error("Unexpected environment access");
   }
-  if (!denied) throw Error("Unexpected environment access");
   output.value = "passed " + version;
   await fs.writeTextFile("result.txt", output.value, "utf8");
 };

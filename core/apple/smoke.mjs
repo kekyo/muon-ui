@@ -225,12 +225,18 @@ try {
   await result(1);
   if (!ios) {
     await evaluate(9132, "setTimeout(() => window.close(), 50); true");
-    for (let i = 0; i < 50 && child.exitCode === null && !child.signalCode; ++i)
-      await wait(100);
+    await until(
+      () => child.exitCode !== null || child.signalCode !== null,
+      30,
+    ).catch(async (error) => {
+      await capture().catch((e) => console.error(e.message));
+      throw error;
+    });
+    assert.equal(child.exitCode, 0, "The application must close normally");
   }
 } finally {
   if (ios) sim("terminate", id);
-  else child?.kill();
+  else if (child.exitCode === null && !child.signalCode) child.kill();
 }
 if (!ios) {
   await stopped();

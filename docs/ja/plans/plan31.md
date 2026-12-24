@@ -542,3 +542,219 @@ CIで確認した範囲と、手元のMacやiOS実機で確定する範囲を分
 | サービス、デスクトップ固有API、Filesの提供範囲 | 第3～8段階での起動、呼び出し、切断、権限、ファイル転送 | 第9・10段階で対話操作、中断・復帰、実機と配布構成での動作を確認する |
 
 全体の完了条件は、アプリ開発者が対象OSの開発環境と必要な署名を用意し、同じViteプロジェクトに `muon-ui` を導入して構成するだけで、MacのCEF版とiOSのWKWebView版を起動・ビルド・配布用にパッケージ化できることです。手作業でのXcodeプロジェクトの修正、muon本体のビルド、配布後のネイティブ部品の追加取得を必須にしません。OSごとに利用できない機能とその理由を、開発者が配布前に確認できることも条件に含めます。
+
+## 11. 作業者Aへの引き継ぎ
+
+作業者Aは手元のMacで第9・10段階をOS別に進めます。次の2か所では必ず作業を止めて、作業者Aの返答を待ってください。
+
+| 作業を止める時点 | 再開の条件 |
+| --- | --- |
+| macOS版の検証・実装と配布確認が完了したとき（11.3） | iPhoneの準備を案内し、作業者Aから準備完了と再開の連絡を受ける |
+| iPhoneでの検証・実装と両OSの最終確認が完了したとき（11.7） | 変更内容と検証結果を示し、作業者AからpushとPR作成の承認を得る |
+
+第8段階の `gh run download` と第9段階でCIの成果物を使う手順は、以下のローカルビルドに置き換えます。GitHub Actionsの実行権限も保存済みの成果物も要りません。PR作成の承認を得るまで、コミットは作業者AのMacに保存し、リモートには書き込みません。
+
+### 11.1 Macの準備と分岐
+
+両OSをビルドする開発機にはApple SiliconのMacを用意してください。[iOS用部品を収録する処理](../../../core/apple/stage.sh)がMac用のQuickJSコンパイラを `macos-arm64` に固定しているためです。Intel MacでmacOS版の作業を始める場合は、iOS作業の再開時に同じブランチをApple SiliconのMacに移します。第10段階の配布確認には別のMacも必要です。
+
+1. Macのデスクトップにログインし、[対応するmacOSとXcode](https://developer.apple.com/xcode/system-requirements/)を確認してXcode本体をインストールします。初回起動時にライセンスに同意し、必要なコンポーネントを導入します。iPhoneの準備は11.4まで待ちます。
+2. [Homebrew](https://brew.sh/)を導入し、案内に従って `brew` を使えるようにします。Rosettaを使わずにターミナルを開き、以下をBashで実行します。Node.jsは[24系](https://formulae.brew.sh/formula/node@24)を使います。Xcodeの配置先が違う場合は `DEVELOPER_DIR` を合わせてください。
+3. GitHub、npm、CEFなどの依存先に接続できる環境を用意します。テストで使うポート9132と9133を空けます。ローカルではKeychainへのアクセス許可を求められる場合があるため、テスト用のユーザーアカウントを推奨します。これらはmuon本体を開発するための準備です。アプリ開発者向けの前提は第1節のままです。
+
+```bash
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+brew install node@24 autoconf automake libtool make ninja cmake coreutils
+export PATH="$(brew --prefix node@24)/bin:$PATH"
+if ! command -v sha256sum >/dev/null; then
+  export PATH="$(brew --prefix coreutils)/libexec/gnubin:$PATH"
+fi
+unset GITHUB_ACTIONS MUON_TEST_MAC_MOCK_KEYCHAIN
+sw_vers
+uname -m
+xcodebuild -version
+xcrun --sdk macosx --show-sdk-version
+git --version
+node -p 'process.version + " " + process.arch'
+npm --version
+command -v gmake sha256sum cmake ninja
+```
+
+分岐元はこの引き継ぎを追記する直前の `develop` のHEAD、`3b913588c9083627d9bb93585365cde6d2e319a3` です。第8段階までの変更をマージ済みです。この節はそのコミットに含まれないため、追記後のplan31を作業ツリーの外にも保存して渡してください。以下は新しいディレクトリで始める例です。各コマンドが失敗したら原因を解消してから次に進みます。
+
+```bash
+git clone --branch develop https://github.com/kekyo/muon-ui.git muon-ui-plan31
+cd muon-ui-plan31
+base=3b913588c9083627d9bb93585365cde6d2e319a3
+git switch --create feature/plan31-2 "$base"
+test "$(git rev-parse HEAD)" = "$base"
+git submodule update --init --recursive
+git status --short --branch
+npm ci
+```
+
+以降のコマンドは指定がない限りリポジトリのルートで実行します。再開時にシェルを開き直したら、先に上記の環境変数と `base` を設定し直してください。`git switch feature/plan31-2` で既存のブランチに戻り、`git merge-base --is-ancestor "$base" HEAD` で分岐元を確認します。
+
+Macを移る場合だけ、次の手順でローカルのコミットを引き継ぎます。
+
+1. 元のMacで `git bundle create ../plan31-2.bundle feature/plan31-2` を実行し、ファイルを移行先のクローンの親ディレクトリにコピーします。
+2. 移行先では `git switch --create` の代わりに `git fetch ../plan31-2.bundle feature/plan31-2:refs/heads/feature/plan31-2` を実行し、`git switch feature/plan31-2` で切り替えます。
+3. 両方のMacで `git rev-parse HEAD` の結果が一致することを確認します。移行先で `git submodule update --init --recursive` と `npm ci` を実行します。
+
+### 11.2 macOS版のビルドと動作確認
+
+[Apple向けジョブ](../../../.github/workflows/apple.yml)のうち、手元のCPUに対応する処理を実行します。`uname -m` が `arm64` なら `target=macos-arm64`、`x86_64` なら `target=macos-amd64` です。Node.jsのCPU表示もそれぞれ `arm64`、`x64` であることを確かめます。
+
+```bash
+case "$(uname -m)" in
+  arm64) target=macos-arm64 ;;
+  x86_64) target=macos-amd64 ;;
+esac
+bash core/cef/build_macos.sh "$target"
+bash core/apple/verify-runtime.sh macosx
+bash core/apple/verify-services.sh macosx
+bash core/apple/stage.sh "$target"
+npm run build:js --workspace muon-plugin-sdk
+npm run build:js --workspace muon-ui
+npm exec --workspace muon-ui -- vitest run --project ui common-test/apple-build.test.ts
+tar -C ui/dist -xzf ".run/apple/$target.tgz"
+mac=$(mktemp -d)
+npm pack --ignore-scripts --workspace muon-ui --pack-destination "$mac"
+node core/apple/smoke.mjs "$target" "$mac"/muon-ui-*.tgz
+bash sdk/scripts/check-apple-plugins.sh macos
+plugins="$PWD/sdk/.build/apple-plugins/macos"
+npm pack --ignore-scripts --workspace muon-plugin-sdk --pack-destination "$plugins"
+node core/apple/smoke.mjs "$target" "$mac"/muon-ui-*.tgz "$plugins"/*.tgz
+```
+
+[動作確認スクリプト](../../../core/apple/smoke.mjs)はリポジトリ外に[Viteのサンプル](../../../core/apple/sample)をコピーし、手元のnpmアーカイブをインストールします。2回とも終了コードが0で、移動後のアプリ、開発起動、HMRの順に `Verified renderer` の値が1、1、2となり、アプリとHelperが終了することを確認します。2回目は `counter` と `echo` の呼び出し、Cのサービス、QuickJSのソース版とバイトコード版の結果も検査します。
+
+手動確認にはログに表示された一時ディレクトリを使います。開発サーバーが停止していることを確かめて回線を切り、Finderから `Moved Sample.app` を起動してください。表示とファイルの読み書きを確認したら回線を戻します。
+
+次にサンプルに入力欄やダイアログの操作を追加し、`muon.json` で試す機能だけを許可します。そのディレクトリで `npm run dev -- -- --muon-target=cef` を実行して、次の操作を試してください。
+
+| 確認する操作 | 合格条件 |
+| --- | --- |
+| ウィンドウのリサイズ、再表示、終了、日本語の変換と確定、コピーと貼り付け | 描画と入力に欠落がなく、終了後にHelperやサービスホストが残らない |
+| ファイルの選択、保存、キャンセル、通知の許可と拒否 | 結果を画面から判別できる。第4・8節の範囲で未実装の機能を実装し、対象外の操作には理由を表示する |
+| DevToolsでの調査、Webの編集、権限の削除と再ビルド | 開発時に画面を調査でき、HMRが反映される。削除した権限での呼び出しは拒否される |
+
+不具合や未実装の機能ごとにテストを追加して失敗を確認し、実装後に同じテストと該当するビルド、サンプルの実行を繰り返します。警告も調べて解消してください。`muon-ui` の `build:js` で `ui/dist` が初期化されるため、必ずその後でネイティブ部品を展開します。
+
+各ステップの検証が通るたびに、変更内容に応じて `feat:`、`fix:`、`refactor:`、`chore:`、`doc:` を使い分けてコミットします。
+
+### 11.3 macOS版の配布と作業の中断
+
+分岐時点の[Apple向けの設定検査](../../../ui/apple/pack.ts)では署名の入力を確認できますが、[packの本体](../../../ui/common/pack.ts)は設定がそろっていても停止します。DMGとIPAの作成はこれから実装する作業です。
+
+1. まずmacOS向けの処理を実装します。第4・7節の順序でプラグインやサービスを署名し、署名後のハッシュを設定に反映してから外側のアプリを署名します。CEFの各プロセスでHardened Runtimeに必要な権限を確認し、配布用ではCDPと開発サーバーへの接続を無効にします。
+2. KeychainにDeveloper ID Application証明書と対応する秘密鍵を用意します。作業者Aが[公証用の認証情報を登録する手順](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)に従って `xcrun notarytool store-credentials muon-notary` を実行します。外部サンプルの `macos.signing.identity` と `macos.signing.notaryProfile` に署名者と登録名を設定します。
+3. 作業者Aに対象のDMGをAppleの公証サービスへ送信してよいか確認します。承認後、外部サンプルのディレクトリに移って `npx muon pack --target macos --type dmg` を実行し、署名、DMG作成、[公証](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)、チケットの添付まで進めます。`xcrun stapler validate` でDMGを、`codesign --verify --deep --strict` で中のアプリを検査します。
+
+完了条件は、11.2の検証が通り、公証が受理され、別のMacでDMGから取り出したアプリを初回からオフラインで開けることです。再署名後にもプラグインとサービスを呼び出し、許可と拒否の結果を比較します。資格情報や別のMacが用意できない場合は、実施済みの範囲と不足しているものを作業者Aに伝え、未確認のまま次へ進みません。
+
+macOSの結果と最後のコミットIDを報告し、次の案内を出して、ここで必ず作業を中断します。Simulatorでの検証を含め、iOSの作業はまだ始めません。
+
+> macOS版の検証と実装が完了しました。ここで作業を中断します。次の11.4に沿って、テスト用iPhone、接続ケーブル、Apple Account、署名に使うチーム、Macと通信できるネットワークを準備してください。準備ができたら「iPhoneの準備が完了したので再開してください」とお知らせください。
+
+### 11.4 作業者Aが中断中に行うiPhoneの準備
+
+1. [Xcodeの対応表](https://developer.apple.com/xcode/system-requirements/)でiPhoneのiOSバージョンを確認します。Xcodeの「Settings」から[「Components」](https://developer.apple.com/documentation/xcode/downloading-and-installing-additional-xcode-components)を開き、iOSの開発環境とiPhone Simulator用のランタイムを追加します。
+2. XcodeにApple Accountを登録します。iPhoneをケーブルで接続してMacを信頼し、Xcodeでペアリングを開始します。iPhoneの「設定」→「プライバシーとセキュリティ」で[デベロッパモード](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)を有効にし、再起動後に確認します。
+3. [Xcodeの実機実行手順](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices)に従い、別の小さなテストアプリでチームと固有のBundle IDを指定して開発署名と起動を確認します。配布検証用には配布方法に合う証明書、プロビジョニングプロファイルと端末登録を別途用意します。
+4. MacとiPhoneを相互に通信できるテスト用LANにつなぎます。開発用TLS証明書の信頼とSafariのWeb Inspectorを設定できる端末を使います。準備が終わったら、作業者Aから再開を指示してください。
+
+### 11.5 再開後のSimulatorでの確認
+
+作業者Aから準備完了と再開の指示を受けたら、11.1の再開手順で `feature/plan31-2` に戻ります。Apple SiliconのMacで11.2を再実行し、同じHEADの `.run/apple/macos-arm64.tgz` を用意してください。
+
+次のコマンドでSDKと実機を確認し、テスト専用のSimulatorを選びます。サンプルは `org.muon.sample` をインストールし直すため、同じIDで保存したデータが必要な環境は避けてください。
+
+```bash
+xcodebuild -showsdks
+xcrun devicectl list devices
+xcrun simctl list devices available
+MUON_SIMULATOR=$(node core/apple/select-simulator.mjs)
+echo "$MUON_SIMULATOR"
+```
+
+表示されたIDがテスト用と異なる場合は `MUON_SIMULATOR` に一覧から選んだIDを設定し直します。`iphoneos` のテストはリンクまでです。実機での実行結果は11.6で記録します。
+
+```bash
+export MUON_SIMULATOR
+xcrun simctl bootstatus "$MUON_SIMULATOR" -b
+bash core/apple/verify-runtime.sh iphoneos
+bash core/apple/verify-runtime.sh iphonesimulator
+bash core/apple/build-ios.sh
+bash core/apple/verify-services.sh iphonesimulator
+bash core/apple/stage.sh ios
+npm run build:js --workspace muon-plugin-sdk
+npm run build:js --workspace muon-ui
+npm exec --workspace muon-ui -- vitest run --project ui common-test/apple-
+npm exec --workspace muon-plugin-sdk -- vitest run test/apple.test.ts
+tar -C ui/dist -xzf .run/apple/ios.tgz
+ios=$(mktemp -d)
+npm pack --ignore-scripts --workspace muon-ui --pack-destination "$ios"
+node core/apple/smoke.mjs ios "$ios"/muon-ui-*.tgz
+bash sdk/scripts/check-apple-plugins.sh ios
+plugins="$PWD/sdk/.build/apple-plugins/ios"
+npm pack --ignore-scripts --workspace muon-plugin-sdk --pack-destination "$plugins"
+node core/apple/smoke.mjs ios "$ios"/muon-ui-*.tgz "$plugins"/*.tgz
+tar -C ui/dist -xzf .run/apple/macos-arm64.tgz
+both=$(mktemp -d)
+npm pack --ignore-scripts --workspace muon-ui --pack-destination "$both"
+node core/apple/smoke.mjs ios "$both"/muon-ui-*.tgz "$plugins"/*.tgz
+unset MUON_SIMULATOR
+```
+
+iOS単独のnpmアーカイブでは権限を削除した後の再インストールと読み出しの拒否を確認します。MacのCEFも収めたアーカイブではFilesからファイルを往復できることを確認します。両方でHMR、中断・復帰、プラグインとサービスの呼び出しが通れば、実機の作業に進めます。
+
+### 11.6 iPhone実機での実装と配布
+
+分岐時点の[ビルドと起動](../../../ui/apple/ios.ts)と[Files](../../../ui/apple/files.ts)はSimulator向けです。以下の実機での動作を順に実装し、各項目でnpmアーカイブを作り直します。検証用のCLIはリポジトリ外のサンプルにそのアーカイブをインストールして実行してください。生成したXcodeプロジェクトを手作業で修正する手順は残しません。
+
+1. `xcrun devicectl` でペアリング済み端末の列挙、選択、再選択、インストール、起動を実装します。サンプルの `ios.bundleId` をテスト用の固有IDに変更し、`ios.signing.teamId` と `ios.signing.style` を設定します。実機を選んで `npx muon build --target ios` を実行し、`iphoneos` と `ios-arm64` 用の部品を使った開発署名済みのアプリが起動することを確認します。
+2. [サンプルのVite設定](../../../core/apple/sample/vite.config.js)は `127.0.0.1`、[開発起動処理](../../../ui/apple/build.ts)はローカルURLを使います。iPhoneから到達できるMacのアドレスを選べるようにします。`npm run dev -- -- --muon-target=ios` で実機を起動し、ローカルネットワークの許可、TLS、HMR用WebSocket、Safariからの調査を確認します。Webの編集では再インストールせず、権限、署名、ネイティブ部品の変更時には再ビルドします。
+3. WKWebViewで同梱アセットをオフライン表示し、許可した通信と不正なオリジンからの呼び出しの拒否を確かめます。バイナリの転送量、所要時間、メモリ使用量を記録します。署名済みのアプリでFFIコールバックを繰り返し、11.2と同じプラグインとサービスを呼び出してください。中断・復帰後とプロセス終了後の再起動時にも結果を比較します。
+4. `npx muon files --target ios` で実機のアプリのファイルを一覧表示し、取得と転送を試します。端末や署名の制限で操作できない場合は画面に理由を表示します。
+5. `ios.exportMethod` に応じて `npx muon pack --target ios --type ipa` から `.xcarchive` とIPAを作れるようにします。手動署名では `ios.signing.provisioningProfile` も指定します。例えば[登録済み端末への配布](https://developer.apple.com/documentation/xcode/distributing-apps-to-your-development-devices)なら `release-testing` を選びます。App Store Connectへの送信や公開は行いません。
+
+完了条件は開発起動から配布用アプリの実機へのインストールまでを再現し、再署名後もプラグインとサービスが動作することです。開発用の署名、接続許可、証明書設定、Web InspectorとFilesの開発機能が配布物に残っていないことを検査します。署名や端末の制約で確認できない項目は、原因を作業者Aに伝えて解消してから再検証します。
+
+### 11.7 最終確認とPR作成の承認
+
+最後の変更をコミットしたら、そのHEADで11.5を冒頭のmacOS版の再ビルドからやり直します。`"$both"` にある `muon-ui` を新しいViteプロジェクトに導入し、同じプロジェクトでmacOSとiPhoneの開発起動、ビルド、パッケージ作成を再現してください。第1節の設定とCLIだけで作業できることが条件です。
+
+機種、OS、CPU、Xcode、SDK、実行コマンドと結果、署名と公証の検査結果をまとめます。秘密鍵、認証情報、端末ID、生ログ、ビルド成果物はコミットにもPRにも含めません。
+
+手元で実施できないCPUやLinux・Windows・Androidを含む第8段階の統合検証とテスト一式は、対象と再現手順を明記して対応ホストを持つ担当者に引き継ぎます。作業者AはCIを手動で起動しません。未実施の項目は第10節の全体の完了判定に残します。
+
+```bash
+git status --short --branch
+git log --oneline "$base"..HEAD
+git diff --check "$base"...HEAD
+git diff --stat "$base"...HEAD
+git rev-parse HEAD
+```
+
+作業ツリーがクリーンで、両OSの完了条件を満たしたら、コミット一覧、差分、検証結果、未実施の項目、送信先を作業者Aに示します。現在の[CI設定](../../../.github/workflows/ci.yml)ではpushやPRでジョブが自動起動する可能性も伝えてください。
+
+> この内容で、作業者Aの個人フォークへ `feature/plan31-2` をpushし、`kekyo/muon-ui` の `develop` 向けにPRを作成してよいですか。フォークがなければ作成してよいですか。
+
+明示的な承認があるまで待ちます。作業者Aが承認しなかった場合はローカルのコミットを保持したまま終了してください。
+
+承認後はGitHub CLIを用意し、`gh auth login` で作業者Aのアカウントにログインします。GitHubで[個人フォーク](https://docs.github.com/en/pull-requests/how-tos/create-pull-requests/creating-a-pull-request-from-a-fork)を用意し、Gitからそのフォークに書き込めることを確認してください。次はフォーク名が `muon-ui` の場合です。`plan31-fork` を登録済みならURLを確認し、追加の行を省きます。PRのタイトルと本文は英語で書き、本文を `../plan31-2-pr.md` に保存します。
+
+```bash
+gh auth status
+owner=$(gh api user --jq .login)
+git remote add plan31-fork "https://github.com/$owner/muon-ui.git"
+git remote get-url plan31-fork
+git push --set-upstream plan31-fork feature/plan31-2
+gh pr create --repo kekyo/muon-ui --base develop \
+  --head "$owner:feature/plan31-2" \
+  --title "Complete macOS and iPhone support for plan31" \
+  --body-file ../plan31-2-pr.md
+```
+
+[PR作成コマンド](https://cli.github.com/manual/gh_pr_create)が返したURLを開き、送信元、対象ブランチ、先頭コミットが承認内容と一致することを確認します。作業者AにURLとコミットIDを報告して終了します。権限不足などで作成できなければローカルのブランチを保持し、未完了の操作と原因を伝えます。強制pushやマージは行いません。

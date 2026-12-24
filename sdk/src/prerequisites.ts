@@ -124,6 +124,9 @@ export const diagnosePluginToolchain = async (
       'https://developer.android.com/studio/projects/install-ndk'
     );
   }
+  const apple = target.os === 'macos' || target.os === 'ios';
+  const build = options.buildSystem ?? 'make';
+  const customApple = apple && build === 'custom';
   const tools: [string, string, string, string][] = [
     [
       'cc',
@@ -141,14 +144,22 @@ export const diagnosePluginToolchain = async (
           ] as [string, string, string, string],
         ]
       : []),
-    [
+  ];
+  if (!customApple || cardio || options.packages?.length)
+    tools.push([
       'pkg-config',
       'pkg-config',
       'sudo apt install pkg-config',
       'https://www.freedesktop.org/wiki/Software/pkg-config/',
-    ],
-  ];
-  const build = options.buildSystem ?? 'make';
+    ]);
+  if (apple) {
+    tools.push([
+      'xcrun',
+      'xcrun',
+      'Install Xcode and select its developer directory.',
+      'https://developer.apple.com/xcode/',
+    ]);
+  }
   if (build === 'make' || build === 'cmake')
     tools.push([
       'make',
@@ -180,6 +191,18 @@ export const diagnosePluginToolchain = async (
             `Reinstall sdkmanager "ndk;${muonPluginNdkVersion}" for the build host.`,
             'https://developer.android.com/ndk/downloads'
           );
+      } else if (
+        apple &&
+        ['cc', 'cxx', 'make', 'cmake', 'pkg-config'].includes(id)
+      ) {
+        add(
+          id,
+          'Required executable was not found: ' + name,
+          id === 'cmake' || id === 'pkg-config'
+            ? 'Install ' + name + ' with Homebrew.'
+            : 'Install Xcode and select its developer directory.',
+          'https://developer.apple.com/xcode/'
+        );
       } else
         add(
           id,
@@ -213,7 +236,9 @@ export const diagnosePluginToolchain = async (
   }
   const required = [
     'include/muon_plugin_api.h',
-    `native/${target.target}/lib/pkgconfig/muon-plugin.pc`,
+    ...(customApple
+      ? []
+      : [`native/${target.target}/lib/pkgconfig/muon-plugin.pc`]),
   ];
   if (cardio)
     required.push(

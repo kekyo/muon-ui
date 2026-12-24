@@ -170,7 +170,9 @@ export const getNativeBuildEnvironment = async (
   const host =
     process.platform === 'win32'
       ? `windows-${process.arch === 'ia32' ? 'i686' : 'amd64'}`
-      : `linux-${process.arch === 'x64' ? 'amd64' : process.arch === 'arm' ? 'armhf' : 'arm64'}`;
+      : process.platform === 'darwin'
+        ? `macos-${process.arch === 'arm64' ? 'arm64' : 'amd64'}`
+        : `linux-${process.arch === 'x64' ? 'amd64' : process.arch === 'arm' ? 'armhf' : 'arm64'}`;
   const pc = join(native, 'lib/pkgconfig');
   const multiarch =
     descriptor.target === 'linux-arm64'

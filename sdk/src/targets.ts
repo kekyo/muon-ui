@@ -1,5 +1,17 @@
 import runtimeProfile from './runtime-profile.json' with { type: 'json' };
 
+/** Apple output slices understood by the SDK artifact reader. */
+export const applePluginTargets = [
+  'macos-arm64',
+  'macos-amd64',
+  'ios-arm64',
+  'ios-simulator-arm64',
+  'ios-simulator-amd64',
+] as const;
+
+/** A single, destination-specific Apple plugin ABI. */
+export type ApplePluginTarget = (typeof applePluginTargets)[number];
+
 /** Supported native plugin compilation targets. */
 export type MuonPluginTarget =
   | 'linux-amd64'
@@ -8,15 +20,17 @@ export type MuonPluginTarget =
   | 'windows-i686'
   | 'windows-amd64'
   | 'android-arm64-v8a'
-  | 'android-x86_64';
+  | 'android-x86_64'
+  | ApplePluginTarget;
 
 /** Native compiler and runtime requirements for one target. */
 export interface MuonPluginTargetDescriptor {
   /** Public target identifier. */ readonly target: MuonPluginTarget;
-  /** Operating system ABI. */ readonly os: 'linux' | 'windows' | 'android';
+  /** Operating system ABI. */ readonly os:
+    'linux' | 'windows' | 'android' | 'macos' | 'ios';
   /** C compiler executable, relative to the toolchain bin directory. */ readonly cc: string;
   /** C++ compiler executable. */ readonly cxx: string;
-  /** Shared library suffix. */ readonly extension: '.so' | '.dll';
+  /** Shared library suffix. */ readonly extension: '.so' | '.dll' | '.dylib';
   /** Cardio runtime file. */ readonly cardioLibrary: string;
   /** Cardio link input; Windows uses a MinGW import library. */ readonly cardioLinkLibrary: string;
   /** Public cardio compiler definitions shared with the host. */ readonly definitions: readonly string[];
@@ -35,8 +49,8 @@ export const muonPluginNdkVersion = runtimeProfile.ndkVersion;
 export const muonPluginAndroidApi = runtimeProfile.androidApi;
 /** Exact cardio header revision required by the SDK and shared runtime. */
 export const muonPluginCardioHeaderSha256 = runtimeProfile.cardioHeaderSha256;
-/** All targets supported by muon-plugin-sdk. */
-export const muonPluginTargets: readonly MuonPluginTarget[] = [
+/** Targets with cardio link inputs in the standard SDK distribution. */
+export const muonPluginRuntimeTargets: readonly MuonPluginTarget[] = [
   'linux-amd64',
   'linux-armhf',
   'linux-arm64',
@@ -45,6 +59,18 @@ export const muonPluginTargets: readonly MuonPluginTarget[] = [
   'android-arm64-v8a',
   'android-x86_64',
 ];
+
+/** All targets supported by the SDK, including prebuilt Apple artifacts. */
+export const muonPluginTargets: readonly MuonPluginTarget[] = [
+  ...muonPluginRuntimeTargets,
+  ...applePluginTargets,
+];
+
+/** Narrows a target to a macOS, iPhone or Simulator ABI. */
+export const isApplePluginTarget = (
+  target: MuonPluginTarget
+): target is ApplePluginTarget =>
+  target.startsWith('macos-') || target.startsWith('ios-');
 
 /**
  * Gets native build requirements without probing the build machine.
@@ -65,6 +91,26 @@ export const getPluginTarget = (
     );
   if (!muonPluginTargets.includes(target))
     throw new Error(`Unsupported muon plugin target: ${target}`);
+  if (isApplePluginTarget(target)) {
+    const os = target.startsWith('macos-') ? 'macos' : 'ios';
+    const arch = target.endsWith('-arm64') ? 'arm64' : 'x86_64';
+    const suffix = target.startsWith('ios-simulator-') ? '-simulator' : '';
+    const triple =
+      arch + '-apple-' + (os === 'macos' ? 'macos12.0' : 'ios15.0') + suffix;
+    return {
+      target,
+      os,
+      cc: 'clang',
+      cxx: 'clang++',
+      extension: '.dylib',
+      cardioLibrary: 'libcardio.dylib',
+      cardioLinkLibrary: 'libcardio.dylib',
+      definitions: runtimeProfile.cardioDefinitions[os],
+      packages: [],
+      cflags: ['-target', triple, '-fPIC'],
+      ldflags: ['-target', triple, '-framework', 'CoreFoundation'],
+    };
+  }
   const os = target.startsWith('windows-')
     ? 'windows'
     : target.startsWith('android-')

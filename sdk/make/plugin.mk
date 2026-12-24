@@ -9,6 +9,9 @@ MUON_CFLAGS := $(shell pkg-config --cflags $(MUON_PACKAGE))
 MUON_LIBS := $(shell pkg-config --libs $(MUON_PACKAGE))
 comma := ,
 MUON_LOADER_FLAGS := $(if $(findstring windows-,$(MUON_TARGET)),,-Wl$(comma)-soname$(comma)$(notdir $(OUTPUT)) -Wl$(comma)-rpath$(comma)'$$ORIGIN')
+ifneq ($(filter macos-%,$(MUON_TARGET)),)
+MUON_LOADER_FLAGS := -Wl,-install_name,@rpath/$(notdir $(OUTPUT)) -Wl,-rpath,@loader_path
+endif
 .PHONY: all muon-plugin-rebuild
 all: $(OUTPUT)
 # This minimal single-command build also observes changed headers and flags.

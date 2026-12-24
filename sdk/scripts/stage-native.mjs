@@ -14,13 +14,29 @@ const sdk = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const host =
   process.platform === 'win32'
     ? `windows-${process.arch === 'ia32' ? 'i686' : 'amd64'}`
-    : `linux-${process.arch === 'x64' ? 'amd64' : process.arch === 'arm' ? 'armhf' : 'arm64'}`;
+    : process.platform === 'darwin'
+      ? `macos-${process.arch === 'arm64' ? 'arm64' : 'amd64'}`
+      : `linux-${process.arch === 'x64' ? 'amd64' : process.arch === 'arm' ? 'armhf' : 'arm64'}`;
 const target = getPluginTarget(process.argv[2] ?? host);
 const output = join(sdk, '.build', target.target);
 const cardio = resolve(sdk, '../deps/cardio');
 await mkdir(output, { recursive: true });
 let compiler =
   target.os === 'linux' && target.target === host ? 'g++' : target.cxx;
+const apple = target.os === 'macos' || target.os === 'ios';
+if (apple) {
+  const sdkName =
+    target.os === 'macos'
+      ? 'macosx'
+      : target.target.startsWith('ios-simulator-')
+        ? 'iphonesimulator'
+        : 'iphoneos';
+  process.env.SDKROOT = execFileSync(
+    'xcrun',
+    ['--sdk', sdkName, '--show-sdk-path'],
+    { encoding: 'utf8' }
+  ).trim();
+}
 if (target.os === 'android') {
   const android = process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT;
   if (!android)
@@ -61,7 +77,9 @@ execFileSync(
     join(output, target.cardioLibrary),
     ...(target.os === 'windows'
       ? ['-Wl,--out-implib,' + join(output, target.cardioLinkLibrary)]
-      : ['-Wl,-soname,' + target.cardioLibrary]),
+      : apple
+        ? ['-Wl,-install_name,@rpath/' + target.cardioLibrary]
+        : ['-Wl,-soname,' + target.cardioLibrary]),
     ...target.ldflags,
     ...systemFlags,
   ],

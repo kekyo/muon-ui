@@ -99,6 +99,61 @@ const validateNativeLibraryDependencies = (
   kind: 'plugin' | 'service'
 ): void => {
   const os = getPluginTarget(target).os;
+  if (os === 'macos' || os === 'ios') {
+    const packaged = new Set<string>();
+    for (const { path, info } of libraries) {
+      const name = basename(path);
+      const expected =
+        os === 'ios'
+          ? '@rpath/' + name + '.framework/' + name
+          : '@rpath/' + name;
+      if (
+        os === 'macos'
+          ? !/^[\w.+-]+\.dylib$/.test(name)
+          : !/^[\w+-]+$/.test(name)
+      )
+        throw new Error('Unexpected Apple native filename: ' + name);
+      if (info.soname !== expected)
+        throw new Error(name + ' Mach-O install name must match ' + expected);
+      if (name === 'libcardio.dylib' || packaged.has(expected))
+        throw new Error('Duplicate or reserved Apple library name: ' + name);
+      packaged.add(expected);
+      for (const path of info.runpath) {
+        if (
+          path !== '@loader_path' &&
+          path !==
+            (os === 'ios'
+              ? '@executable_path/Frameworks'
+              : '@executable_path/../Frameworks')
+        )
+          throw new Error(
+            name + ' contains an unsupported runtime search path: ' + path
+          );
+      }
+    }
+    for (const { path, info } of libraries) {
+      for (const dependency of info.needed) {
+        const parts = dependency.split('/');
+        if (
+          !parts.includes('..') &&
+          !parts.includes('.') &&
+          (dependency.startsWith('/usr/lib/') ||
+            dependency.startsWith('/System/Library/Frameworks/'))
+        )
+          continue;
+        if (os === 'macos' && dependency === '@rpath/libcardio.dylib') continue;
+        if (!dependency.startsWith('@rpath/'))
+          throw new Error(
+            path + ' has an unsupported Apple dependency: ' + dependency
+          );
+        if (!packaged.has(dependency))
+          throw new Error(
+            path + ' requires an unpackaged library: ' + dependency
+          );
+      }
+    }
+    return;
+  }
   const normalize = (name: string): string =>
     os === 'windows' ? name.toLowerCase() : name;
   const runtime =

@@ -1,11 +1,19 @@
-import { getPluginTarget, type MuonPluginTarget } from './targets.js';
+import { inspectMachO } from './mach-o.ts';
+import {
+  getPluginTarget,
+  isApplePluginTarget,
+  type MuonPluginTarget,
+} from './targets.js';
 
 /** Loader information read from a native library without executing it. */
 export interface PluginBinaryInfo {
   /** Exported symbol names. */ readonly exports: readonly string[];
   /** Imported shared libraries. */ readonly needed: readonly string[];
-  /** ELF SONAME, or undefined for PE. */ readonly soname: string | undefined;
-  /** ELF runtime search paths. */ readonly runpath: readonly string[];
+  /** ELF SONAME or Mach-O install name, absent for PE. */ readonly soname:
+    string | undefined;
+  /** Public callbacks recorded by MUON_PLUGIN_CATALOG, if supplied. */
+  readonly functions?: readonly string[];
+  /** Runtime search paths from ELF or Mach-O. */ readonly runpath: readonly string[];
 }
 
 /**
@@ -19,6 +27,7 @@ export const inspectPluginBinary = (
   target: MuonPluginTarget
 ): PluginBinaryInfo => {
   const descriptor = getPluginTarget(target);
+  if (isApplePluginTarget(target)) return inspectMachO(data, target);
   const range = (offset: number, length: number): number => {
     if (
       !Number.isSafeInteger(offset) ||

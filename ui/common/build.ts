@@ -13,6 +13,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+import { availableAppleTargets } from "../apple/ios.ts";
 import { buildAppleApps } from "../apple/build.ts";
 import { isAppleTarget, type MuonDesktopTarget } from "./targets.js";
 
@@ -87,6 +88,12 @@ export async function buildMuonApp(
     (target) => target !== "android" && !isAppleTarget(target),
   );
   if (targets.every(isAppleTarget)) {
+    const eligible = await availableAppleTargets(
+      targets,
+      options.allTargets === true || !options.targets?.length,
+    );
+    if (eligible.length !== targets.length)
+      return await buildAppleApps(options, eligible);
     const { iosBundle } = options as InternalMuonBuildOptions;
     if (targets.length === 1 || !targets.includes("ios") || !iosBundle)
       return await buildAppleApps(options, targets);

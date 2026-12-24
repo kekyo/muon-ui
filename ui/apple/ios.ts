@@ -7,6 +7,7 @@ import { cp, readFile, writeFile, mkdir, rm, access } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { run, template, appleMetadata } from "./config.ts";
+import type { AppleTarget } from "../common/targets.ts";
 import type { JsonObject } from "../common/build-config.ts";
 
 /** An available CoreSimulator device. */
@@ -52,11 +53,8 @@ export const validateNetwork = (network: JsonObject) => {
   }
 };
 
-/** Validate the installed Apple tools and choose an available Simulator. */
-export const prepareIos = async (pkg: string) => {
-  const path = join(pkg, "ios/MuonRuntime.xcframework");
-  await access(join(path, "Info.plist"));
-  await run("xcodebuild", ["-version"]);
+const installedSimulator = async () => {
+  await run("xcrun", ["--sdk", "iphonesimulator", "--show-sdk-version"]);
   const { stdout } = await run("xcrun", [
     "simctl",
     "list",
@@ -70,7 +68,33 @@ export const prepareIos = async (pkg: string) => {
   );
   if (process.env.MUON_SIMULATOR && device.udid !== process.env.MUON_SIMULATOR)
     throw new Error("Selected Simulator unavailable.");
-  return { target: "ios", path, device };
+  return device;
+};
+
+/** A missing runtime can be skipped only when the caller did not select it. */
+export const availableAppleTargets = async (
+  targets: AppleTarget[],
+  all: boolean,
+  probe: () => Promise<unknown> = installedSimulator,
+  warn: (reason: string) => void = console.warn,
+) => {
+  if (!targets.includes("ios")) return targets;
+  try {
+    await probe();
+    return targets;
+  } catch (error) {
+    if (!all || process.env.MUON_SIMULATOR || targets.length === 1) throw error;
+    warn("Skipping ios: " + String(error));
+    return targets.filter((target) => target !== "ios");
+  }
+};
+
+/** Validate the installed Apple tools and choose an available Simulator. */
+export const prepareIos = async (pkg: string) => {
+  const path = join(pkg, "ios/MuonRuntime.xcframework");
+  await access(join(path, "Info.plist"));
+  await run("xcodebuild", ["-version"]);
+  return { target: "ios", path, device: await installedSimulator() };
 };
 
 /** Generate a disposable single-target Xcode project with relative paths. */

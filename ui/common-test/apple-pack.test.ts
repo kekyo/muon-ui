@@ -46,3 +46,35 @@ it("validates signing and export options before invoking the native toolchain", 
     ),
   ).toThrow(/teamId/);
 });
+
+it("fails when --all has skipped every Apple format and reports each missing input", async () => {
+  const { packMuonApp } = await import("../common/pack.ts");
+  const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { vi } = await import("vitest");
+  const dir = await mkdtemp(join(tmpdir(), "muon-apple-pack-"));
+  const targetModule = await import("../common/targets.ts");
+  const select = targetModule.selectHostTargets;
+  const host = vi
+    .spyOn(targetModule, "selectHostTargets")
+    .mockImplementation((targets, all) =>
+      select(targets, all, "darwin", "arm64"),
+    );
+  const warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    await writeFile(
+      join(dir, "package.json"),
+      JSON.stringify({ name: "sample", version: "1.0.0" }),
+    );
+    await writeFile(join(dir, "muon.json"), "{}");
+    await expect(packMuonApp({ root: dir, allTargets: true })).rejects.toThrow(
+      /No valid muon pack/,
+    );
+    expect(warnings.mock.calls.flat().join(" ")).toMatch(/identity.*teamId/);
+  } finally {
+    host.mockRestore();
+    warnings.mockRestore();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

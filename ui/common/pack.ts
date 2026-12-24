@@ -13,12 +13,7 @@ import {
 
 import { isAppleTarget, selectHostTargets } from "./targets.js";
 import { applePackPlan } from "../apple/pack.ts";
-import {
-  readBuildConfig,
-  resolveAppName,
-  resolveAppId,
-  resolveBuildTargets,
-} from "./build-config.ts";
+import { readBuildConfig, resolveBuildTargets } from "./build-config.ts";
 
 import type { MuonPackOptions, MuonPackResult } from "./pack-types.js";
 import {
@@ -102,7 +97,7 @@ export const packMuonApp = async (
       config,
       targets,
       types,
-      options.allTargets === true || !options.targets?.length,
+      selection.allTargets === true || !selection.targets?.length,
     );
     for (const reason of selectionPlan.skipped)
       console.warn("Skipping " + reason);
@@ -110,19 +105,7 @@ export const packMuonApp = async (
       throw new Error(
         "Apple distribution signing and export require a release environment. Use build for local applications.",
       );
-    const build = {
-      root: project.root,
-      appName: resolveAppName(packageJson, options.appName),
-      appId: resolveAppId(packageJson, options.appId),
-      targets: [],
-    };
-    return {
-      ...build,
-      packageName: project.metadata.packageName,
-      version: project.metadata.version,
-      build,
-      artifacts: [],
-    };
+    throw new Error("No valid muon pack target and type combinations.");
   }
   const formats = types?.filter((type) => type !== "apk");
   if (desktop.length === 0 && formats?.length)

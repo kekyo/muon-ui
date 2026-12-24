@@ -65,3 +65,19 @@ test("produces a Simulator application target with local frameworks and resource
   expect(project).not.toContain("-lc++");
   expect(project).not.toContain("{{");
 });
+
+test("excludes a missing Simulator only in an implicit all-target build", async () => {
+  const { availableAppleTargets } = await import("../apple/ios.ts");
+  const warn = (reason: string) => reasons.push(reason);
+  const reasons: string[] = [];
+  const missing = async () => {
+    throw new Error("No iPhone SDK");
+  };
+  await expect(
+    availableAppleTargets(["macos-arm64", "ios"], true, missing, warn),
+  ).resolves.toEqual(["macos-arm64"]);
+  expect(reasons[0]).toMatch(/Skipping ios.*No iPhone SDK/);
+  await expect(
+    availableAppleTargets(["ios"], false, missing, warn),
+  ).rejects.toThrow(/No iPhone SDK/);
+});

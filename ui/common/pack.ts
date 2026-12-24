@@ -12,7 +12,13 @@ import {
 } from "./build-sequence.js";
 
 import { isAppleTarget, selectHostTargets } from "./targets.js";
-import { readBuildConfig, resolveBuildTargets } from "./build-config.ts";
+import { applePackPlan } from "../apple/pack.ts";
+import {
+  readBuildConfig,
+  resolveAppName,
+  resolveAppId,
+  resolveBuildTargets,
+} from "./build-config.ts";
 
 import type { MuonPackOptions, MuonPackResult } from "./pack-types.js";
 import {
@@ -87,8 +93,37 @@ export const packMuonApp = async (
   const desktop = targets.filter(
     (target) => target !== "android" && !isAppleTarget(target),
   );
-  if (targets.some(isAppleTarget))
-    throw new Error("Apple pack requires distribution signing.");
+  if (targets.every(isAppleTarget)) {
+    const { config } = await readBuildConfig(
+      project.root,
+      options.configPath ?? plugin.configPath,
+    );
+    const selectionPlan = applePackPlan(
+      config,
+      targets,
+      types,
+      options.allTargets === true || !options.targets?.length,
+    );
+    for (const reason of selectionPlan.skipped)
+      console.warn("Skipping " + reason);
+    if (selectionPlan.ready.length)
+      throw new Error(
+        "Apple distribution signing and export require a release environment. Use build for local applications.",
+      );
+    const build = {
+      root: project.root,
+      appName: resolveAppName(packageJson, options.appName),
+      appId: resolveAppId(packageJson, options.appId),
+      targets: [],
+    };
+    return {
+      ...build,
+      packageName: project.metadata.packageName,
+      version: project.metadata.version,
+      build,
+      artifacts: [],
+    };
+  }
   const formats = types?.filter((type) => type !== "apk");
   if (desktop.length === 0 && formats?.length)
     throw new Error("Android supports --type apk only.");

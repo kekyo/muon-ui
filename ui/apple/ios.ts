@@ -244,7 +244,11 @@ int main(int argc, char** argv) { return muon_main(argc, argv); }
       "build",
     ],
     { maxBuffer: 32 * 1024 * 1024 },
-  ).catch((error: Error & { stdout?: string })=>{throw new Error([error.message,error.stdout?.slice(-24000)].join("\n"),{cause:error})});
+  ).catch((error: Error & { stdout?: string }) => {
+    throw new Error([error.message, error.stdout?.slice(-24000)].join("\n"), {
+      cause: error,
+    });
+  });
   await rm(app, { recursive: true, force: true });
   await cp(join(dir, "Products/MuonApp.app"), app, { recursive: true });
   if (frameworks) {

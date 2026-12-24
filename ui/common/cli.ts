@@ -358,6 +358,8 @@ const runBuildCommand = async (
   if (targets.length > 0) {
     buildOptions.targets = targets;
   }
+  if (commandOptions.all && process.platform !== "darwin")
+    console.warn("Skipping macOS and iOS builds: macOS and Xcode required.");
   if (commandOptions.all === true) {
     buildOptions.allTargets = true;
   }
@@ -426,6 +428,8 @@ const runPackCommand = async (
     throw new Error("Specify either --all or --target, not both.");
   }
 
+  if (commandOptions.all && process.platform !== "darwin")
+    console.warn("Skipping DMG and IPA: macOS and Xcode required.");
   const packOptions: MuonPackOptions = {
     root: process.cwd(),
     environment: process.env,

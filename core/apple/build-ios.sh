@@ -12,9 +12,20 @@ for sdk in iphoneos iphonesimulator; do
   triple=arm64-apple-ios15.0
   if [[ $sdk == iphonesimulator ]]; then triple+=-simulator; fi
   compiler=(xcrun --sdk "$sdk" clang++ -target "$triple" -std=c++20 -Wall -Werror -Icore/common/src)
-  "${compiler[@]}" -fobjc-arc -c core/apple/ios/runtime.mm -o "$dest/runtime.o"
-  "${compiler[@]}" -c core/common/src/config/muon_glob.cpp -o "$dest/glob.o"
-  xcrun libtool -static -o "$dest/libMuonRuntime.a" "$dest/runtime.o" "$dest/glob.o"
+  version=$(xcrun --sdk "$sdk" --show-sdk-version)
+  ffi="$dest/$sdk-$version/arm64-15.0/libffi"
+  if [[ ! -f "$ffi/.libs/libffi.a" ]]; then bash core/apple/verify-runtime.sh "$sdk"; fi
+  compiler+=(-Isdk/include -Ideps/sha2 -Ideps/cardio/include -Ideps/tra-ffic/include
+    -isystem "$ffi/include" -DCARDIO_WITH_CFRUNLOOP=1)
+  objects=("$dest/sha2.o" "$ffi/.libs/libffi.a")
+  for file in core/apple/ios/*.mm core/common/src/{config/muon_glob,muon_filesystem,muon_sha256,rpc/muon_rpc,rpc/muon_rpc_host}.cpp core/common/src/plugins/*.cpp; do
+    flags=()
+    if [[ "$file" == *.mm ]]; then flags=(-fobjc-arc); fi
+    obj="$dest/$(basename "$file").o"
+    "${compiler[@]}" ${flags[@]+"${flags[@]}"} -c "$file" -o "$obj"
+    objects+=("$obj")
+  done
+  xcrun libtool -static -o "$dest/libMuonRuntime.a" "${objects[@]}"
   libs+=(-library "$dest/libMuonRuntime.a")
 done
 rm -rf "$output/MuonRuntime.xcframework"

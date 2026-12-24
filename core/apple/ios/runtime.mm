@@ -3,6 +3,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <WebKit/WebKit.h>
 #include "config/muon_glob.h"
+#import "plugins.h"
 
 static BOOL Matches(NSArray* patterns, NSString* target, const char* separator) {
   if (![patterns isKindOfClass:NSArray.class] || !target.UTF8String) return NO;
@@ -38,6 +39,7 @@ typedef void (^Reply)(id, NSString*);
 @property (nonatomic, strong) NSURL* start;
 @property (nonatomic, strong) NSDictionary* plugin;
 @property (nonatomic) NSUInteger generation;
+@property (nonatomic, strong) MuonNativePlugins* native;
 @property (nonatomic, strong) dispatch_queue_t io;
 @end
 
@@ -73,9 +75,11 @@ typedef void (^Reply)(id, NSString*);
     ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
 }
 - (void)webView:(WKWebView*)view didStartProvisionalNavigation:(WKNavigation*)navigation {
+  [self.native releasePage];
   ++self.generation;
 }
 - (void)webViewWebContentProcessDidTerminate:(WKWebView*)view {
+  [self.native releasePage];
   ++self.generation;
 }
 - (BOOL)permits:(WKScriptMessage*)message call:(NSDictionary*)call {
@@ -88,7 +92,8 @@ typedef void (^Reply)(id, NSString*);
       !Matches(self.plugin[@"pages"] ?: @[@"asset://main/**"],url.absoluteString,"/")) return NO;
   BOOL granted = NO;
   for (NSDictionary* entry in self.plugin[@"plugins"]) {
-    if ([entry[@"name"] isEqual:@"internal"] && Matches(entry[@"allow"],path,".")) granted = YES;
+    if (Matches(entry[@"allow"],path,".") &&
+        ([entry[@"name"] isEqual:@"internal"] || [entry[@"expectedFunctions"] containsObject:path])) granted = YES;
   }
   if (!granted) return NO;
   if ([self.plugin[@"mode"] isEqual:@"simple"]) return YES;
@@ -112,6 +117,14 @@ typedef void (^Reply)(id, NSString*);
     NSDictionary* info = @{@"platform":@"ios", @"appId":NSBundle.mainBundle.bundleIdentifier};
     reply([[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:info options:0 error:nil]
                                encoding:NSUTF8StringEncoding],nil);
+    return;
+  }
+  if (![method hasPrefix:@"muon.fs."]) {
+    NSUInteger page = self.generation;
+    [self.native invoke:call completion:^(id value,NSString* error) {
+      if (self.generation == page) reply(value,error);
+      else reply(nil,@"Expired document");
+    }];
     return;
   }
   NSArray* args = call[@"arguments"];
@@ -168,13 +181,21 @@ typedef void (^Reply)(id, NSString*);
   bridge.io = dispatch_queue_create("muon.files",DISPATCH_QUEUE_SERIAL);
   bridge.start = [NSURL URLWithString:config[@"browser"][@"startPage"]];
   bridge.plugin = config[@"plugin"];
+  bridge.native = [[MuonNativePlugins alloc] initWithEntries:bridge.plugin[@"plugins"]];
+  if (!bridge.native) { NSLog(@"Failed to start Muon native plugins"); return; }
   WKWebViewConfiguration* web = [WKWebViewConfiguration new];
   [web setURLSchemeHandler:bridge forURLScheme:@"asset"];
   [web.userContentController addScriptMessageHandlerWithReply:bridge contentWorld:WKContentWorld.pageWorld name:@"muon"];
   NSString* js = [NSString stringWithContentsOfFile:[Resources() stringByAppendingString:@"/renderer/bridge.js"]
                                            encoding:NSUTF8StringEncoding error:nil];
   NSString* simple = [bridge.plugin[@"mode"] isEqual:@"simple"] ? @"true" : @"false";
-  NSString* source = [NSString stringWithFormat:@"{const __muonSimple=%@; %@\n}",simple,js];
+  NSMutableArray* exports = [NSMutableArray array];
+  for (NSDictionary* entry in bridge.plugin[@"plugins"]) {
+    if (entry[@"framework"]) [exports addObjectsFromArray:entry[@"expectedFunctions"]];
+  }
+  NSString* paths = [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:exports options:0 error:nil]
+                                         encoding:NSUTF8StringEncoding];
+  NSString* source = [NSString stringWithFormat:@"{const __muonSimple=%@,__muonFunctions=%@; %@\n}",simple,paths,js];
   [web.userContentController addUserScript:[[WKUserScript alloc] initWithSource:source
                              injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
   self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene*)scene];

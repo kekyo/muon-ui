@@ -166,8 +166,9 @@ resolve_cef_api_version() {
 
 resolve_cef_api_hash() {
   local api_version="$1"
-  sed -n "s/^#define CEF_API_HASH_${api_version} \"\\([^\"]*\\)\".*$/\\1/p" \
-    "${CEF_ROOT}/include/cef_api_versions.h" | head -n 1
+  cmake -DHEADER="${CEF_ROOT}/include/cef_api_versions.h" \
+    -DTARGET_NAME="${TARGET_NAME}" -DAPI_VERSION="${api_version}" \
+    -P "${SCRIPT_DIR}/cmake/cef_api_hash.cmake"
 }
 
 verify_windows_version_resource() {

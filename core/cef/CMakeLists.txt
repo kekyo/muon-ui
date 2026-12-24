@@ -234,17 +234,9 @@ if(NOT MUON_CEF_PACKAGE_URL AND MUON_CEF_PACKAGE)
   set(MUON_CEF_PACKAGE_URL
     "https://cef-builds.spotifycdn.com/${MUON_CEF_PACKAGE_URL_ESCAPED}")
 endif()
-file(STRINGS "${CEF_ROOT}/include/cef_api_versions.h" MUON_CEF_API_HASH_LINES
-  REGEX "CEF_API_HASH_${MUON_CEF_API_VERSION}")
-if(WIN32)
-  list(GET MUON_CEF_API_HASH_LINES 0 MUON_CEF_API_HASH_LINE)
-elseif(APPLE)
-  list(GET MUON_CEF_API_HASH_LINES 1 MUON_CEF_API_HASH_LINE)
-else()
-  list(GET MUON_CEF_API_HASH_LINES 2 MUON_CEF_API_HASH_LINE)
-endif()
-string(REGEX REPLACE ".*\"([^\"]+)\".*" "\\1" MUON_CEF_API_HASH
-  "${MUON_CEF_API_HASH_LINE}")
+include(cmake/cef_api_hash.cmake)
+muon_cef_api_hash("${CEF_ROOT}/include/cef_api_versions.h"
+  "${MUON_TARGET_NAME}" "${MUON_CEF_API_VERSION}" MUON_CEF_API_HASH)
 
 set(MUON_CARDIO_GLIB_TARGETS)
 if(NOT WIN32)
@@ -1634,6 +1626,8 @@ if(MUON_RUNTIME_INCLUDE_APP_FILES AND NOT MUON_CONFIG_COPY_MODE STREQUAL "none")
 endif()
 
 enable_testing()
+add_test(NAME cef_platform_api_hash
+  COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/test_cef_api_hash.cmake")
 if(NOT MUON_RUNTIME_INCLUDE_APP_FILES AND CMAKE_BUILD_TYPE STREQUAL "Release")
   foreach(target IN ITEMS ${APP_NAME} muon_service_host)
     add_test(NAME "${target}_distribution_size"

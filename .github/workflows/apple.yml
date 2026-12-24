@@ -112,7 +112,7 @@ jobs:
         if: failure() && matrix.target == 'ios' && env.MUON_SIMULATOR != ''
         run: |
           mkdir -p .run/apple
-          xcrun simctl io "$MUON_SIMULATOR" screenshot .run/apple/screen.png || true
+          test -f .run/apple/screen.png || xcrun simctl io "$MUON_SIMULATOR" screenshot .run/apple/screen.png || true
           xcrun simctl spawn "$MUON_SIMULATOR" log show --last 5m --style compact --predicate 'process == "MuonApp"' > .run/apple/simulator.log || true
           tail -80 .run/apple/simulator.log
       - name: Collect diagnostics

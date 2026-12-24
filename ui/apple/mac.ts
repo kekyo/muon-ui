@@ -23,6 +23,16 @@ import { homedir } from "node:os";
 import { join, dirname, relative, isAbsolute } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { appleMetadata, appPlist, run } from "./config.ts";
+import type { JsonObject } from "../common/build-config.ts";
+
+/** Keep the development browser independent of an installed application. */
+export const macDevelopmentBrowser = (
+  directory: string,
+  browser: JsonObject,
+) => ({
+  profilePath: join(directory, "profile"),
+  ...browser,
+});
 
 const frameworkName = "Chromium Embedded Framework";
 const helperSuffixes = ["", " (Renderer)", " (GPU)", " (Plugin)", " (Alerts)"];

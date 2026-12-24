@@ -18,6 +18,7 @@ import assert from "node:assert/strict";
 const [target, file, ...plugins] = process.argv.slice(2);
 const packages = plugins.map((p) => resolve(p));
 const archive = resolve(file);
+const diagnostics = resolve(".run/apple");
 const root = mkdtempSync(join(tmpdir(), "muon-consumer-"));
 cpSync(new URL("sample", import.meta.url), root, { recursive: true });
 process.chdir(root);
@@ -94,6 +95,23 @@ const stopped = async () => {
   );
   console.log("Verified application and helper shutdown", target);
 };
+// Capture the running process before the test tears down its process group.
+const capture = async () => {
+  if (ios) {
+    sim("io", "screenshot", join(diagnostics, "screen.png"));
+    return;
+  }
+  const processes = output("ps", ["-ax", "-o", "pid=,ppid=,state=,command="])
+    .split("\n")
+    .filter((line) => line.includes(basename(root)) && line.includes(".app/Contents/"));
+  console.error("Running app processes", processes.map((line) => line.split(" --")[0]));
+  console.error("Renderer state", await evaluate(9132, "[location.href,document.readyState,document.body?.innerText]"));
+  const main = processes.find((line) => line.trim().endsWith("/MacOS/muon-apple-sample"));
+  if (main) {
+    const pid = main.trim().split(/\s+/)[0];
+    run("sample", [pid, "2", "-file", join(diagnostics,"sample.log")]);
+  }
+};
 const result = async (version) => {
   await until(async () => {
     if (ios) {
@@ -132,7 +150,10 @@ const result = async (version) => {
     )
       throw Error(value);
     return value === "passed " + version;
-  }, 180);
+  }, 180).catch(async error => {
+    await capture().catch(e => console.error(e.message));
+    throw error;
+  });
   console.log("Verified renderer", target, version);
 };
 const prepare = JSON.parse(
@@ -153,6 +174,11 @@ try {
       stdio: "inherit",
     });
   await result(1);
+  if (!ios) {
+    await evaluate(9132, "setTimeout(() => window.close(), 50); true");
+    for (let i = 0; i < 50 && child.exitCode === null && !child.signalCode; ++i)
+      await wait(100);
+  }
 } finally {
   if (ios) sim("terminate", id);
   else child?.kill();

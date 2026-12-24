@@ -60,3 +60,13 @@ test("signs nested CEF libraries before their enclosing framework", async () => 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("isolates the Mac development profile and respects an explicit profile", async () => {
+  const { macDevelopmentBrowser } = await import("../apple/mac.ts");
+  expect(macDevelopmentBrowser("/dev", {})).toEqual({
+    profilePath: "/dev/profile",
+  });
+  expect(macDevelopmentBrowser("/dev", { profilePath: "/custom" })).toEqual({
+    profilePath: "/custom",
+  });
+});

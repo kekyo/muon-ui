@@ -40,7 +40,7 @@ import { stageAppleServices } from "./services.ts";
 import { stageApplePlugins } from "./plugins.ts";
 import type { InternalMuonBuildOptions } from "../common/build-types.ts";
 import { buildIos, prepareIos, validateNetwork } from "./ios.ts";
-import { buildMac, prepareMac } from "./mac.ts";
+import { buildMac, macDevelopmentBrowser, prepareMac } from "./mac.ts";
 
 /** Paths produced by the native Apple build. */
 export interface AppleResult {
@@ -95,7 +95,17 @@ export const buildAppleApps = async (
     const mobile = target === "ios";
     const settings = record(mobile ? ios : macos, target);
     const meta = appleMetadata(appId, settings, packageJson);
-    const browser = record(config.browser, "browser");
+    const output = resolve(
+      root,
+      options.outputRoot ?? ".",
+      url ? ".muon/development" : "dist-muon",
+      target,
+    );
+    const settingsBrowser = record(config.browser, "browser");
+    const browser: JsonObject =
+      !mobile && url
+        ? macDevelopmentBrowser(output, settingsBrowser)
+        : settingsBrowser;
     const network = { ...record(config.network, "network") };
     if (mobile) validateNetwork(network);
     const startPage =
@@ -127,12 +137,6 @@ export const buildAppleApps = async (
       },
       browser: { titleBarType: "native", ...browser, startPage },
     };
-    const output = resolve(
-      root,
-      options.outputRoot ?? ".",
-      url ? ".muon/development" : "dist-muon",
-      target,
-    );
     await mkdir(output, { recursive: true });
     const tmp = await mkdtemp(join(output, ".build-"));
     const dest = join(output, appName + ".app");
@@ -253,11 +257,14 @@ export const startAppleDevelopment = (
     closed = true;
     child?.kill();
   });
-  server.httpServer?.once("listening", () =>
+  const launch = () =>
     setImmediate(async () => {
+      if (closed) return;
+      const logger = server.config.logger;
       try {
         const url = server.resolvedUrls?.local[0];
         if (!url) throw new Error("Missing Vite local URL");
+        logger.info(`[muon] Preparing ${target} for ${url}`);
         const build = await buildAppleApps(
           {
             root: server.config.root,
@@ -269,18 +276,26 @@ export const startAppleDevelopment = (
           url,
         );
         const app = build.targets[0] as AppleResult;
-        if (closed || target === "ios") return;
+        if (closed) return;
+        if (target === "ios") {
+          logger.info("[muon] Launched on iOS Simulator");
+          return;
+        }
         child = spawn(app.launcherPath, [], { stdio: "inherit" });
-        child.on("error", (err) => server.config.logger.error(err.message));
-        child.once("exit", (code) => {
-          if (!closed && code)
-            server.config.logger.error(`Muon exited with status ${code}`);
+        child.once("spawn", () =>
+          logger.info(`[muon] Launched ${target} (pid ${child?.pid})`),
+        );
+        child.once("error", (err) => logger.error(err.message));
+        child.once("exit", (code, signal) => {
+          if (!closed && (code || signal))
+            logger.error(`Muon exited with ${signal ?? "status " + code}`);
         });
       } catch (error) {
         server.config.logger.error(String(error));
         await server.close();
         process.exitCode = 1;
       }
-    }),
-  );
+    });
+  if (server.httpServer?.listening) launch();
+  else server.httpServer?.once("listening", launch);
 };

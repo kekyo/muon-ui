@@ -1481,11 +1481,14 @@ if(APPLE)
   add_executable(muon_macos_services_test
     ../cef-test/native/muon_macos_services_test.cpp)
   target_compile_features(muon_macos_services_test PRIVATE cxx_std_20)
+  target_include_directories(muon_macos_services_test PRIVATE src)
   target_link_libraries(muon_macos_services_test PRIVATE muon_service_desktop)
   add_dependencies(muon_macos_services_test muon_macos_test_service)
   add_test(NAME macos_services COMMAND muon_macos_services_test
     $<TARGET_FILE:muon_service_host> $<TARGET_FILE:muon_macos_test_service>)
-  set_tests_properties(macos_services PROPERTIES TIMEOUT 30
+  add_test(NAME macos_services_browser COMMAND muon_macos_services_test
+    $<TARGET_FILE:muon_service_host> $<TARGET_FILE:muon_macos_test_service> --browser)
+  set_tests_properties(macos_services macos_services_browser PROPERTIES TIMEOUT 30
     ENVIRONMENT "DYLD_LIBRARY_PATH=$<TARGET_FILE_DIR:cardio_shared>")
   return()
 endif()

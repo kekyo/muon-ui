@@ -28,7 +28,15 @@
 #include <unistd.h>
 #endif
 
-static std::shared_ptr<MuonServiceSession> session;
+#if defined(__APPLE__)
+#include "log/muon_log.h"
+#include "plugins/builtin/muon_macos_service_session.h"
+using BuiltinServiceSession = MuonMacServiceSession;
+#else
+using BuiltinServiceSession = MuonServiceSession;
+#endif
+
+static std::shared_ptr<BuiltinServiceSession> session;
 static bool shutdown_requested = false;
 
 struct UiOnlyLogin {
@@ -67,9 +75,17 @@ static cardio::promise<bool> UiOnlyPreference(std::shared_ptr<UiOnlyLogin> state
 
 #endif
 
-static cardio::promise<void> Start(std::shared_ptr<MuonServiceSession> state, std::shared_ptr<UiOnlyLogin> local) {
+static cardio::promise<void> Start(std::shared_ptr<BuiltinServiceSession> state, std::shared_ptr<UiOnlyLogin> local) {
   try {
-    if (state) co_await state->Start();
+    if (state) {
+#if defined(__APPLE__)
+      LogMuonMessage(kMuonLogSourceMuon, kMuonLogLevelInfo, "Starting service monitor");
+#endif
+      co_await state->Start();
+#if defined(__APPLE__)
+      LogMuonMessage(kMuonLogSourceMuon, kMuonLogLevelInfo, "Service monitor connected");
+#endif
+    }
 #if !defined(__APPLE__)
     else co_await UiOnlyPreference(local, std::nullopt);
 #else
@@ -79,12 +95,19 @@ static cardio::promise<void> Start(std::shared_ptr<MuonServiceSession> state, st
   catch (const std::exception& error) { std::fprintf(stderr, "muon services startup: %s\n", error.what()); }
 }
 
-static cardio::promise<void> Invoke(std::shared_ptr<MuonServiceSession> state,
+static cardio::promise<void> Invoke(std::shared_ptr<BuiltinServiceSession> state,
     muon_completion_func completion, std::string operation, std::string json, std::string owner) {
   try {
     if (!state) throw std::runtime_error("service is not configured");
-    muon_internal::CompleteMuonString(completion,
-        co_await state->Call(std::move(owner), std::move(operation), std::move(json)));
+#if defined(__APPLE__)
+    const bool acquire = operation == "acquire";
+    if (acquire) LogMuonMessage(kMuonLogSourceMuon, kMuonLogLevelInfo, "Acquiring service");
+#endif
+    const auto result = co_await state->Call(std::move(owner), std::move(operation), std::move(json));
+#if defined(__APPLE__)
+    if (acquire) LogMuonMessage(kMuonLogSourceMuon, kMuonLogLevelInfo, "Service acquired");
+#endif
+    muon_internal::CompleteMuonString(completion, result);
   } catch (const std::exception& error) { muon_internal::CompleteMuonError(completion, error.what()); }
 }
 
@@ -108,7 +131,7 @@ static void Rpc(muon_completion_func completion, const char* json, const char* o
 }
 static void ReleaseOwner(const char* owner) { if (session && owner) session->ReleaseOwner(owner); }
 
-static cardio::promise<void> StopAsync(std::shared_ptr<MuonServiceSession> state,
+static cardio::promise<void> StopAsync(std::shared_ptr<BuiltinServiceSession> state,
     std::shared_ptr<UiOnlyLogin> local, bool shutdown, muon_plugin_stop_completion completion, void* data) {
   try {
     if (state) co_await state->Stop(shutdown);
@@ -257,12 +280,18 @@ std::shared_ptr<MuonServiceSession> CreateMuonBuiltinServiceSession(const MuonCo
 }
 
 void InitializeMuonBuiltinServices(const MuonConfig& config,
-    const std::vector<std::filesystem::path>& config_paths) {
+    const std::vector<std::filesystem::path>& config_paths, cardio::dispatcher* service_dispatcher) {
   shutdown_requested = false;
   const auto arguments = GetMuonStartupCommandLine();
   const auto login = std::find(arguments.begin(), arguments.end(), "--muon-autostart") != arguments.end();
-  session = CreateMuonBuiltinServiceSession(config, config_paths, !login, login);
-#if !defined(__APPLE__)
+  auto connections = CreateMuonBuiltinServiceSession(config, config_paths, !login, login);
+#if defined(__APPLE__)
+  if (connections && !service_dispatcher) throw std::logic_error("Missing service dispatcher");
+  session = connections ? std::make_shared<MuonMacServiceSession>(
+      std::move(connections), *service_dispatcher) : nullptr;
+#else
+  (void)service_dispatcher;
+  session = std::move(connections);
   ui_only = session ? nullptr : CreateUiOnlyLogin(config, config_paths, !login);
 #endif
   cardio::fire_and_forget(Start(session, ui_only));

@@ -5,18 +5,24 @@
  */
 
 #include "services/muon_service_session.h"
+#include "plugins/builtin/muon_macos_service_session.h"
 
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <string_view>
+#include <thread>
 #include <unistd.h>
 
-static auto CheckSession(MuonServiceProcessOptions options,
-                         bool& passed) -> cardio::promise<void> {
-  MuonServiceSession session(std::move(options));
+template<class Session>
+static cardio::promise<void> CheckSession(Session& session, bool& passed) {
+  const auto caller = std::this_thread::get_id();
   try {
-    co_await session.Start();
-    auto reference = co_await session.Call("page", "acquire", R"({"serviceId":"worker"})");
+    // The browser can submit its first acquire while the monitor is connecting.
+    auto starting = session.Start();
+    auto acquiring = session.Call("page", "acquire", R"({"serviceId":"worker"})");
+    co_await starting;
+    auto reference = co_await acquiring;
     const auto rpc = [&reference](const std::string& action, const std::string& payload) {
       return reference.substr(0, reference.size() - 1) + R"(,"action":")" + action +
              R"(","payload":)" + payload + "}";
@@ -36,12 +42,19 @@ static auto CheckSession(MuonServiceProcessOptions options,
       throw std::runtime_error("Unexpected native result: " + value);
     }
     co_await session.Call("page", "release", reference);
+    if (std::this_thread::get_id() != caller) {
+      throw std::runtime_error("Service call resumed outside the UI thread");
+    }
+    session.ReleaseOwner("page");
     passed = true;
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
   }
   try {
     co_await session.Stop(true);
+    if (std::this_thread::get_id() != caller) {
+      throw std::runtime_error("Service shutdown resumed outside the UI thread");
+    }
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     passed = false;
@@ -49,9 +62,21 @@ static auto CheckSession(MuonServiceProcessOptions options,
   co_return;
 }
 
+static cardio::promise<void> CheckBrowser(MuonMacServiceSession& session, bool& passed,
+                                         cardio::dispatcher_group& group) {
+  co_await CheckSession(session, passed);
+#if CARDIO_WITH_CFRUNLOOP
+  (void)group;
+  CFRunLoopStop(CFRunLoopGetCurrent());
+#else
+  group.shutdown();
+#endif
+}
+
 auto main(int argc, char** argv) -> int {
   char directory[] = "/tmp/muon-svc.XXXXXX";
-  if (argc != 3 || !mkdtemp(directory)) return 2;
+  const bool browser = argc == 4 && std::string_view(argv[3]) == "--browser";
+  if ((argc != 3 && !browser) || !mkdtemp(directory)) return 2;
   const auto root = std::filesystem::path(directory);
   const auto resources = root / "Resources";
   const auto libraries = root / "Frameworks" / "Services";
@@ -72,13 +97,35 @@ auto main(int argc, char** argv) -> int {
       async start() {}, async invoke() {return {status: "ok", value: 42}}, async stop() {}
     };
   )JS";
-  auto dispatcher = cardio::dispatcher_host();
-  cardio::set_current_dispatcher(&dispatcher);
+  MuonServiceProcessOptions options{argv[1], (resources / "registry.json").string(),
+                                    (root / "control").string(), (root / "data").string()};
   auto passed = false;
-  auto pending = CheckSession({argv[1], (resources / "registry.json").string(),
-                               (root / "control").string(), (root / "data").string()}, passed);
-  dispatcher.park();
-  cardio::set_current_dispatcher(nullptr);
+  if (browser) {
+    cardio::dispatcher_group group(cardio::exit_condition::exit_by_manual);
+#if CARDIO_WITH_CFRUNLOOP
+    cardio::dispatcher_host_cfrunloop_auto dispatcher(group);
+#else
+    cardio::dispatcher_host dispatcher(group);
+#endif
+    cardio::set_current_dispatcher(&dispatcher);
+    MuonMacServiceWorker worker(group);
+    MuonMacServiceSession session(std::make_shared<MuonServiceSession>(std::move(options)),
+                                  worker.dispatcher());
+    auto pending = CheckBrowser(session, passed, group);
+#if CARDIO_WITH_CFRUNLOOP
+    if (!pending.is_ready()) CFRunLoopRun();
+#else
+    dispatcher.park();
+#endif
+    cardio::set_current_dispatcher(nullptr);
+  } else {
+    cardio::dispatcher_host dispatcher;
+    cardio::set_current_dispatcher(&dispatcher);
+    MuonServiceSession session(std::move(options));
+    auto pending = CheckSession(session, passed);
+    dispatcher.park();
+    cardio::set_current_dispatcher(nullptr);
+  }
   std::filesystem::remove_all(root);
   return passed ? 0 : 1;
 }

@@ -5,14 +5,14 @@ import { join, resolve } from 'node:path';
 import {
   getSdkDirectory,
   getPluginTarget,
-  muonPluginTargets,
+  muonPluginRuntimeTargets,
   stageSdkTarget,
 } from '../dist/index.mjs';
 
 const sdk = getSdkDirectory();
 const repository = resolve(sdk, '..');
 const selected = process.argv.slice(2);
-for (const target of selected.length ? selected : muonPluginTargets) {
+for (const target of selected.length ? selected : muonPluginRuntimeTargets) {
   const descriptor = getPluginTarget(target);
   let runtimeDirectory = join(repository, 'core/cef/dist-' + target);
   if (descriptor.os === 'android') {

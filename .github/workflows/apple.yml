@@ -1,0 +1,131 @@
+name: Apple
+on:
+  workflow_call:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  runtime:
+    concurrency:
+      group: apple-${{ github.workflow }}-${{ matrix.target }}-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-26, arch: arm64, target: macos-arm64 }
+          - { runner: macos-26-intel, arch: x86_64, target: macos-amd64 }
+          - { runner: macos-26, arch: arm64, target: ios }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+      HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+      - name: Check toolchain and host
+        run: |
+          sw_vers
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          xcodebuild -version
+          xcodebuild -showsdks
+          for tool in autoconf automake libtool make ninja; do
+            brew list --versions "$tool" >/dev/null || brew install "$tool"
+          done
+          npm ci
+      - name: Check UIKit sources against Xcode
+        if: matrix.target == 'ios'
+        run: |
+          bash core/cef/build_yyjson.sh
+          node core/common/prepare-quickjs-source.mjs
+          quick=$(node -p 'require("./core/common/quickjs-source.json").version')
+          mkdir -p .run/apple/headers
+          cp "core/common/.deps/quickjs/quickjs-$quick/quickjs.h" .run/apple/headers/
+          xcrun --sdk iphonesimulator clang++ -isystem .run/apple/headers -std=c++20 -target arm64-apple-ios15.0-simulator \
+            -Wall -Werror -fobjc-arc -fsyntax-only -DCARDIO_WITH_CFRUNLOOP=1 -Icore/common/src \
+            -Icore/cef/.deps/src/yyjson-0.12.0/src -Isdk/include -Ideps/cardio/include -Ideps/tra-ffic/include core/apple/ios/*.mm core/common/src/services/muon_service_interface.cpp
+      - name: Build native applications and host runtime
+        if: matrix.target != 'ios'
+        run: bash core/cef/build_macos.sh "${{ matrix.target }}"
+      - name: Link for iPhone and Simulator during the first boot
+        if: matrix.target == 'ios'
+        run: |
+          xcrun simctl list devices available
+          MUON_SIMULATOR=$(node core/apple/select-simulator.mjs)
+          export MUON_SIMULATOR
+          echo "MUON_SIMULATOR=$MUON_SIMULATOR" >> "$GITHUB_ENV"
+          xcrun simctl boot "$MUON_SIMULATOR"
+          bash core/apple/verify-runtime.sh iphoneos
+          bash core/apple/verify-runtime.sh iphonesimulator --link-only
+      - name: Run native Mac tests
+        if: matrix.target != 'ios'
+        run: bash core/apple/verify-runtime.sh macosx
+      - name: Build static XCFramework
+        if: matrix.target == 'ios'
+        run: bash core/apple/build-ios.sh
+      - name: Run the same driver on the booted Simulator
+        if: matrix.target == 'ios'
+        run: |
+          xcrun simctl bootstatus "$MUON_SIMULATOR" -b
+          xcrun simctl spawn "$MUON_SIMULATOR" "$PWD/.run/apple/iphonesimulator/driver"
+      - name: Stage the host compiler
+        run: bash core/apple/verify-services.sh macosx --compiler-only
+      - run: bash core/apple/stage.sh "${{ matrix.target }}"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: native-${{ matrix.target }}
+          path: |
+            .run/apple/${{ matrix.target }}.tgz
+            .run/apple/${{ matrix.target }}.json
+      - name: Build a standalone development archive
+        run: |
+          npm run build:js --workspace muon-plugin-sdk
+          npm run build:js --workspace muon-ui
+          tar -C ui/dist -xzf ".run/apple/${{ matrix.target }}.tgz"
+          npm pack --ignore-scripts --workspace muon-ui --pack-destination .run/apple
+      - name: Check portable service lifecycle and bytecode
+        id: services
+        run: |
+          sdk=macosx
+          if [[ "${{ matrix.target }}" == ios ]]; then sdk=iphonesimulator; fi
+          bash core/apple/verify-services.sh "$sdk"
+      - name: Exercise offline and development launches
+        if: "!cancelled() && (success() || steps.services.outcome == 'failure')"
+        run: node core/apple/smoke.mjs "${{ matrix.target }}" .run/apple/muon-ui-*.tgz
+      - name: Verify signed plugin calls and service drivers
+        run: |
+          platform=macos
+          if [[ "${{ matrix.target }}" == ios ]]; then platform=ios; fi
+          bash sdk/scripts/check-apple-plugins.sh "$platform"
+          npm pack --ignore-scripts --workspace muon-plugin-sdk --pack-destination sdk/.build/apple-plugins/"$platform"
+          node core/apple/smoke.mjs "${{ matrix.target }}" .run/apple/muon-ui-*.tgz sdk/.build/apple-plugins/"$platform"/*.tgz
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: examples-${{ matrix.target }}
+          path: sdk/.build/apple-plugins/*/*.tgz
+          if-no-files-found: error
+      - name: Capture Simulator diagnostics
+        if: failure() && matrix.target == 'ios' && env.MUON_SIMULATOR != ''
+        run: |
+          mkdir -p .run/apple
+          test -f .run/apple/screen.png || xcrun simctl io "$MUON_SIMULATOR" screenshot .run/apple/screen.png || true
+          xcrun simctl spawn "$MUON_SIMULATOR" log show --last 5m --style compact --predicate 'process == "MuonApp"' > .run/apple/simulator.log || true
+          tail -80 .run/apple/simulator.log
+      - name: Collect diagnostics
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: diagnostics-${{ matrix.target }}
+          path: |
+            .run/apple/**/*.log
+            .run/apple/screen.png
+            ~/Library/Logs/DiagnosticReports/MuonApp*.ips
+            ~/Library/Logs/DiagnosticReports/muon*.ips
+          include-hidden-files: true

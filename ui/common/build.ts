@@ -13,7 +13,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { type MuonDesktopTarget } from "./targets.js";
+import { availableAppleTargets } from "../apple/ios.ts";
+import { buildAppleApps } from "../apple/build.ts";
+import { isAppleTarget, type MuonDesktopTarget } from "./targets.js";
 
 import type {
   InternalMuonBuildOptions,
@@ -82,7 +84,41 @@ export async function buildMuonApp(
   options: MuonBuildOptions = {},
 ): Promise<MuonBuildResult> {
   const targets = resolveBuildTargets(options);
-  const desktop = targets.filter((target) => target !== "android");
+  const desktop = targets.filter(
+    (target) => target !== "android" && !isAppleTarget(target),
+  );
+  if (targets.every(isAppleTarget)) {
+    const eligible = await availableAppleTargets(
+      targets,
+      options.allTargets === true || !options.targets?.length,
+    );
+    if (eligible.length !== targets.length)
+      return await buildAppleApps(options, eligible);
+    const { iosBundle } = options as InternalMuonBuildOptions;
+    if (targets.length === 1 || !targets.includes("ios") || !iosBundle)
+      return await buildAppleApps(options, targets);
+    const directory = await mkdtemp(join(tmpdir(), "muon-ios-assets-"));
+    try {
+      const { runtime, native } = await iosBundle(directory);
+      const mobile = {
+        ...options,
+        assetSourcePath: directory,
+      } as InternalMuonBuildOptions;
+      delete mobile.runtimePluginConfig;
+      delete mobile.nativePluginAccess;
+      if (runtime) mobile.runtimePluginConfig = runtime;
+      if (native) mobile.nativePluginAccess = native;
+      const ios = await buildAppleApps(mobile, ["ios"]);
+      const result = await buildAppleApps(
+        options,
+        targets.filter((t) => t !== "ios"),
+      );
+      result.targets.push(...ios.targets);
+      return result;
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
   if (desktop.length === 0 && options.includeCef)
     throw new Error("--include-cef requires a desktop target.");
   const buildDesktop = async () =>

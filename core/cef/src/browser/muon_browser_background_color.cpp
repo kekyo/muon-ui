@@ -8,7 +8,7 @@
 
 #if defined(_WIN32)
 #include <windows.h>
-#else
+#elif defined(__linux__)
 #include <gio/gio.h>
 #endif
 
@@ -16,7 +16,7 @@
 #include <cstring>
 #include <optional>
 
-#if !defined(_WIN32)
+#if defined(__linux__)
 static constexpr int kMuonPortalSettingsTimeoutMs = 500;
 static constexpr char kMuonPortalBusName[] = "org.freedesktop.portal.Desktop";
 static constexpr char kMuonPortalObjectPath[] =
@@ -40,7 +40,7 @@ static MuonResolvedBrowserBackgroundColor CreateResolvedColor(
   return {true, CefColorSetARGB(0xff, red, green, blue)};
 }
 
-#if !defined(_WIN32)
+#if defined(__linux__)
 static std::optional<uint32_t> ReadUint32SettingVariant(GVariant* value) {
   if (value == nullptr) {
     return std::nullopt;
@@ -197,6 +197,8 @@ static MuonSystemColorScheme ReadMuonSystemColorScheme() {
   }
   return apps_use_light_theme == 0 ? kMuonSystemColorSchemeDark
                                    : kMuonSystemColorSchemeLight;
+#elif defined(__APPLE__)
+  return kMuonSystemColorSchemeUnknown;
 #else
   const auto portal_color_scheme = ReadPortalSystemColorScheme();
   if (portal_color_scheme != kMuonSystemColorSchemeUnknown) {

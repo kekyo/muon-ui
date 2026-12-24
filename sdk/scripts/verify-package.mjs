@@ -6,13 +6,13 @@ import {
   getSdkDirectory,
   getPluginTarget,
   inspectPluginBinary,
-  muonPluginTargets,
+  muonPluginRuntimeTargets,
   muonPluginCardioHeaderSha256,
 } from '../dist/index.mjs';
 
 const sdk = getSdkDirectory();
 const targets = process.argv.slice(2);
-const selected = targets.length ? targets : muonPluginTargets;
+const selected = targets.length ? targets : muonPluginRuntimeTargets;
 for (const path of [
   'dist/index.mjs',
   'dist/index.cjs',

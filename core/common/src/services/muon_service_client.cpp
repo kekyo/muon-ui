@@ -64,14 +64,25 @@ static void Fail(const std::shared_ptr<MuonServiceClientImpl>& impl, const std::
   }
 }
 
-static void BeginTask(const std::shared_ptr<MuonServiceClientImpl>& impl) {
-  ++impl->active_tasks;
-  impl->disposed.drop();
-}
+/** Keep Close() waiting exactly as long as a transport coroutine is alive. */
+class MuonServiceClientTask final {
+ public:
+  /** @param client Client retained by the coroutine's shared pointer. */
+  explicit MuonServiceClientTask(MuonServiceClientImpl& client) : client_(client) {
+    ++client_.active_tasks;
+    client_.disposed.drop();
+  }
 
-static void EndTask(const std::shared_ptr<MuonServiceClientImpl>& impl) {
-  if (--impl->active_tasks == 0) impl->disposed.raise();
-}
+  ~MuonServiceClientTask() {
+    if (--client_.active_tasks == 0) client_.disposed.raise();
+  }
+
+  MuonServiceClientTask(const MuonServiceClientTask&) = delete;
+  MuonServiceClientTask& operator=(const MuonServiceClientTask&) = delete;
+
+ private:
+  MuonServiceClientImpl& client_;
+};
 
 static void Receive(const std::shared_ptr<MuonServiceClientImpl>& impl, const std::string& frame) {
   auto doc = std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)>(
@@ -96,10 +107,12 @@ static void Receive(const std::shared_ptr<MuonServiceClientImpl>& impl, const st
 }
 
 static cardio::promise<void> Read(std::shared_ptr<MuonServiceClientImpl> impl) {
+  MuonServiceClientTask task(*impl);
   try {
     std::string input;
     while (!impl->closed) {
       auto chunk = co_await impl->transport->read();
+      if (impl->closed) break;
       if (chunk.empty()) throw std::runtime_error("Service host disconnected");
       input += chunk;
       size_t end;
@@ -112,13 +125,15 @@ static cardio::promise<void> Read(std::shared_ptr<MuonServiceClientImpl> impl) {
     }
   } catch (const std::exception& error) {
     Fail(impl, error.what());
+  } catch (...) {
+    Fail(impl, "Service transport read failed");
   }
-  EndTask(impl);
 }
 
 static void StartWriter(const std::shared_ptr<MuonServiceClientImpl>& impl);
 
 static cardio::promise<void> Connect(std::shared_ptr<MuonServiceClientImpl> impl) {
+  MuonServiceClientTask task(*impl);
   try {
     impl->transport.emplace(co_await impl->connect(impl->cancellation.get_cancellation()));
     if (!impl->transport->read || !impl->transport->write || !impl->transport->close)
@@ -126,17 +141,18 @@ static cardio::promise<void> Connect(std::shared_ptr<MuonServiceClientImpl> impl
     if (impl->closed) impl->transport->close();
     else {
       impl->connected = true;
-      BeginTask(impl);
       cardio::fire_and_forget(Read(impl));
       StartWriter(impl);
     }
   } catch (const std::exception& error) {
     Fail(impl, error.what());
+  } catch (...) {
+    Fail(impl, "Service transport connect failed");
   }
-  EndTask(impl);
 }
 
 static cardio::promise<void> Write(std::shared_ptr<MuonServiceClientImpl> impl) {
+  MuonServiceClientTask task(*impl);
   try {
     while (!impl->closed && !impl->output.empty()) {
       auto frame = std::move(impl->output.front());
@@ -146,15 +162,15 @@ static cardio::promise<void> Write(std::shared_ptr<MuonServiceClientImpl> impl) 
     }
   } catch (const std::exception& error) {
     Fail(impl, error.what());
+  } catch (...) {
+    Fail(impl, "Service transport write failed");
   }
   impl->writer_running = false;
-  EndTask(impl);
 }
 
 static void StartWriter(const std::shared_ptr<MuonServiceClientImpl>& impl) {
   if (impl->closed || !impl->connected || impl->writer_running || impl->output.empty()) return;
   impl->writer_running = true;
-  BeginTask(impl);
   cardio::fire_and_forget(Write(impl));
 }
 
@@ -215,7 +231,6 @@ static cardio::promise<std::string> Call(std::shared_ptr<MuonServiceClientImpl> 
   impl->output.push_back(std::move(frame));
   if (!impl->connection_started) {
     impl->connection_started = true;
-    BeginTask(impl);
     cardio::fire_and_forget(Connect(impl));
   }
   StartWriter(impl);

@@ -58,6 +58,7 @@ export interface Directory {
 }
 
 interface PaneProps {
+  label: string;
   side: FileSide;
   data: Directory;
   busy: boolean;
@@ -80,6 +81,7 @@ type Column = keyof typeof columns;
  * @returns One local or Android file pane.
  */
 export const Pane = ({
+  label,
   side,
   data,
   busy,
@@ -93,7 +95,7 @@ export const Pane = ({
   drop,
 }: PaneProps) => {
   const { path, tree, selected } = data;
-  const label = side === "local" ? "This computer" : "Android storage";
+
   const [sort, setSort] = useState<{ column: Column; ascending: boolean }>({
     column: "name",
     ascending: true,

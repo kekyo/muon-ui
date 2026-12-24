@@ -9,6 +9,7 @@
 #else
 #include <arpa/inet.h>
 #include <cerrno>
+#include <fcntl.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #endif
@@ -51,6 +52,22 @@ static int SocketErrorCode() {
 static std::system_error SocketError(int code, const char* operation) {
   return std::system_error(code, std::system_category(), operation);
 }
+
+#if !defined(_WIN32) && (defined(__APPLE__) || !defined(SOCK_CLOEXEC))
+// Darwin lacks accept4. The endpoint owns the descriptor while we configure
+// it so a failure at any step closes it before it can enter the dispatcher.
+static void PreparePosixSocket(int handle) {
+  const auto flags = fcntl(handle, F_GETFL);
+  if (flags < 0 || fcntl(handle, F_SETFD, FD_CLOEXEC) < 0 ||
+      fcntl(handle, F_SETFL, flags | O_NONBLOCK) < 0)
+    throw SocketError(errno, "Configure server socket flags");
+#if defined(SO_NOSIGPIPE)
+  const int enabled = 1;
+  if (setsockopt(handle, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled)) != 0)
+    throw SocketError(errno, "Configure server socket SIGPIPE handling");
+#endif
+}
+#endif
 
 static bool SocketWouldBlock(int code) {
 #if defined(_WIN32)
@@ -195,6 +212,7 @@ static cardio::promise<void> PumpSocketEvents(SocketServiceState* service) {
     }
     for (const auto& signal : signals) signal->try_reject(service->pump_failure);
   }
+  co_return;
 }
 #endif
 
@@ -248,7 +266,7 @@ static cardio::promise<void> WriteSocket(std::shared_ptr<SocketServiceState> ser
     CheckSocketOpen(endpoint);
     const auto length = static_cast<int>(std::min(buffer.size(),
         static_cast<size_t>(std::numeric_limits<int>::max())));
-#if defined(_WIN32)
+#if defined(_WIN32) || !defined(MSG_NOSIGNAL)
     const auto flags = 0;
 #else
     const auto flags = MSG_NOSIGNAL;
@@ -328,7 +346,7 @@ static cardio::promise<std::shared_ptr<MuonServerSocket>> AcceptSocket(
   while (true) {
     CheckSocketOpen(listener);
     auto endpoint = std::make_shared<SocketEndpoint>();
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__) || !defined(SOCK_CLOEXEC)
     endpoint->handle = ::accept(listener->handle, nullptr, nullptr);
 #else
     endpoint->handle = ::accept4(listener->handle, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
@@ -338,6 +356,8 @@ static cardio::promise<std::shared_ptr<MuonServerSocket>> AcceptSocket(
 #if defined(_WIN32)
       if (WSAEventSelect(handle, service->event, FD_READ | FD_WRITE | FD_CLOSE) != 0)
         throw SocketError(WSAGetLastError(), "Watch accepted server socket");
+#elif defined(__APPLE__) || !defined(SOCK_CLOEXEC)
+      PreparePosixSocket(handle);
 #endif
       auto socket = MakeSocket(service, endpoint);
       service->endpoints.emplace(handle, endpoint);
@@ -359,12 +379,15 @@ static std::shared_ptr<MuonServerListener> ListenSocket(
 #endif
   auto endpoint = std::make_shared<SocketEndpoint>();
   endpoint->listener = true;
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__) || !defined(SOCK_CLOEXEC)
   endpoint->handle = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
 #else
   endpoint->handle = ::socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
 #endif
   if (endpoint->handle == kInvalidMuonSocket) throw SocketError(SocketErrorCode(), "Create server socket");
+#if !defined(_WIN32) && (defined(__APPLE__) || !defined(SOCK_CLOEXEC))
+  PreparePosixSocket(endpoint->handle);
+#endif
   const auto enabled = int{1};
 #if defined(_WIN32)
   const auto option = SO_EXCLUSIVEADDRUSE;

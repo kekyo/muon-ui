@@ -27,6 +27,8 @@ export interface InternalMuonBuildOptions extends MuonBuildOptions {
     runtime: MuonRuntimePluginConfig | undefined;
     native: MuonResolvedPluginAccessOptions | undefined;
   }>;
+  /** Build the WKWebView graph separately from the CEF graph. */
+  iosBundle?: InternalMuonBuildOptions["androidBundle"];
   /** Native artifacts and references prepared by the Vite instance that made the bundle. */
   nativePluginAccess?: MuonResolvedPluginAccessOptions;
   /** Browser profile path relative to the generated application. */
@@ -238,7 +240,9 @@ export interface MuonDesktopBuildTargetResult {
 
 /** A target result discriminated by its target field. */
 export type MuonBuildTargetResult =
-  MuonDesktopBuildTargetResult | MuonAndroidBuildTargetResult;
+  | MuonDesktopBuildTargetResult
+  | MuonAndroidBuildTargetResult
+  | import("../apple/build.ts").AppleResult;
 
 /**
  * Result of a muon app build.

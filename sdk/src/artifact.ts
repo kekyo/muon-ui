@@ -5,6 +5,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   realpath,
   rm,
   writeFile,
@@ -32,6 +33,7 @@ export {
 } from './dependencies.js';
 import {
   getPluginTarget,
+  isApplePluginTarget,
   muonPluginAbiVersion,
   muonServiceAbiVersion,
   muonPluginNdkVersion,
@@ -44,6 +46,8 @@ import {
 export interface PluginArtifactFile {
   /** Path relative to the manifest directory. */ readonly path: string;
   /** SHA-256 digest of the final bytes. */ readonly sha256: string;
+  /** Required Info.plist inputs of the enclosing iOS framework and XCFramework. */
+  readonly bundleFiles?: readonly Pick<PluginArtifactFile, 'path' | 'sha256'>[];
   /** Explicit Android dependency whose ELF has no DT_SONAME and loads by this file's basename. */ readonly androidSoname?: 'absent';
 }
 /** Runtime requirements declared by the producer. */
@@ -51,7 +55,7 @@ export interface PluginRuntimeRequirements {
   /** Whether the plugin uses the shared host cardio runtime. */ readonly cardio: boolean;
   /** Cardio build profile identifier, absent when not used. */ readonly cardioAbi?: string;
   /** C++ runtime, absent for pure C. */ readonly cpp?:
-    'libstdc++' | 'c++_shared';
+    'libstdc++' | 'c++_shared' | 'libc++';
   /** NDK release, required for Android. */ readonly ndk?: string;
   /** Minimum Android API, required for Android. */ readonly androidApi?: number;
 }
@@ -106,6 +110,27 @@ export interface ResolvedServiceArtifact extends Omit<
 > {
   /** Producer metadata for the service factory. */ readonly manifest: ServiceArtifactManifest;
 }
+
+const cppRuntime = (
+  target: MuonPluginTarget
+): NonNullable<PluginRuntimeRequirements['cpp']> =>
+  isApplePluginTarget(target)
+    ? 'libc++'
+    : target.startsWith('android-')
+      ? 'c++_shared'
+      : 'libstdc++';
+
+// xcodebuild assigns different library identifiers to device and simulator
+// frameworks. The Mach-O inspection below verifies the actual binary as well.
+const matchesMember = (id: string, target: MuonPluginTarget): boolean => {
+  const components =
+    /^ios-(arm64|x86_64|arm64_x86_64|x86_64_arm64)(-simulator)?$/.exec(id);
+  return (
+    components !== null &&
+    Boolean(components[2]) === target.startsWith('ios-simulator-') &&
+    components[1]!.includes(target.endsWith('-arm64') ? 'arm64' : 'x86_64')
+  );
+};
 
 const digest = (data: Buffer): string =>
   createHash('sha256').update(data).digest('hex');
@@ -227,10 +252,7 @@ const readArtifact = async <
           `muon-${muonPluginAbiVersion}-${muonPluginCardioHeaderSha256}-${target}`)
     )
       throw new Error('Plugin cardio ABI does not match this runtime.');
-    if (
-      runtime.cpp !== undefined &&
-      runtime.cpp !== (descriptor.os === 'android' ? 'c++_shared' : 'libstdc++')
-    )
+    if (runtime.cpp !== undefined && runtime.cpp !== cppRuntime(target))
       throw new Error('Plugin C++ runtime does not match this target.');
     if (
       descriptor.os === 'android' &&
@@ -260,6 +282,38 @@ const readArtifact = async <
         kind === 'service' ? 'muon_get_service_factory' : 'muon_init_plugin';
       if (plugin && !info.exports.includes(entryPoint))
         throw new Error(`${file.path} must export ${entryPoint}.`);
+      if (
+        plugin &&
+        kind === 'plugin' &&
+        info.functions &&
+        JSON.stringify(info.functions) !== JSON.stringify(raw.functions)
+      )
+        throw new Error('Plugin functions do not match the Mach-O catalog.');
+      if (descriptor.os === 'ios') {
+        const name = basename(absolute);
+        const member = dirname(dirname(absolute));
+        const bundle = dirname(member);
+        if (
+          basename(dirname(absolute)) !== name + '.framework' ||
+          !bundle.endsWith('.xcframework') ||
+          !matchesMember(basename(member), target) ||
+          !Array.isArray(file.bundleFiles) ||
+          file.bundleFiles.length !== 2
+        )
+          throw new Error('Invalid iOS XCFramework member: ' + file.path);
+        for (const [index, parent] of [bundle, dirname(absolute)].entries()) {
+          const meta = record(file.bundleFiles[index]);
+          if (typeof meta.path !== 'string')
+            throw new Error('Missing iOS Info.plist.');
+          const source = await packagePath(directory, meta.path);
+          if (
+            source !== join(parent, 'Info.plist') ||
+            digest(await readFile(source)) !== meta.sha256
+          )
+            throw new Error('iOS framework metadata SHA-256 mismatch.');
+        }
+      } else if (file.bundleFiles !== undefined)
+        throw new Error('Unexpected framework metadata.');
       if (file.androidSoname !== undefined) {
         if (
           file.androidSoname !== 'absent' ||
@@ -272,6 +326,7 @@ const readArtifact = async <
             `${file.path} has an invalid Android SONAME declaration.`
           );
       } else if (
+        !isApplePluginTarget(target) &&
         descriptor.os !== 'windows' &&
         info.soname !== basename(absolute)
       )
@@ -330,7 +385,7 @@ const readArtifact = async <
 /** Inputs for one target produced by any build system. */
 export interface PackagePluginTargetInput {
   /** Minimum API used to compile this Android target; defaults to the shared runtime floor. */ readonly androidApi?: number;
-  /** Final library path. */ readonly library: string;
+  /** Final library path, or a dynamic XCFramework directory for iOS. */ readonly library: string;
   /** Final ordinary runtime dependency paths. */ readonly dependencies?: readonly string[];
   /** Packaged basenames of externally built Android dependencies lacking DT_SONAME. */ readonly androidDependenciesWithoutSoname?: readonly string[];
   /** Import/static libraries for native consumers. */ readonly linkLibraries?: readonly string[];
@@ -424,6 +479,40 @@ const packageArtifact = async (
       const target = key as MuonPluginTarget;
       const descriptor = getPluginTarget(target);
       const native = `native/${target}`;
+      const copyLibrary = async (path: string): Promise<PluginArtifactFile> => {
+        if (descriptor.os !== 'ios') return await copy(path, native);
+        if (!path.endsWith('.xcframework'))
+          throw new Error('iOS libraries must be dynamic XCFrameworks.');
+        const members = (await readdir(path)).filter((id) =>
+          matchesMember(id, target)
+        );
+        if (members.length !== 1)
+          throw new Error('Expected a single XCFramework member for ' + target);
+        const member = members[0]!;
+        const frameworks = (await readdir(join(path, member))).filter((name) =>
+          /^[\w+-]+\.framework$/.test(name)
+        );
+        if (frameworks.length !== 1)
+          throw new Error('Expected one dynamic framework in ' + member);
+        const framework = join(member, frameworks[0]!);
+        const root = join('native', 'apple', basename(path));
+        const copyMember = async (
+          relativeFile: string
+        ): Promise<PluginArtifactFile> =>
+          await copy(
+            await packagePath(path, relativeFile.split(sep).join('/')),
+            join(root, dirname(relativeFile))
+          );
+        return {
+          ...(await copyMember(
+            join(framework, basename(framework, '.framework'))
+          )),
+          bundleFiles: [
+            await copyMember('Info.plist'),
+            await copyMember(join(framework, 'Info.plist')),
+          ],
+        };
+      };
       const dependencies: PluginArtifactFile[] = [];
       const linkLibraries: PluginArtifactFile[] = [];
       if (
@@ -452,7 +541,7 @@ const packageArtifact = async (
           'Android dependencies without a SONAME must name distinct packaged dependency files.'
         );
       for (const path of input.dependencies ?? []) {
-        const file = await copy(path, native);
+        const file = await copyLibrary(path);
         dependencies.push(
           absent.has(basename(path))
             ? { ...file, androidSoname: 'absent' }
@@ -463,7 +552,7 @@ const packageArtifact = async (
         linkLibraries.push(await copy(path, `${native}/link`));
       const cardio = input.cardio ?? input.language !== 'c';
       targets[target] = {
-        library: await copy(input.library, native),
+        library: await copyLibrary(input.library),
         dependencies,
         linkLibraries,
         runtime: {
@@ -476,7 +565,7 @@ const packageArtifact = async (
           ...(input.language === 'c'
             ? {}
             : {
-                cpp: descriptor.os === 'android' ? 'c++_shared' : 'libstdc++',
+                cpp: cppRuntime(target),
               }),
           ...(descriptor.os === 'android'
             ? {

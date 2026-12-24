@@ -19,7 +19,7 @@ import {
 import {
   getPluginTarget,
   muonPluginAndroidApi,
-  muonPluginTargets,
+  muonPluginRuntimeTargets,
   type MuonPluginTarget,
 } from './targets.js';
 
@@ -153,7 +153,7 @@ const createProject = async (
     ...(kind === 'service'
       ? { kind: 'service' as const }
       : { functions: [`muon.${options.name}.increment`] }),
-    targets: muonPluginTargets,
+    targets: muonPluginRuntimeTargets,
     sources: [sourceFile],
     build: { system: build },
     ...(kind === 'plugin' ? { types: ['index.d.ts'] } : {}),
@@ -227,6 +227,11 @@ const buildArtifact = async (
   const system = config.build?.system ?? 'make';
   if (!['make', 'cmake', 'custom'].includes(system))
     throw new Error(`Unsupported plugin build system: ${system}`);
+  const target = getPluginTarget(options.target);
+  if (target.os === 'ios' && system !== 'custom')
+    throw new Error(
+      'iOS source builds require a custom build that produces a dynamic XCFramework.'
+    );
   const workingDirectory = resolve(source, config.build?.directory ?? '.');
   const androidApi =
     config.androidApi === undefined ? muonPluginAndroidApi : config.androidApi;
@@ -245,13 +250,14 @@ const buildArtifact = async (
     ),
   });
   if (!report.ready) throw new Error(formatPluginToolchainReport(report));
-  const target = getPluginTarget(options.target);
   const outputDirectory = resolve(
     options.outputDirectory ?? join(source, '.muon-plugin')
   );
   const build = join(outputDirectory, '.build', options.target);
   const filename =
-    (target.os === 'android' ? 'lib' : '') + config.name + target.extension;
+    target.os === 'ios'
+      ? config.name + '.xcframework'
+      : (target.os === 'android' ? 'lib' : '') + config.name + target.extension;
   const output = join(build, filename);
   const sdk = options.sdkDirectory ?? getSdkDirectory();
   await mkdir(build, { recursive: true });
@@ -390,9 +396,12 @@ const buildArtifact = async (
       );
     for (const [key, entry] of Object.entries(artifact.targets)) {
       const metadata = artifact.manifest.targets[key as MuonPluginTarget]!;
+      // Repackage the original XCFramework, not an individual selected slice.
+      const input = (path: string) =>
+        key.startsWith('ios-') ? dirname(dirname(dirname(path))) : path;
       inputs[key as MuonPluginTarget] = {
-        library: entry.library,
-        dependencies: entry.dependencies,
+        library: input(entry.library),
+        dependencies: entry.dependencies.map(input),
         androidDependenciesWithoutSoname: metadata.dependencies
           .filter((file) => file.androidSoname === 'absent')
           .map((file) => basename(file.path)),

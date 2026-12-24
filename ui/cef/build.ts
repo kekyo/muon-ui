@@ -143,8 +143,13 @@ export const buildDesktopMuonApp = async (
   const root = resolve(options.root ?? process.cwd());
   const packageDirectory = resolvePackageDirectory(options.packageDirectory);
   const targets = resolveBuildTargets(options).map((target) => {
-    if (target === "android")
-      throw new Error("Android is not a desktop target.");
+    if (
+      target === "android" ||
+      target === "ios" ||
+      target === "macos-arm64" ||
+      target === "macos-amd64"
+    )
+      throw new Error(`${target} is not a Linux or Windows target.`);
     return target;
   });
   const outputRoot = resolve(root, options.outputRoot ?? ".");

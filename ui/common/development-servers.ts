@@ -17,6 +17,7 @@ import type { MuonVitePluginOptions } from "./vite.ts";
 export const startAndroidCompanion = (
   parent: ViteDevServer,
   createPlugin: (options: MuonVitePluginOptions) => Plugin,
+  target: "android" | "ios" = "android",
 ) => {
   const { config, httpServer } = parent;
   const port = (config.server.port || 5173) + 1;
@@ -54,9 +55,7 @@ export const startAndroidCompanion = (
         const options = getMuonVitePluginOptions(plugin);
         if (options) {
           const { targets: _targets, ...dev } = options.dev ?? {};
-          plugins.push(
-            createPlugin({ ...options, dev: { ...dev, target: "android" } }),
-          );
+          plugins.push(createPlugin({ ...options, dev: { ...dev, target } }));
         } else plugins.push(plugin);
       }
     };
@@ -67,7 +66,7 @@ export const startAndroidCompanion = (
       ...source,
       configFile: false,
       root: config.root,
-      cacheDir: config.cacheDir + "-muon-android",
+      cacheDir: config.cacheDir + "-muon-" + target,
       plugins,
       server: {
         ...source.server,
@@ -86,7 +85,9 @@ export const startAndroidCompanion = (
     });
     if (!closed) {
       await child.listen();
-      config.logger.info("muon Android Vite: " + child.resolvedUrls?.local[0]);
+      config.logger.info(
+        "muon " + target + " Vite: " + child.resolvedUrls?.local[0],
+      );
     }
   };
   httpServer?.once("listening", async () => {
@@ -95,7 +96,8 @@ export const startAndroidCompanion = (
       pending = start();
       await pending;
     } catch (error) {
-      if (!closed) config.logger.error("muon Android Vite: " + String(error));
+      if (!closed)
+        config.logger.error("muon " + target + " Vite: " + String(error));
       await child?.close();
     }
   });

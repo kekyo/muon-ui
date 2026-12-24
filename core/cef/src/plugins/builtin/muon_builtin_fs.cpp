@@ -10,7 +10,11 @@
 #include "muon_cardio_post.h"
 #include "log/muon_close_debug_log.h"
 #include "plugins/builtin/muon_builtin_completion.h"
+#if defined(__APPLE__)
+#include "plugins/builtin/muon_builtin_fs_posix.h"
+#else
 #include "plugins/builtin/muon_builtin_fs_gio_read_source.h"
+#endif
 #include "plugins/builtin/muon_builtin_fs_helpers.h"
 #include "plugins/builtin/muon_builtin_fs_watch_registry.h"
 #include "plugins/muon_traffic_cardio_operation.h"
@@ -48,7 +52,7 @@
 #include <windows.h>
 #include <winioctl.h>
 #include "muon_windows_path.h"
-#else
+#elif defined(__linux__)
 #include <gio/gio.h>
 #include <sys/stat.h>
 #endif
@@ -1204,6 +1208,10 @@ static cardio::promise<void> WriteTextAsync(
       context, std::move(path), source, MuonFsWriteOptions{}, cancellation);
   co_await write_promise;
 }
+
+#elif defined(__APPLE__)
+
+#include "plugins/builtin/muon_builtin_fs_macos.inc"
 
 #else
 
@@ -2494,7 +2502,7 @@ static cardio::promise<std::string> WatchSnapshotAsync(
       });
 }
 
-#else
+#elif defined(__linux__)
 
 static cardio::promise<bool> ExistsAsync(MuonFsIoContext& context,
                                          std::string path,
@@ -2553,6 +2561,7 @@ static cardio::promise<void> EnsureDirectoryAsync(
       throw std::runtime_error("Path already exists");
     }
   }
+  co_return;
 }
 
 static cardio::promise<std::string> StatAsync(
@@ -3176,15 +3185,7 @@ class MuonBuiltinFsRuntime final {
                                   args_tuple = std::move(args_tuple)]() mutable {
         AppendMuonFsDiagnosticLog(operation_id, "complete_dispatch");
         if (completions_enabled->load()) {
-          std::apply(
-              [&complete_copy](auto&&... values) {
-                if constexpr (sizeof...(values) == 0) {
-                  complete_copy();
-                } else {
-                  complete_copy(std::forward<decltype(values)>(values)...);
-                }
-              },
-              std::move(args_tuple));
+          std::apply(complete_copy, std::move(args_tuple));
         }
         cancel_function_ref->Release();
       };

@@ -1885,6 +1885,11 @@ bool MuonClient::HasPendingFsDialogCallForBrowser(int browser_id) const {
 
 void MuonClient::RequestMessageLoopQuit(bool post_task) {
   CEF_REQUIRE_UI_THREAD();
+#if defined(__APPLE__)
+  // A plugin may finish stopping inside a CFRunLoop source. Return from that
+  // callback before asking CEF to unwind its own application message loop.
+  post_task = true;
+#endif
   {
     std::ostringstream log;
     log << "MuonClient RequestMessageLoopQuit enter this="

@@ -21,6 +21,11 @@
 #include <thread>
 #include <vector>
 
+#if defined(MUON_LINKED_TEST_PLUGIN)
+extern "C" const muon_plugin_metadata* muon_init_plugin(
+    const muon_plugin_init_context*);
+#endif
+
 static bool Expect(bool condition, const std::string& message) {
   if (!condition) {
     std::cerr << message << "\n";
@@ -347,6 +352,20 @@ static bool RunPortablePluginRuntimeTest() {
 
   MuonPluginRuntimeLoadEntry plugin;
   plugin.plugin = "muon_test_plugin_alpha";
+#if defined(MUON_LINKED_TEST_PLUGIN)
+  // The portable driver links the fixture with the app, including on iOS.
+  plugin.has_library_locator = true;
+  plugin.library_locator = "alpha";
+  services.open_library = [](const std::string& location, std::string*) {
+    static int handle;
+    return location == "alpha" ? &handle : nullptr;
+  };
+  services.find_symbol = [](void*, const char* name) {
+    return std::string(name) == "muon_init_plugin"
+               ? reinterpret_cast<void*>(&muon_init_plugin) : nullptr;
+  };
+  services.close_library = [](void*) {};
+#endif
   plugin.plugin_policy = policy;
   plugin.config.push_back({"alpha.config", "portable"});
   plugin.has_expected_function_paths = true;

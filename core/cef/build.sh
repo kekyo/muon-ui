@@ -166,8 +166,9 @@ resolve_cef_api_version() {
 
 resolve_cef_api_hash() {
   local api_version="$1"
-  sed -n "s/^#define CEF_API_HASH_${api_version} \"\\([^\"]*\\)\".*$/\\1/p" \
-    "${CEF_ROOT}/include/cef_api_versions.h" | head -n 1
+  cmake -DHEADER="${CEF_ROOT}/include/cef_api_versions.h" \
+    -DTARGET_NAME="${TARGET_NAME}" -DAPI_VERSION="${api_version}" \
+    -P "${SCRIPT_DIR}/cmake/cef_api_hash.cmake"
 }
 
 verify_windows_version_resource() {
@@ -346,7 +347,7 @@ bash "${SCRIPT_DIR}/build_wslay.sh"
 bash "${SCRIPT_DIR}/build_miniz.sh"
 MINIZ_ARGS=("-DMINIZ_SOURCE_DIR=${OUTPUT_ROOT}/.deps/src/miniz-${MINIZ_VERSION}")
 
-CEF_VERSION="147.0.14+g76d2442+chromium-147.0.7727.138"
+source "${SCRIPT_DIR}/cef_version.sh"
 CEF_DIST_SUFFIX="${CEF_ARCH}_minimal"
 CEF_PACKAGE="cef_binary_${CEF_VERSION}_${CEF_DIST_SUFFIX}.tar.bz2"
 CEF_CACHE_DIR="${OUTPUT_ROOT}/.cef"

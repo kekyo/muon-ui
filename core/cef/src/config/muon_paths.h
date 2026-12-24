@@ -23,3 +23,7 @@ bool GetMuonExecutablePath(std::filesystem::path* path);
  * executable path cannot be resolved.
  */
 std::filesystem::path GetMuonExecutableDirectory();
+
+/** Resolves the main bundle resources for the browser or a nested CEF helper. */
+auto GetMuonMacOSResourcesDirectory(const std::filesystem::path& executable_directory)
+    -> std::filesystem::path;

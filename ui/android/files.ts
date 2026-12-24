@@ -118,11 +118,37 @@ const previewLimit = 65536;
  * @returns File operations, streaming transfers and deferred cleanup for that device.
  */
 export const createAndroidFiles = (target: FileTarget) => {
-  const adb = createFileAdb(target);
+  return createFiles(createFileAdb(target), undefined);
+};
+
+/** The remote pane is rooted at the installed app's Documents directory. */
+export const createSimulatorFiles = (documents: string) =>
+  createFiles(undefined, documents);
+
+const createFiles = (
+  transport: ReturnType<typeof createFileAdb> | undefined,
+  documents: string | undefined,
+) => {
+  const adb: ReturnType<typeof createFileAdb> = (...args) => {
+    if (!transport) throw new Error("ADB is unavailable for Simulator.");
+    return transport(...args);
+  };
+  // The wire protocol uses "android" as the remote pane identifier.
+  const mapDirectory = async (side: FileSide, path: string) => {
+    await checkDirectory(side, path);
+    if (!documents || side === "local") return path;
+    const mapped = path === "/" ? documents : join(documents, path);
+    await checkDirectory("local", mapped);
+    return mapped;
+  };
+  const mapFile = async (side: FileSide, path: string) => {
+    const { directory, name } = await parent(side, path);
+    return join(await mapDirectory(side, directory), name);
+  };
   const pending = new Set<string>();
   const list = async (side: FileSide, path: string) => {
-    await checkDirectory(side, path);
-    if (side === "android")
+    path = await mapDirectory(side, path);
+    if (transport && side === "android")
       return parseDirectory(await adb(path, enumerate, []));
     const result: FileEntry[] = [];
     for (const name of await readdir(path)) {
@@ -140,16 +166,18 @@ export const createAndroidFiles = (target: FileTarget) => {
     name: string,
   ) => {
     checkName(name);
-    await checkDirectory(side, directory);
-    if (side === "local") await mkdir(join(directory, name));
+    directory = await mapDirectory(side, directory);
+    if (!transport || side === "local") await mkdir(join(directory, name));
     else await adb(directory, vacant + 'mkdir "./$1"', [name]);
   };
   const renameEntry = async (side: FileSide, path: string, next: string) => {
     const { directory, name } = await parent(side, path);
     checkName(next);
-    if (side === "android") await adb(directory, move, [name, next, "new"]);
+    if (transport && side === "android")
+      await adb(directory, move, [name, next, "new"]);
     else {
-      const destination = join(directory, next);
+      path = await mapFile(side, path);
+      const destination = join(dirname(path), next);
       if (await localExists(destination))
         throw new Error("Destination already exists.");
       await rename(path, destination);
@@ -157,15 +185,17 @@ export const createAndroidFiles = (target: FileTarget) => {
   };
   const remove = async (side: FileSide, path: string) => {
     const { directory, name } = await parent(side, path);
-    if (side === "local") await rm(path, { recursive: true });
+    if (!transport || side === "local")
+      await rm(await mapFile(side, path), { recursive: true });
     else await adb(directory, 'rm -rf "./$1"', [name]);
   };
   const preview = async (side: FileSide, path: string) => {
     const { directory, name } = await parent(side, path);
     let data: Buffer;
-    if (side === "android") {
+    if (transport && side === "android") {
       data = await adb(directory, regular + 'head -c 65537 "./$1"', [name]);
     } else {
+      path = await mapFile(side, path);
       if ((await localEntry(path)).kind !== "file")
         throw new Error("Expected a regular file.");
       const handle = await open(
@@ -210,6 +240,10 @@ export const createAndroidFiles = (target: FileTarget) => {
     signal: AbortSignal,
     update: (n: number) => void,
   ) => {
+    if (!transport) {
+      src = await mapFile(from, src);
+      dest = await mapFile(from === "local" ? "android" : "local", dest);
+    }
     const temp = ".muon-transfer-" + randomUUID();
     const dir = dirname(dest);
     const stage = join(dir, temp);
@@ -226,7 +260,37 @@ export const createAndroidFiles = (target: FileTarget) => {
       if (bytes !== entry.size)
         throw new Error("File size changed during transfer.");
     };
-    if (from === "local") {
+    if (!transport) {
+      const input = await open(
+        src,
+        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+      );
+      let created = false;
+      try {
+        const output = await open(stage, "wx", 0o600);
+        created = true;
+        try {
+          await pipeline(
+            input.createReadStream(),
+            meter,
+            output.createWriteStream(),
+            { signal },
+          );
+        } finally {
+          await output.close();
+        }
+        verify();
+        if (overwrite) await rename(stage, dest);
+        else {
+          await link(stage, dest);
+          await unlink(stage);
+        }
+        created = false;
+      } finally {
+        await input.close();
+        if (created) await rm(stage, { force: true });
+      }
+    } else if (from === "local") {
       await checkDirectory("local", dirname(src));
       try {
         await adb(dir, 'set -C; cat > "./$1"', [temp], async (input) => {

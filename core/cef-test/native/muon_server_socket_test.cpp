@@ -9,6 +9,7 @@
 #else
 #include <arpa/inet.h>
 #include <cerrno>
+#include <fcntl.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #endif
@@ -62,8 +63,15 @@ static cardio::promise<std::shared_ptr<TestClient>> Connect(uint16_t port, bool 
   Expect(WSAEventSelect(client->socket, client->event,
       FD_CONNECT | FD_READ | FD_WRITE | FD_CLOSE) == 0, "client event selection failed");
 #else
-  client->socket = ::socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+  client->socket = ::socket(AF_INET, SOCK_STREAM, 0);
   Expect(client->socket >= 0, "client socket failed");
+  Expect(fcntl(client->socket, F_SETFL, O_NONBLOCK) == 0 &&
+         fcntl(client->socket, F_SETFD, FD_CLOEXEC) == 0, "client flags failed");
+#if defined(SO_NOSIGPIPE)
+  const int enabled = 1;
+  Expect(setsockopt(client->socket, SOL_SOCKET, SO_NOSIGPIPE, &enabled,
+                    sizeof(enabled)) == 0, "client signal configuration failed");
+#endif
 #endif
   if (small_buffer) {
     const auto size = int{4096};
@@ -113,7 +121,7 @@ static cardio::promise<size_t> ReadClient(const std::shared_ptr<TestClient>& cli
 static cardio::promise<void> WriteClient(const std::shared_ptr<TestClient>& client,
                                        std::span<const uint8_t> buffer) {
   while (!buffer.empty()) {
-#if defined(_WIN32)
+#if defined(_WIN32) || !defined(MSG_NOSIGNAL)
     const auto flags = 0;
 #else
     const auto flags = MSG_NOSIGNAL;
@@ -346,6 +354,7 @@ static cardio::promise<void> RunTests(bool& passed, std::string selected) {
     try { std::rethrow_exception(failure); }
     catch (const std::exception& error) { std::cerr << test_case << ": " << error.what() << '\n'; }
   } else { passed = true; }
+  co_return;
 }
 
 int main(int argc, char** argv) {

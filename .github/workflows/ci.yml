@@ -13,6 +13,9 @@ permissions:
   contents: read
 
 jobs:
+  apple:
+    uses: ./.github/workflows/apple.yml
+
   platform-tests:
     name: Test ${{ matrix.suite }}
     runs-on: ubuntu-24.04
@@ -37,48 +40,8 @@ jobs:
           cache: npm
           node-version: 24
 
-      - name: Set up Java
+      - uses: ./.github/actions/setup-android
         if: matrix.suite == 'packages'
-        uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
-        with:
-          distribution: temurin
-          java-version: '25.0.3'
-          cache: gradle
-          cache-jdk: false
-          # Share downloaded dependencies and metadata, without Gradle's locks or build outputs.
-          cache-path: |-
-            ~/.gradle/caches/modules-2/files-*
-            ~/.gradle/caches/modules-2/metadata-*
-
-      - name: Configure Maven Central mirror
-        if: matrix.suite == 'packages'
-        run: install -Dm644 -t "$HOME/.gradle/init.d" .github/gradle/central-mirror.init.gradle
-
-      - name: Prepare Android manufacturer toolchain
-        if: matrix.suite == 'packages'
-        shell: bash
-        run: |
-          cli_root="${RUNNER_TEMP}/muon-android-cli"
-          mkdir -p "${cli_root}"
-          curl --fail --location --silent --show-error \
-            https://dl.google.com/android/repository/commandlinetools-linux-16111833_latest.zip \
-            -o "${cli_root}/tools.zip"
-          echo "0877a1d048fe4a24efe2eff536ca4223f7adeb58648bb81909d33c446918cfa8  ${cli_root}/tools.zip" | sha256sum --check
-          unzip -q "${cli_root}/tools.zip" -d "${cli_root}"
-          # android-emulator-runner prepends this SDK directory to PATH.
-          cli_latest="${ANDROID_HOME}/cmdline-tools/latest"
-          mkdir -p "${ANDROID_HOME}/cmdline-tools"
-          if [ -e "${cli_latest}" ] || [ -L "${cli_latest}" ]; then
-            mv "${cli_latest}" "${cli_root}/previous-cmdline-tools"
-          fi
-          mv "${cli_root}/cmdline-tools" "${cli_latest}"
-          echo "${cli_latest}/bin" >> "${GITHUB_PATH}"
-          # CI provisions the manufacturer's SDK explicitly. Consumer prepare only diagnoses it.
-          set +o pipefail
-          yes | "${cli_latest}/bin/android" --sdk="${ANDROID_HOME}" sdk install \
-            platforms/android-37.0 build-tools/36.0.0 platform-tools \
-            ndk/29.0.14206865 cmake/4.1.2
-          exit "${PIPESTATUS[1]}"
 
       - name: Install build dependencies
         run: |
@@ -235,6 +198,18 @@ jobs:
           bash build_package.sh --target dist --arch amd64 --jobs 2
           ccache --show-stats
 
+      - name: Stage Linux, Windows, Android and common JavaScript
+        if: matrix.suite == 'packages'
+        run: |
+          node --test core/apple/payload.test.mjs core/apple/ios/renderer.test.mjs
+          node core/apple/payload.mjs save ui/dist .run/apple ubuntu "$(node --version) / $(java --version | head -1)"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: matrix.suite == 'packages'
+        with:
+          name: native-ubuntu
+          path: .run/apple/ubuntu.*
+          if-no-files-found: error
+
       - name: Test staged consumer runtimes
         if: matrix.suite == 'packages'
         run: |
@@ -295,16 +270,105 @@ jobs:
             node sdk/scripts/test-target.mjs android-x86_64
             xvfb-run -a node sdk/scripts/test-consumer.mjs core/cef/dist-linux-amd64
 
+  assembled-archive:
+    needs: [platform-tests, apple]
+    # A failing desktop test must not hide results for an available package.
+    # The merge verifies all four artifacts. The final job still requires both suites.
+    if: "!cancelled() && needs.apple.result == 'success'"
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: native-*
+          path: .run/apple
+          merge-multiple: true
+      - name: Verify native inputs and pack once
+        run: |
+          node core/apple/payload.mjs merge ui/dist .run/apple
+          npm pack --workspace muon-ui --ignore-scripts --pack-destination .run/apple
+          cd .run/apple
+          sha256sum muon-ui-*.tgz > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: combined-muon-ui
+          path: |
+            .run/apple/muon-ui-*.tgz
+            .run/apple/SHA256SUMS
+          if-no-files-found: error
+
+  consumer:
+    needs: assembled-archive
+    if: "!cancelled() && needs.assembled-archive.result == 'success'"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, target: ubuntu }
+          - { runner: macos-26, target: macos-arm64 }
+          - { runner: macos-26-intel, target: macos-amd64 }
+          - { runner: macos-26, target: ios }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+
+      - uses: ./.github/actions/setup-android
+        if: matrix.target == 'ubuntu'
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: combined-muon-ui
+          path: .run/consumer
+      - name: Check the installed archive
+        run: (cd .run/consumer && shasum -a 256 -c SHA256SUMS)
+      - name: Build Linux, Windows and signed Android packages
+        if: matrix.target == 'ubuntu'
+        run: node core/apple/ubuntu-smoke.mjs .run/consumer/muon-ui-*.tgz
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: matrix.target != 'ubuntu'
+        with:
+          name: examples-${{ matrix.target }}
+          path: .run/examples
+      - name: Launch the consumer on Apple platforms
+        if: matrix.target != 'ubuntu'
+        run: |
+          if [[ "${{ matrix.target }}" == ios ]]; then
+            MUON_SIMULATOR=$(node core/apple/select-simulator.mjs)
+            export MUON_SIMULATOR
+            xcrun simctl bootstatus "$MUON_SIMULATOR" -b
+          fi
+          node core/apple/smoke.mjs "${{ matrix.target }}" .run/consumer/muon-ui-*.tgz .run/examples/*/*.tgz
+
   build-test:
     name: Build and test
-    needs: platform-tests
+    needs: [platform-tests, consumer]
     if: always()
     runs-on: ubuntu-24.04
     steps:
       - name: Check test results
         env:
           RESULT: ${{ needs.platform-tests.result }}
-        run: test "$RESULT" = success
+          CONSUMER: ${{ needs.consumer.result }}
+        run: test "$RESULT" = success && test "$CONSUMER" = success
 
   codeql:
     name: Analyze ${{ matrix.language }}

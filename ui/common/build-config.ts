@@ -14,7 +14,7 @@ import { parse } from "json5";
 
 import { getDefaultMuonPrepareTarget } from "../cef/prepare.js";
 import {
-  allMuonTargets,
+  selectHostTargets,
   normalizeMuonTarget,
   type MuonDesktopTarget,
 } from "./targets.js";
@@ -87,17 +87,7 @@ export const resolvePackageDirectory = (
 export const resolveBuildTargets = (
   options: MuonBuildOptions,
 ): MuonBuildTarget[] => {
-  if (options.allTargets !== true && options.targets?.length)
-    return [
-      ...new Set(
-        options.targets
-          .flatMap((target) => target.split(","))
-          .map(normalizeMuonBuildTarget),
-      ),
-    ];
-  return options.allTargets === false
-    ? [getDefaultMuonBuildTarget()]
-    : [...allMuonTargets, "android"];
+  return selectHostTargets(options.targets, options.allTargets);
 };
 
 /**

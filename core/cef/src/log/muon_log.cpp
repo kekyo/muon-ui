@@ -10,7 +10,9 @@
 #if defined(_WIN32)
 #include <windows.h>
 #else
+#if defined(__linux__)
 #include <gio/gio.h>
+#endif
 #include <syslog.h>
 #endif
 
@@ -41,7 +43,7 @@ struct MuonCefLogForwarderState {
   HANDLE change_handle = INVALID_HANDLE_VALUE;
   cardio::cancellation_source cancellation_source;
   std::unique_ptr<cardio::promise<void>> task;
-#else
+#elif defined(__linux__)
   GFileMonitor* monitor = nullptr;
   gulong monitor_handler = 0;
 #endif
@@ -271,7 +273,7 @@ static void FinishReadyMuonCefLogForwarderTask(
     forwarder->task.reset();
   }
 }
-#else
+#elif defined(__linux__)
 static void OnMuonCefLogFileChanged(GFileMonitor* monitor,
                                     GFile* file,
                                     GFile* other_file,
@@ -508,6 +510,8 @@ bool StartMuonCefLogForwarder(const std::filesystem::path& path,
   forwarder->task = std::make_unique<cardio::promise<void>>(
       RunMuonCefLogForwarder(
           forwarder.get(), forwarder->cancellation_source.get_cancellation()));
+#elif defined(__APPLE__)
+  DrainMuonCefForwardedLogLines(forwarder.get());
 #else
   auto* file = g_file_new_for_path(path.c_str());
   if (file == nullptr) {
@@ -553,6 +557,8 @@ void StopMuonCefLogForwarder() {
     return;
   }
   CloseMuonCefLogForwarderHandle(forwarder.get());
+#elif defined(__APPLE__)
+  DrainMuonCefForwardedLogLines(forwarder.get());
 #else
   if (forwarder->monitor != nullptr && forwarder->monitor_handler != 0) {
     g_signal_handler_disconnect(forwarder->monitor,

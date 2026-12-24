@@ -95,7 +95,10 @@ export const compileMuonQuickJsService = async (
   modules: readonly string[],
   options?: MuonServiceBuildOptions,
 ): Promise<Buffer> => {
-  const target = getDefaultMuonTarget(process.platform, process.arch);
+  const target =
+    process.platform === "darwin"
+      ? "macos-" + (process.arch === "arm64" ? "arm64" : "amd64")
+      : getDefaultMuonTarget(process.platform, process.arch);
   const compiler = join(
     resolvePackageDirectory(options?.packageDirectory),
     "native",

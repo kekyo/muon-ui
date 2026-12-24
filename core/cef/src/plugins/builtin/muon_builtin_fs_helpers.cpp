@@ -104,7 +104,7 @@ static std::string DecodeFileUriPath(std::string_view value) {
   return result;
 }
 
-#if !defined(_WIN32)
+#if defined(__linux__)
 bool LooksLikeUri(std::string_view value) {
   return value.find("://") != std::string_view::npos ||
          value.rfind("file:", 0) == 0;
@@ -515,7 +515,7 @@ std::string CreateStatusJson(const std::filesystem::path& path,
   return result;
 }
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__)
 std::string CreateDirentJson(const std::filesystem::path& path) {
   auto result = std::string("{\"name\":");
   AppendJsonString(&result, PathToUtf8String(path.filename()));

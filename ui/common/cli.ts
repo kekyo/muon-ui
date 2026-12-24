@@ -4,6 +4,8 @@
 // Under MIT.
 // https://github.com/kekyo/muon-ui
 
+import { prepareApple } from "../apple/build.ts";
+import { isAppleTarget, selectHostTargets } from "./targets.ts";
 import { prepareMuonAndroid } from "./build.js";
 import { Command } from "commander";
 import type { FileCommandOptions } from "../android/file-command.ts";
@@ -356,6 +358,8 @@ const runBuildCommand = async (
   if (targets.length > 0) {
     buildOptions.targets = targets;
   }
+  if (commandOptions.all && process.platform !== "darwin")
+    console.warn("Skipping macOS and iOS builds: macOS and Xcode required.");
   if (commandOptions.all === true) {
     buildOptions.allTargets = true;
   }
@@ -424,6 +428,8 @@ const runPackCommand = async (
     throw new Error("Specify either --all or --target, not both.");
   }
 
+  if (commandOptions.all && process.platform !== "darwin")
+    console.warn("Skipping DMG and IPA: macOS and Xcode required.");
   const packOptions: MuonPackOptions = {
     root: process.cwd(),
     environment: process.env,
@@ -525,6 +531,16 @@ const runPrepareCommand = async (
         ? JSON.stringify(result, null, 2)
         : result.sdkPath,
     );
+    return;
+  }
+  const apple =
+    commandOptions.target?.trim().toLowerCase() ??
+    (process.platform === "darwin"
+      ? selectHostTargets(undefined, false)[0]
+      : undefined);
+  if (apple && isAppleTarget(apple)) {
+    const prepared = await prepareApple(apple);
+    console.log(commandOptions.json ? JSON.stringify(prepared) : prepared.path);
     return;
   }
   const prepareOptions: MuonPrepareOptions = {
@@ -836,10 +852,12 @@ const createCliCommand = (): Command => {
 
   program
     .command("files")
-    .description(
-      "Browse and transfer files in an installed Android debug application",
+    .description("Browse Android application files or iOS Simulator Documents")
+    .requiredOption("--target <target>", "android or ios")
+    .option(
+      "--cdp-port <port>",
+      "enable local debugging of the Simulator Files window",
     )
-    .requiredOption("--target <target>", "android")
     .option(
       "--app-id <id>",
       "installed application ID (defaults to the development app)",
@@ -847,6 +865,12 @@ const createCliCommand = (): Command => {
     .option("--muon-avd <name>", "open this Android Virtual Device")
     .option("--muon-select-device", "choose a device or AVD again")
     .action(async (options: FileCommandOptions) => {
+      if (options.target === "ios") {
+        const { runSimulatorFiles } = await import("../apple/files.ts");
+        return await runSimulatorFiles(options);
+      }
+      if (options.cdpPort !== undefined)
+        throw new Error("--cdp-port requires --target ios");
       // Desktop packaging does not need the Android window or WebSocket server.
       const { runFilesCommand } = await import("../android/file-command.ts");
       await runFilesCommand(options);

@@ -287,6 +287,11 @@ static std::string CreateSettingsIni(const LauncherSettings& settings) {
 
 static bool WriteSettings(const LauncherSettings& settings,
                           std::string* error_message) {
+#if defined(__APPLE__)
+  (void)settings;
+  *error_message = "macOS bundles cannot be modified by the launcher";
+  return false;
+#else
   if (!ValidateSettings(settings, error_message)) {
     return false;
   }
@@ -323,6 +328,7 @@ static bool WriteSettings(const LauncherSettings& settings,
   }
   error_message->clear();
   return true;
+#endif
 }
 
 static uint64_t CurrentTimeSeconds() {

@@ -31,6 +31,7 @@ Usage: ./build_package.sh [--target dist|npm|all] [--arch amd64,armv7l,arm64] [-
 
 Builds the multi-platform native/runtime dist tree for the muon npm package.
 The npm target packs the already-built dist tree and verifies the tarball list.
+Set MUON_APPLE_PAYLOAD_DIR for dist or all to include verified macOS and iOS job artifacts.
 EOF
 }
 
@@ -468,6 +469,9 @@ build_dist() {
   stage_targets "${arches[@]}"
   validate_linux_artifacts "${arches[@]}"
   verify_full_runtime "${arches[@]}"
+  if [[ -n "${MUON_APPLE_PAYLOAD_DIR:-}" ]]; then
+    node core/apple/payload.mjs merge-apple ui/dist "${MUON_APPLE_PAYLOAD_DIR}"
+  fi
 }
 
 get_dry_run_files() {

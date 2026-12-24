@@ -24,7 +24,11 @@ function(muon_add_quickjs target source_root)
   # Debug. An unoptimized interpreter changes the cost of bounded JS turns
   # enough to reject valid maximum-size messages on supported devices.
   target_compile_options(${target} PRIVATE -fwrapv -O2)
-  target_include_directories(${target} SYSTEM PUBLIC "${source_root}")
+  # On case-insensitive volumes QuickJS's VERSION would shadow C++ <version>.
+  # Its C sources include their own private headers relative to each file.
+  set(public_headers "${CMAKE_CURRENT_BINARY_DIR}/${target}/include")
+  configure_file("${source_root}/quickjs.h" "${public_headers}/quickjs.h" COPYONLY)
+  target_include_directories(${target} SYSTEM PUBLIC "${public_headers}")
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set_property(SOURCE "${source_root}/quickjs.c" APPEND PROPERTY COMPILE_OPTIONS
       -include "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../src/quickjs/muon_quickjs_glibc.h")

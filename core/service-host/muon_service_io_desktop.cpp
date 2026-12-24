@@ -23,7 +23,13 @@ MuonServiceIoSettings CreateDesktopMuonServiceIo(yyjson_val* policy) {
     if (!encoded) throw std::bad_alloc();
     settings.policy = encoded.get();
   }
+#if defined(MUON_SERVICE_MACOS)
+  settings.http = [](const MuonServiceHttpHop&, MuonServiceIoCancellation&) -> MuonServiceHttpResult {
+    throw std::runtime_error("Service HTTP is unavailable on macOS");
+  };
+#else
   settings.http = RunDesktopMuonServiceHttp;
+#endif
   settings.server = CreateMuonServiceListeners;
   settings.submit = [](std::function<void()> work, std::function<void(std::string)> completed) {
     cardio::fire_and_forget(FileWork(std::move(work), std::move(completed)));

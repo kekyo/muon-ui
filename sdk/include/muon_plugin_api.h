@@ -11,6 +11,21 @@
 /** Plugin ABI revision used by SDK artifact manifests. */
 #define MUON_PLUGIN_ABI_VERSION 1
 
+/**
+ * Records the public function names in an Apple plugin's read-only segment.
+ * @param names Newline-separated UTF-8 function names in manifest order.
+ * @remarks Declare once at file scope. The SDK checks these names without
+ * loading the library. The host still enforces its own runtime permissions.
+ */
+#if defined(__APPLE__)
+#define MUON_PLUGIN_CATALOG(names) \
+  __attribute__((used, section("__TEXT,__muon_api"))) \
+  static const char muon_plugin_catalog[] = names
+#else
+/* Keep the declaration valid in strict C99 without emitting catalog data. */
+#define MUON_PLUGIN_CATALOG(names) enum { muon_plugin_catalog_size = sizeof(names) }
+#endif
+
 /** Export a plugin entry point with its unmangled C name. */
 #if defined(_WIN32)
 #define MUON_PLUGIN_EXPORT __declspec(dllexport)

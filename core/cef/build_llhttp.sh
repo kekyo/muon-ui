@@ -23,9 +23,9 @@ LOCK_HELD=1
 if [[ -f "${SOURCE_DIR}/.extracted" && -f "${SOURCE_DIR}/include/llhttp.h" &&
       -f "${SOURCE_DIR}/src/llhttp.c" && -f "${SOURCE_DIR}/src/api.c" &&
       -f "${SOURCE_DIR}/src/http.c" ]]; then exit 0; fi
-if [[ ! -f "${ARCHIVE}" ]] || ! echo "${LLHTTP_SHA256}  ${ARCHIVE}" | sha256sum --check --status; then
+if [[ ! -f "${ARCHIVE}" ]] || [[ "$(sha256sum "$ARCHIVE" | awk '{print $1}')" != "${LLHTTP_SHA256}" ]]; then
   curl -fL "https://github.com/nodejs/llhttp/archive/refs/tags/release/v${LLHTTP_VERSION}.tar.gz" -o "${TMP_ARCHIVE}"
-  echo "${LLHTTP_SHA256}  ${TMP_ARCHIVE}" | sha256sum --check --status
+  [[ "$(sha256sum "$TMP_ARCHIVE" | awk '{print $1}')" == "${LLHTTP_SHA256}" ]] || { echo "SHA-256 verification failed" >&2; exit 1; }
   mv "${TMP_ARCHIVE}" "${ARCHIVE}"
 fi
 mkdir -p "${TMP_SOURCE_DIR}"

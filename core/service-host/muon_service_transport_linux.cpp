@@ -53,7 +53,12 @@ static cardio::promise<void> Write(std::shared_ptr<MuonServiceSocket> socket, st
   size_t offset = 0;
   while (offset < frame.size()) {
     if (socket->closed) throw cardio::canceled_exception();
-    const auto count = send(socket->fd, frame.data() + offset, frame.size() - offset, MSG_NOSIGNAL);
+#if defined(MSG_NOSIGNAL)
+    constexpr int flags = MSG_NOSIGNAL;
+#else
+    constexpr int flags = 0;
+#endif
+    const auto count = send(socket->fd, frame.data() + offset, frame.size() - offset, flags);
     if (count < 0 && errno == EINTR) continue;
     if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
       co_await cardio::from_fd(socket->fd, cardio::fd_event::write, cancellation);
@@ -86,7 +91,17 @@ cardio::promise<MuonServiceTransport> ConnectMuonServiceTransport(
   address.sun_family = AF_UNIX;
   std::memcpy(address.sun_path, endpoint.c_str(), endpoint.size() + 1);
   auto socket = std::make_shared<MuonServiceSocket>();
+#if defined(__APPLE__)
+  address.sun_len = sizeof(address);
+  socket->fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+  const int enabled = 1;
+  Check(socket->fd >= 0 && fcntl(socket->fd, F_SETFD, FD_CLOEXEC) == 0 &&
+        fcntl(socket->fd, F_SETFL, O_NONBLOCK) == 0 &&
+        setsockopt(socket->fd, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled)) == 0,
+        "configure service socket");
+#else
   socket->fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+#endif
   Check(socket->fd >= 0, "create service socket");
   auto registration = cancellation.on_cancellation_requested([weak = std::weak_ptr(socket)] {
     if (auto socket = weak.lock()) Close(socket);
@@ -100,10 +115,17 @@ cardio::promise<MuonServiceTransport> ConnectMuonServiceTransport(
     Check(getsockopt(socket->fd, SOL_SOCKET, SO_ERROR, &result, &size) == 0, "read socket error");
     if (result) throw std::system_error(result, std::generic_category(), "connect service socket");
   }
+#if defined(__APPLE__)
+  uid_t uid = 0;
+  gid_t gid = 0;
+  Check(getpeereid(socket->fd, &uid, &gid) == 0, "authenticate service socket");
+  if (uid != geteuid())
+#else
   ucred peer{};
   socklen_t size = sizeof(peer);
   Check(getsockopt(socket->fd, SOL_SOCKET, SO_PEERCRED, &peer, &size) == 0, "authenticate service socket");
   if (size != sizeof(peer) || peer.uid != geteuid())
+#endif
     throw std::runtime_error("Service host belongs to another user");
   std::string greeting;
   while (greeting.find('\n') == std::string::npos && greeting.size() < 128) {

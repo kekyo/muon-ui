@@ -1,0 +1,45 @@
+name: Set up Android
+description: Install the JDK and the Android SDK used to build muon applications
+runs:
+  using: composite
+  steps:
+    - name: Set up Java
+      uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+      with:
+        distribution: temurin
+        java-version: '25.0.3'
+        cache: gradle
+        cache-jdk: false
+        # Share downloaded dependencies and metadata, without Gradle's locks or build outputs.
+        cache-path: |-
+          ~/.gradle/caches/modules-2/files-*
+          ~/.gradle/caches/modules-2/metadata-*
+
+    - name: Configure Maven Central mirror
+      shell: bash
+      run: install -Dm644 -t "$HOME/.gradle/init.d" .github/gradle/central-mirror.init.gradle
+
+    - name: Prepare Android manufacturer toolchain
+      shell: bash
+      run: |
+        cli_root="${RUNNER_TEMP}/muon-android-cli"
+        mkdir -p "${cli_root}"
+        curl --fail --location --silent --show-error \
+          https://dl.google.com/android/repository/commandlinetools-linux-16111833_latest.zip \
+          -o "${cli_root}/tools.zip"
+        echo "0877a1d048fe4a24efe2eff536ca4223f7adeb58648bb81909d33c446918cfa8  ${cli_root}/tools.zip" | sha256sum --check
+        unzip -q "${cli_root}/tools.zip" -d "${cli_root}"
+        # android-emulator-runner prepends this SDK directory to PATH.
+        cli_latest="${ANDROID_HOME}/cmdline-tools/latest"
+        mkdir -p "${ANDROID_HOME}/cmdline-tools"
+        if [ -e "${cli_latest}" ] || [ -L "${cli_latest}" ]; then
+          mv "${cli_latest}" "${cli_root}/previous-cmdline-tools"
+        fi
+        mv "${cli_root}/cmdline-tools" "${cli_latest}"
+        echo "${cli_latest}/bin" >> "${GITHUB_PATH}"
+        # CI provisions the manufacturer's SDK explicitly. Consumer prepare only diagnoses it.
+        set +o pipefail
+        yes | "${cli_latest}/bin/android" --sdk="${ANDROID_HOME}" sdk install \
+          platforms/android-37.0 build-tools/36.0.0 platform-tools \
+          ndk/29.0.14206865 cmake/4.1.2
+        exit "${PIPESTATUS[1]}"

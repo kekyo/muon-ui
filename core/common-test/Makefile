@@ -21,6 +21,13 @@ TESTS := $(OUT)/service-files $(OUT)/rpc $(OUT)/rpc-portable $(OUT)/function-lif
 QUICKJS_VERSION := $(shell node -p "require('../common/quickjs-source.json').version")
 CPPFLAGS += -DMUON_QUICKJS_VERSION='"$(QUICKJS_VERSION)"'
 QUICKJS_SOURCE_DIR := $(COMMON)/.deps/quickjs/quickjs-$(QUICKJS_VERSION)
+QUICKJS_INCLUDE_DIR ?= $(QUICKJS_SOURCE_DIR)
+# QuickJS's JS_UNDEFINED and JS_EXCEPTION expand to C99 compound literals.
+# Clang diagnoses these at the C++ call site even with a system include.
+ifneq ($(findstring clang,$(shell $(CXX) --version)),)
+$(OUT)/quickjs-engine $(OUT)/quickjs-service $(OUT)/quickjs-service-sdk \
+  $(OUT)/service-plugin-pool: private CXXFLAGS += -Wno-c99-extensions
+endif
 QUICKJS_OBJECTS := $(addprefix $(OUT)/quickjs/,quickjs.o dtoa.o libregexp.o libunicode.o cutils.o)
 QUICKJS_GLIBC_HEADER := $(COMMON)/src/quickjs/muon_quickjs_glibc.h
 TESTS += $(OUT)/quickjs-engine $(OUT)/quickjs-service $(OUT)/quickjs-service-sdk
@@ -43,7 +50,7 @@ $(OUT)/service-native-plugin-fixture.so: muon_service_native_plugin_fixture.c ..
 	$(CC) $(CPPFLAGS) $(CFLAGS) -fPIC -shared $< -o $@
 
 $(OUT)/service-plugin-pool: muon_service_plugin_pool_test.cpp $(COMMON)/src/services/muon_service_plugin_pool.cpp $(COMMON)/src/services/muon_quickjs_plugin_bindings.cpp $(COMMON)/src/services/muon_quickjs_service_plugins.cpp $(COMMON)/src/services/muon_quickjs_service_host.cpp $(COMMON)/src/quickjs/muon_quickjs_engine.cpp $(COMMON)/src/quickjs/muon_quickjs_module.cpp $(PLUGIN_RUNTIME_SOURCES) $(RPC_SOURCES) $(SERVICE_VALUES) $(OUT)/sha2.o $(OUT)/yyjson.o $(QUICKJS_OBJECTS) $(OUT)/service-native-plugin-fixture.so | $(OUT)
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(PLUGIN_DRIVER_FLAGS) -DMUON_PLUGIN_FIXTURE_PATH='"$(abspath $(OUT)/service-native-plugin-fixture.so)"' -isystem $(QUICKJS_SOURCE_DIR) $(filter %.cpp %.o,$^) $(shell pkg-config --libs libffi) -ldl -o $@
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(PLUGIN_DRIVER_FLAGS) -DMUON_PLUGIN_FIXTURE_PATH='"$(abspath $(OUT)/service-native-plugin-fixture.so)"' -isystem $(QUICKJS_INCLUDE_DIR) $(filter %.cpp %.o,$^) $(shell pkg-config --libs libffi) -ldl -o $@
 
 .PHONY: all test clean service-driver quickjs-source cppcheck
 all: $(TESTS)
@@ -71,10 +78,10 @@ $(QUICKJS_OBJECTS): $(OUT)/quickjs/%.o: $(COMMON)/quickjs-source.json $(COMMON)/
 	$(CC) -std=gnu11 -O2 -fwrapv -D_GNU_SOURCE -DCONFIG_VERSION='"$(QUICKJS_VERSION)"' $(QUICKJS_CPPFLAGS) -c $(QUICKJS_SOURCE_DIR)/$*.c -o $@
 
 $(OUT)/quickjs-engine: muon_quickjs_engine_test.cpp $(COMMON)/src/quickjs/muon_quickjs_engine.cpp $(COMMON)/src/quickjs/muon_quickjs_engine.h $(COMMON)/src/quickjs/muon_quickjs_module.cpp $(COMMON)/src/quickjs/muon_quickjs_module.h $(QUICKJS_OBJECTS)
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -isystem $(QUICKJS_SOURCE_DIR) $(filter %.cpp %.o,$^) -lm -o $@
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -isystem $(QUICKJS_INCLUDE_DIR) $(filter %.cpp %.o,$^) -lm -o $@
 
 $(OUT)/muon-quickjs-compiler: ../../builder/src/muon_quickjs_compiler.c $(COMMON)/src/quickjs/muon_quickjs_bytecode.h $(QUICKJS_OBJECTS)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -isystem $(QUICKJS_SOURCE_DIR) $< $(QUICKJS_OBJECTS) -lm -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -isystem $(QUICKJS_INCLUDE_DIR) $< $(QUICKJS_OBJECTS) -lm -o $@
 
 $(OUT)/quickjs-bytecode.qbc: quickjs-bytecode.mjs $(OUT)/muon-quickjs-compiler
 	$(OUT)/muon-quickjs-compiler fixture.mjs muon:fixture < $< > $@
@@ -84,13 +91,13 @@ $(OUT)/quickjs-error.qbc: $(OUT)/muon-quickjs-compiler
 
 $(OUT)/quickjs-service: private CPPFLAGS += -DMUON_TEST_DIR='"$(abspath $(OUT))"' -DMUON_SOURCE_DIR='"$(CURDIR)"'
 $(OUT)/quickjs-service: muon_quickjs_service_host_test.cpp $(COMMON)/src/services/muon_quickjs_service_host.cpp $(COMMON)/src/services/muon_quickjs_service_host.h $(COMMON)/src/quickjs/muon_quickjs_engine.cpp $(COMMON)/src/quickjs/muon_quickjs_engine.h $(SERVICE_VALUES) $(SERVICE_HEADERS) $(OUT)/yyjson.o $(QUICKJS_OBJECTS) $(OUT)/quickjs-bytecode.qbc $(OUT)/quickjs-error.qbc
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -isystem $(QUICKJS_SOURCE_DIR) $(filter %.cpp %.o,$^) -lm -o $@
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -isystem $(QUICKJS_INCLUDE_DIR) $(filter %.cpp %.o,$^) -lm -o $@
 
 $(OUT)/quickjs-service-fixture.h: ../../sdk/scripts/build-service-runtime-fixture.mjs $(wildcard ../../sdk/src/service*.ts) ../../sdk/test/fixtures/quickjs-service.ts | $(OUT)
 	node ../../sdk/scripts/build-service-runtime-fixture.mjs $(OUT)/quickjs-service-fixture.js $@
 
 $(OUT)/quickjs-service-sdk: muon_quickjs_service_sdk_test.cpp $(OUT)/quickjs-service-fixture.h $(COMMON)/src/services/muon_quickjs_service_host.cpp $(COMMON)/src/services/muon_quickjs_service_host.h $(COMMON)/src/quickjs/muon_quickjs_engine.cpp $(COMMON)/src/quickjs/muon_quickjs_engine.h $(SERVICE_VALUES) $(SERVICE_HEADERS) $(OUT)/yyjson.o $(QUICKJS_OBJECTS)
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -I$(OUT) -isystem $(QUICKJS_SOURCE_DIR) $(filter %.cpp %.o,$^) -lm -o $@
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -I$(OUT) -isystem $(QUICKJS_INCLUDE_DIR) $(filter %.cpp %.o,$^) -lm -o $@
 
 $(OUT)/rpc: muon_rpc_test.cpp $(RPC_SOURCES) $(COMMON)/src/plugins/muon_plugin_metadata.cpp | $(OUT)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $^ -o $@

@@ -28,7 +28,15 @@
 #include <unistd.h>
 #endif
 
-static std::shared_ptr<MuonServiceSession> session;
+#if defined(__APPLE__)
+#include "log/muon_log.h"
+#include "plugins/builtin/muon_macos_service_session.h"
+using BuiltinServiceSession = MuonMacServiceSession;
+#else
+using BuiltinServiceSession = MuonServiceSession;
+#endif
+
+static std::shared_ptr<BuiltinServiceSession> session;
 static bool shutdown_requested = false;
 
 struct UiOnlyLogin {
@@ -39,6 +47,7 @@ struct UiOnlyLogin {
 };
 static std::shared_ptr<UiOnlyLogin> ui_only;
 
+#if !defined(__APPLE__)
 static cardio::promise<bool> UiOnlyPreference(std::shared_ptr<UiOnlyLogin> state,
     std::optional<bool> enabled) {
   auto lock = std::move(co_await state->access.lock());
@@ -64,20 +73,41 @@ static cardio::promise<bool> UiOnlyPreference(std::shared_ptr<UiOnlyLogin> state
   co_return policy->UiEnabled();
 }
 
-static cardio::promise<void> Start(std::shared_ptr<MuonServiceSession> state, std::shared_ptr<UiOnlyLogin> local) {
+#endif
+
+static cardio::promise<void> Start(std::shared_ptr<BuiltinServiceSession> state, std::shared_ptr<UiOnlyLogin> local) {
   try {
-    if (state) co_await state->Start();
+    if (state) {
+#if defined(__APPLE__)
+      LogMuonMessage(kMuonLogSourceMuon, kMuonLogLevelInfo, "Starting service monitor");
+#endif
+      co_await state->Start();
+#if defined(__APPLE__)
+      LogMuonMessage(kMuonLogSourceMuon, kMuonLogLevelInfo, "Service monitor connected");
+#endif
+    }
+#if !defined(__APPLE__)
     else co_await UiOnlyPreference(local, std::nullopt);
+#else
+    (void)local;
+#endif
   }
   catch (const std::exception& error) { std::fprintf(stderr, "muon services startup: %s\n", error.what()); }
 }
 
-static cardio::promise<void> Invoke(std::shared_ptr<MuonServiceSession> state,
+static cardio::promise<void> Invoke(std::shared_ptr<BuiltinServiceSession> state,
     muon_completion_func completion, std::string operation, std::string json, std::string owner) {
   try {
     if (!state) throw std::runtime_error("service is not configured");
-    muon_internal::CompleteMuonString(completion,
-        co_await state->Call(std::move(owner), std::move(operation), std::move(json)));
+#if defined(__APPLE__)
+    const bool acquire = operation == "acquire";
+    if (acquire) LogMuonMessage(kMuonLogSourceMuon, kMuonLogLevelInfo, "Acquiring service");
+#endif
+    const auto result = co_await state->Call(std::move(owner), std::move(operation), std::move(json));
+#if defined(__APPLE__)
+    if (acquire) LogMuonMessage(kMuonLogSourceMuon, kMuonLogLevelInfo, "Service acquired");
+#endif
+    muon_internal::CompleteMuonString(completion, result);
   } catch (const std::exception& error) { muon_internal::CompleteMuonError(completion, error.what()); }
 }
 
@@ -101,13 +131,22 @@ static void Rpc(muon_completion_func completion, const char* json, const char* o
 }
 static void ReleaseOwner(const char* owner) { if (session && owner) session->ReleaseOwner(owner); }
 
-static cardio::promise<void> StopAsync(std::shared_ptr<MuonServiceSession> state,
+static cardio::promise<void> StopAsync(std::shared_ptr<BuiltinServiceSession> state,
     std::shared_ptr<UiOnlyLogin> local, bool shutdown, muon_plugin_stop_completion completion, void* data) {
   try {
-    if (state) co_await state->Stop(shutdown);
+    if (state) {
+#if defined(__APPLE__)
+      LogMuonMessage(kMuonLogSourceMuon, kMuonLogLevelInfo, "Stopping service session");
+#endif
+      co_await state->Stop(shutdown);
+#if defined(__APPLE__)
+      LogMuonMessage(kMuonLogSourceMuon, kMuonLogLevelInfo, "Service session stopped");
+#endif
+    }
     else if (local) { auto lock = std::move(co_await local->access.lock()); }
   }
   catch (const std::exception& error) { std::fprintf(stderr, "muon services shutdown: %s\n", error.what()); }
+  catch (...) { std::fprintf(stderr, "muon services shutdown: unknown transport failure\n"); }
   completion(data);
 }
 static void Stop(muon_plugin_stop_completion completion, void* data) {
@@ -147,6 +186,7 @@ static std::string IdentityDigest(const std::string& identity) {
   return digest;
 }
 
+#if !defined(__APPLE__)
 static std::string StartupMetadata(const MuonConfig& config,
     const std::vector<std::filesystem::path>& paths, const std::string& identity, bool refresh) {
   if (config.service_development) return {};
@@ -181,10 +221,13 @@ static std::string StartupMetadata(const MuonConfig& config,
   return {json.get(), size};
 }
 
+#endif
+
 static std::string ProfileIdentity(const MuonConfig& config) {
   return config.app_id + "\n" + muon_internal::FilesystemPathToUtf8(config.browser.profile.lexically_normal());
 }
 
+#if !defined(__APPLE__)
 static std::shared_ptr<UiOnlyLogin> CreateUiOnlyLogin(const MuonConfig& config,
     const std::vector<std::filesystem::path>& paths, bool refresh) {
   auto local = std::make_shared<UiOnlyLogin>();
@@ -199,6 +242,8 @@ cardio::promise<bool> ReadMuonUiOnlyLogin(const MuonConfig& config,
   return UiOnlyPreference(CreateUiOnlyLogin(config, config_paths, refresh), std::nullopt);
 }
 
+#endif
+
 std::shared_ptr<MuonServiceSession> CreateMuonBuiltinServiceSession(const MuonConfig& config,
     const std::vector<std::filesystem::path>& config_paths, bool refresh, bool login_launch) {
   if (!config.service_endpoint.empty()) {
@@ -210,7 +255,16 @@ std::shared_ptr<MuonServiceSession> CreateMuonBuiltinServiceSession(const MuonCo
   }
   if (config.service_registry.empty() && !config.service_development) return nullptr;
   auto identity = ProfileIdentity(config);
+#if defined(__APPLE__)
+  (void)config_paths;
+  (void)refresh;
+  const auto startup = std::string{};
+  // This host belongs to one browser session. Its inherited bootstrap channel
+  // closes when the browser exits, even if the UI cannot request shutdown.
+  identity += "\n" + std::to_string(getpid());
+#else
   const auto startup = StartupMetadata(config, config_paths, identity, refresh);
+#endif
 #if defined(_WIN32)
   DWORD logon_session = 0;
   if (!ProcessIdToSessionId(GetCurrentProcessId(), &logon_session))
@@ -239,11 +293,17 @@ void InitializeMuonBuiltinServices(const MuonConfig& config,
   shutdown_requested = false;
   const auto arguments = GetMuonStartupCommandLine();
   const auto login = std::find(arguments.begin(), arguments.end(), "--muon-autostart") != arguments.end();
-  session = CreateMuonBuiltinServiceSession(config, config_paths, !login, login);
+  auto connections = CreateMuonBuiltinServiceSession(config, config_paths, !login, login);
+#if defined(__APPLE__)
+  session = connections ? std::make_shared<MuonMacServiceSession>(std::move(connections)) : nullptr;
+#else
+  session = std::move(connections);
   ui_only = session ? nullptr : CreateUiOnlyLogin(config, config_paths, !login);
+#endif
   cardio::fire_and_forget(Start(session, ui_only));
 }
 
+#if !defined(__APPLE__)
 static cardio::promise<void> CompleteUiOnlyPreference(std::shared_ptr<UiOnlyLogin> local,
     muon_completion_func completion, std::optional<bool> enabled) {
   try {
@@ -271,6 +331,8 @@ void SetMuonBuiltinUiAutostart(muon_completion_func completion, bool enabled) {
   if (ui_only) cardio::fire_and_forget(CompleteUiOnlyPreference(ui_only, completion, enabled));
   else cardio::fire_and_forget(SetUiAutostart(session, completion, enabled));
 }
+
+#endif
 
 const muon_plugin_metadata* GetMuonBuiltinServicesMetadata() { return session || ui_only ? &metadata : nullptr; }
 void RequestMuonBuiltinServicesShutdown() { shutdown_requested = true; }

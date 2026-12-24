@@ -8,6 +8,9 @@
 
 #if defined(_WIN32)
 #include <windows.h>
+#elif defined(__APPLE__)
+#include <mach-o/dyld.h>
+#include <vector>
 #else
 #include <limits.h>
 #include <unistd.h>
@@ -31,6 +34,14 @@ bool GetMuonExecutablePath(std::filesystem::path* path) {
     *path = std::filesystem::path(executable_path).lexically_normal();
     return true;
   }
+#elif defined(__APPLE__)
+  uint32_t size = 0;
+  _NSGetExecutablePath(nullptr, &size);
+  std::vector<char> buffer(size);
+  if (size && _NSGetExecutablePath(buffer.data(), &size) == 0) {
+    *path = std::filesystem::path(buffer.data()).lexically_normal();
+    return true;
+  }
 #else
   char executable_path[PATH_MAX];
   const auto length =
@@ -50,4 +61,15 @@ std::filesystem::path GetMuonExecutableDirectory() {
     return executable_path.parent_path();
   }
   return std::filesystem::current_path();
+}
+
+auto GetMuonMacOSResourcesDirectory(const std::filesystem::path& executable_directory)
+    -> std::filesystem::path {
+  auto contents = executable_directory.parent_path();
+  const auto container = contents.parent_path().parent_path();
+  if (container.filename() == "Frameworks" &&
+      container.parent_path().filename() == "Contents") {
+    contents = container.parent_path();
+  }
+  return contents / "Resources";
 }

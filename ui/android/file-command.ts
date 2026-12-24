@@ -24,7 +24,9 @@ import { sdkDirectory, type MuonAndroidToolchain } from "./toolchain.ts";
 
 /** Options accepted by the standalone file browser command. */
 export interface FileCommandOptions {
-  /** Required platform, currently android. */
+  /** Explicitly opt into local debugging for Simulator Files. */
+  cdpPort?: string;
+  /** Required platform, android or ios. */
   target: string;
   /** Explicit installed package instead of the configured development ID. */
   appId: string | undefined;

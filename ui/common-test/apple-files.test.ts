@@ -15,6 +15,17 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createSimulatorFiles } from "../android/files.ts";
+import { filesDebugOptions } from "../apple/files.ts";
+
+it("requires an explicit valid port to enable debugging the Files window", () => {
+  expect(filesDebugOptions()).toEqual({});
+  expect(filesDebugOptions("9421")).toEqual({
+    cdp: { enable: true, port: 9421 },
+  });
+  for (const port of ["0", "65536", "abc", "127.0.0.1:9421"])
+    expect(() => filesDebugOptions(port)).toThrow(/port/);
+});
+
 it("transfers both ways only through the selected Simulator Documents directory", async () => {
   const root = await mkdtemp(join(tmpdir(), "muon-files-"));
   try {

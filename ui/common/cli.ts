@@ -855,6 +855,10 @@ const createCliCommand = (): Command => {
     .description("Browse Android application files or iOS Simulator Documents")
     .requiredOption("--target <target>", "android or ios")
     .option(
+      "--cdp-port <port>",
+      "enable local debugging of the Simulator Files window",
+    )
+    .option(
       "--app-id <id>",
       "installed application ID (defaults to the development app)",
     )
@@ -865,6 +869,8 @@ const createCliCommand = (): Command => {
         const { runSimulatorFiles } = await import("../apple/files.ts");
         return await runSimulatorFiles(options);
       }
+      if (options.cdpPort !== undefined)
+        throw new Error("--cdp-port requires --target ios");
       // Desktop packaging does not need the Android window or WebSocket server.
       const { runFilesCommand } = await import("../android/file-command.ts");
       await runFilesCommand(options);

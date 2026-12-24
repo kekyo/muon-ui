@@ -30,8 +30,17 @@ import { appleMetadata, run } from "./config.ts";
 import { selectSimulator } from "./ios.ts";
 import { buildMac } from "./mac.ts";
 
+/** CDP can control both panes. Leave it disabled unless the caller opts in. */
+export const filesDebugOptions = (port?: string) => {
+  if (port === undefined) return {};
+  if (!/^[1-9][0-9]{0,4}$/.test(port) || Number(port) > 65535)
+    throw new Error("Invalid Files CDP port");
+  return { cdp: { enable: true, port: Number(port) } };
+};
+
 /** Launch the packaged Files UI on macOS, bound to one Simulator installation. */
 export const runSimulatorFiles = async (options: FileCommandOptions) => {
+  const debug = filesDebugOptions(options.cdpPort);
   selectHostTargets(["ios"], false);
   if (options.muonAvd || options.muonSelectDevice)
     throw new Error("For iOS set MUON_SIMULATOR to the device UDID.");
@@ -113,6 +122,7 @@ export const runSimulatorFiles = async (options: FileCommandOptions) => {
     await writeFile(
       join(resources, "muon.json"),
       JSON.stringify({
+        ...debug,
         launcher: { appId: "org.muon.files" },
         asset: { sourcePath: "assets" },
         browser: {

@@ -40,6 +40,7 @@ typedef void (^Reply)(id, NSString*);
 @property (nonatomic, strong) NSURL* start;
 @property (nonatomic, strong) NSDictionary* plugin;
 @property (nonatomic) NSUInteger generation;
+@property (nonatomic) BOOL suspended;
 @property (nonatomic, strong) MuonNativePlugins* native;
 @property (nonatomic, strong) MuonServices* services;
 @property (nonatomic, strong) dispatch_queue_t io;
@@ -91,7 +92,7 @@ typedef void (^Reply)(id, NSString*);
   WKSecurityOrigin* origin = message.frameInfo.securityOrigin;
   NSURL* url = message.frameInfo.request.URL;
   NSString* path = call[@"functionPath"];
-  if (!message.frameInfo.mainFrame || !SameOrigin(url,self.start) ||
+  if (self.suspended || !message.frameInfo.mainFrame || !SameOrigin(url,self.start) ||
       ![origin.protocol isEqual:self.start.scheme] || ![origin.host isEqual:self.start.host] ||
       origin.port != self.start.port.integerValue || ![path isKindOfClass:NSString.class] ||
       !Matches(self.plugin[@"pages"] ?: @[@"asset://main/**"],url.absoluteString,"/")) return NO;
@@ -114,6 +115,7 @@ typedef void (^Reply)(id, NSString*);
   if (![call isKindOfClass:NSDictionary.class] || ![call[@"type"] isEqual:@"call"] ||
       ![call[@"version"] isEqual:@1] || ![call[@"arguments"] isKindOfClass:NSArray.class] ||
       ![self permits:message call:call]) {
+    NSLog(@"Muon access denied for frame %@ on %@",message.frameInfo.securityOrigin.host,message.frameInfo.request.URL.scheme);
     reply(nil,@"Muon access denied");
     return;
   }
@@ -181,7 +183,8 @@ typedef void (^Reply)(id, NSString*);
 @property(nonatomic,strong) MuonBridge* bridge;
 @end
 @implementation MuonScene
-- (void)sceneDidEnterBackground:(UIScene*)scene { [self.bridge releasePage]; }
+- (void)sceneDidEnterBackground:(UIScene*)scene { self.bridge.suspended = YES; [self.bridge releasePage]; }
+- (void)sceneWillEnterForeground:(UIScene*)scene { self.bridge.suspended = NO; }
 - (void)sceneDidDisconnect:(UIScene*)scene { [self.bridge releasePage]; }
 - (void)scene:(UIScene*)scene willConnectToSession:(UISceneSession*)session
       options:(UISceneConnectionOptions*)options {
@@ -219,10 +222,16 @@ typedef void (^Reply)(id, NSString*);
     NSString* prefix = [NSString stringWithFormat:@"%@://%@:%@/",bridge.start.scheme,bridge.start.host,bridge.start.port];
     allow = [@"^" stringByAppendingString:[NSRegularExpression escapedPatternForString:prefix]];
   }
-  NSArray* rules = @[
+  NSMutableArray* rules = [NSMutableArray arrayWithArray:@[
     @{@"trigger":@{@"url-filter":@".*"},@"action":@{@"type":@"block"}},
     @{@"trigger":@{@"url-filter":allow},@"action":@{@"type":@"ignore-previous-rules"}}
-  ];
+  ]];
+  if ([bridge.start.scheme isEqual:@"http"] || [bridge.start.scheme isEqual:@"https"]) {
+    NSString* socket = [NSString stringWithFormat:@"%@://%@:%@/",[bridge.start.scheme isEqual:@"https"] ? @"wss" : @"ws",
+        bridge.start.host,bridge.start.port];
+    NSString* filter = [@"^" stringByAppendingString:[NSRegularExpression escapedPatternForString:socket]];
+    [rules addObject:@{@"trigger":@{@"url-filter":filter},@"action":@{@"type":@"ignore-previous-rules"}}];
+  }
   NSString* json = [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:rules options:0 error:nil]
                                         encoding:NSUTF8StringEncoding];
   [WKContentRuleListStore.defaultStore compileContentRuleListForIdentifier:@"Muon" encodedContentRuleList:json

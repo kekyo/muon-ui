@@ -25,6 +25,15 @@ import { pipeline } from "node:stream/promises";
 import { appleMetadata, appPlist, run } from "./config.ts";
 import type { JsonObject } from "../common/build-config.ts";
 
+/** Allow throwaway CI profiles to run without a Keychain permission dialog. */
+export const macLaunchArguments = (
+  environment: NodeJS.ProcessEnv = process.env,
+) =>
+  environment.GITHUB_ACTIONS === "true" &&
+  environment.MUON_TEST_MAC_MOCK_KEYCHAIN === "1"
+    ? ["--use-mock-keychain"]
+    : [];
+
 /** Keep the development browser independent of an installed application. */
 export const macDevelopmentBrowser = (
   directory: string,

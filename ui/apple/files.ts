@@ -28,7 +28,7 @@ import {
 import { selectHostTargets } from "../common/targets.ts";
 import { appleMetadata, run } from "./config.ts";
 import { selectSimulator } from "./ios.ts";
-import { buildMac } from "./mac.ts";
+import { buildMac, macLaunchArguments } from "./mac.ts";
 
 /** CDP can control both panes. Leave it disabled unless the caller opts in. */
 export const filesDebugOptions = (port?: string) => {
@@ -146,7 +146,7 @@ export const runSimulatorFiles = async (options: FileCommandOptions) => {
       appleMetadata("org.muon.files", {}, {}),
       app,
     );
-    const child = spawn(exe, [], { stdio: "inherit" });
+    const child = spawn(exe, macLaunchArguments(), { stdio: "inherit" });
     const stop = () => {
       child.kill();
     };

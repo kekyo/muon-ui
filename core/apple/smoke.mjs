@@ -60,6 +60,13 @@ if (packages.length) {
 }
 const cli = "./node_modules/.bin/muon";
 const ios = target === "ios";
+// Chromium uses this switch in its own macOS test launcher to avoid blocking
+// permission dialogs after an ad-hoc signed binary is replaced. Never set it in the app.
+const macArgs = [];
+if (process.env.GITHUB_ACTIONS === "true") {
+  process.env.MUON_TEST_MAC_MOCK_KEYCHAIN = "1";
+  macArgs.push("--use-mock-keychain");
+}
 const checkFiles =
   ios && existsSync("node_modules/muon-ui/dist/runtime/macos-arm64/muon-core");
 if (checkFiles) {
@@ -172,7 +179,7 @@ if (ios) {
   sim("install", relocated);
   sim("launch", id);
 } else {
-  child = spawn(join(relocated, "Contents/MacOS/muon-apple-sample"), [], {
+  child = spawn(join(relocated, "Contents/MacOS/muon-apple-sample"), macArgs, {
     stdio: "inherit",
   });
 }

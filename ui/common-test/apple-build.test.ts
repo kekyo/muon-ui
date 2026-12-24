@@ -70,3 +70,16 @@ test("isolates the Mac development profile and respects an explicit profile", as
     profilePath: "/custom",
   });
 });
+
+test("only opts isolated CI launches into Chromium's mock keychain", async () => {
+  const { macLaunchArguments } = await import("../apple/mac.ts");
+  expect(macLaunchArguments({})).toEqual([]);
+  expect(macLaunchArguments({ GITHUB_ACTIONS: "true" })).toEqual([]);
+  expect(macLaunchArguments({ MUON_TEST_MAC_MOCK_KEYCHAIN: "1" })).toEqual([]);
+  expect(
+    macLaunchArguments({
+      GITHUB_ACTIONS: "true",
+      MUON_TEST_MAC_MOCK_KEYCHAIN: "1",
+    }),
+  ).toEqual(["--use-mock-keychain"]);
+});

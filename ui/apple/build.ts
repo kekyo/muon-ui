@@ -40,7 +40,12 @@ import { stageAppleServices } from "./services.ts";
 import { stageApplePlugins } from "./plugins.ts";
 import type { InternalMuonBuildOptions } from "../common/build-types.ts";
 import { buildIos, prepareIos, validateNetwork } from "./ios.ts";
-import { buildMac, macDevelopmentBrowser, prepareMac } from "./mac.ts";
+import {
+  buildMac,
+  macDevelopmentBrowser,
+  macLaunchArguments,
+  prepareMac,
+} from "./mac.ts";
 
 /** Paths produced by the native Apple build. */
 export interface AppleResult {
@@ -281,7 +286,9 @@ export const startAppleDevelopment = (
           logger.info("[muon] Launched on iOS Simulator");
           return;
         }
-        child = spawn(app.launcherPath, [], { stdio: "inherit" });
+        child = spawn(app.launcherPath, macLaunchArguments(), {
+          stdio: "inherit",
+        });
         child.once("spawn", () =>
           logger.info(`[muon] Launched ${target} (pid ${child?.pid})`),
         );

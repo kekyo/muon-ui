@@ -1,0 +1,24 @@
+// Exercise the packaged bridge both in Vite and offline.
+import { revision } from "./revision.js";
+const output=document.querySelector("output");
+const run=async version=>{
+ const fs=globalThis.muon.fs;
+ const text="Muon 日本語 "+version;
+ await fs.writeTextFile("sample.txt",text,"utf8");
+ if(await fs.readTextFile("sample.txt","utf8")!==text)throw Error("Text mismatch");
+ const bytes=new Uint8Array([0,127,128,255]);
+ await fs.writeFile("sample.bin",bytes.buffer);
+ if(String(new Uint8Array(await fs.readFile("sample.bin")))!==String(bytes))throw Error("Binary mismatch");
+ let denied=false;
+ try{await globalThis.muon.environments.getRuntimeInfo()}catch{denied=true;}
+ if(!denied)throw Error("Unexpected environment access");
+ output.value="passed "+version;
+ await fs.writeTextFile("result.txt",output.value,"utf8");
+};
+const showError=async error=>{
+ output.value=String(error);
+ console.error(error);
+ await globalThis.muon?.fs?.writeTextFile("error.txt",String(error),"utf8");
+};
+run(revision).catch(showError);
+if(import.meta.hot)import.meta.hot.accept("./revision.js",m=>run(m.revision).catch(showError));

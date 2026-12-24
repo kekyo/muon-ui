@@ -20,6 +20,10 @@ jobs:
           - { runner: macos-26, arch: arm64, target: ios }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+      HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -34,10 +38,10 @@ jobs:
           test "$(uname -m)" = "${{ matrix.arch }}"
           xcodebuild -version
           xcodebuild -showsdks
-          for tool in autoconf automake libtool make ninja coreutils; do
+          for tool in autoconf automake libtool make ninja; do
             brew list --versions "$tool" >/dev/null || brew install "$tool"
           done
-          echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
+          npm ci
       - name: Run native Mac tests
         if: matrix.target != 'ios'
         run: bash core/apple/verify-runtime.sh macosx
@@ -50,6 +54,25 @@ jobs:
           echo "MUON_SIMULATOR=$MUON_SIMULATOR" >> "$GITHUB_ENV"
           xcrun simctl bootstatus "$MUON_SIMULATOR" -b
           bash core/apple/verify-runtime.sh iphonesimulator
+      - name: Build native applications and host runtime
+        if: matrix.target != 'ios'
+        run: bash core/cef/build_macos.sh "${{ matrix.target }}"
+      - name: Build static XCFramework
+        if: matrix.target == 'ios'
+        run: bash core/apple/build-ios.sh
+      - run: bash core/apple/stage.sh "${{ matrix.target }}"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: native-${{ matrix.target }}
+          path: .run/apple/${{ matrix.target }}.tgz
+      - name: Build a standalone development archive
+        run: |
+          npm run build:js --workspace muon-plugin-sdk
+          npm run build:js --workspace muon-ui
+          tar -C ui/dist -xzf ".run/apple/${{ matrix.target }}.tgz"
+          npm pack --ignore-scripts --workspace muon-ui --pack-destination .run/apple
+      - name: Exercise offline and development launches
+        run: node core/apple/smoke.mjs "${{ matrix.target }}" .run/apple/muon-ui-*.tgz
       - name: Collect diagnostics
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

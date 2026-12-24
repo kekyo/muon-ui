@@ -52,7 +52,8 @@ if [[ "${2:-}" == prepare ]]; then
 fi
 
 if ! command -v sha256sum >/dev/null; then
-  export PATH="$(brew --prefix coreutils)/libexec/gnubin:$PATH"
+  sha256sum() { shasum -a 256 "$@"; }
+  export -f sha256sum
 fi
 for dependency in yyjson llhttp wslay miniz; do
   bash "./build_$dependency.sh"

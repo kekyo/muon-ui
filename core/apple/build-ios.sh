@@ -15,16 +15,24 @@ yyjson=core/cef/.deps/src/yyjson-0.12.0/src
 cp "$quick/LICENSE" "$output/licenses/QuickJS"
 cp "$yyjson/../LICENSE" "$output/licenses/yyjson"
 cp deps/tra-ffic/deps/libffi/LICENSE "$output/licenses/libffi"
-libs=()
-for sdk in iphoneos iphonesimulator; do
-  dest="$PWD/.run/apple/$sdk"
+build_runtime_slice() {
+  local sdk="$1" arch="$2"
+  local root="$PWD/.run/apple/$sdk"
+  local dest="$root/$arch"
   mkdir -p "$dest"
-  triple=arm64-apple-ios15.0
+  triple="$arch-apple-ios15.0"
   if [[ $sdk == iphonesimulator ]]; then triple+=-simulator; fi
   compiler=(xcrun --sdk "$sdk" clang++ -target "$triple" -std=c++20 -Wall -Werror -Icore/common/src)
   version=$(xcrun --sdk "$sdk" --show-sdk-version)
-  ffi="$dest/$sdk-$version/arm64-15.0/libffi"
-  if [[ ! -f "$ffi/.libs/libffi.a" ]]; then bash core/apple/verify-runtime.sh "$sdk"; fi
+  ffi="$root/$sdk-$version/$arch-15.0/libffi"
+  if [[ ! -f "$root/ffi/.prepared" ]]; then
+    sh deps/tra-ffic/tests/apple/prepare-libffi.sh deps/tra-ffic/deps/libffi "$root/ffi"
+  fi
+  if [[ ! -f "$ffi/.libs/libffi.a" ]]; then
+    gmake -C deps/tra-ffic -f tests/apple/target.mk OUTPUT_ROOT="$root" FFI_SOURCE="$root/ffi" \
+      PLATFORM="$sdk" ARCH="$arch" "$ffi/.libs/libffi.a"
+  fi
+  xcrun --sdk "$sdk" clang -target "$triple" -Ideps/sha2 -c deps/sha2/sha2.c -o "$dest/sha2.o"
   compiler+=(-Isdk/include -Ideps/sha2 -Ideps/cardio/include -Ideps/tra-ffic/include
     -isystem "$ffi/include" -DCARDIO_WITH_CFRUNLOOP=1
     -I"$yyjson" -isystem .run/apple/headers "-DMUON_QUICKJS_VERSION=\"$quick_version\"")
@@ -44,8 +52,17 @@ for sdk in iphoneos iphonesimulator; do
     objects+=("$obj")
   done
   xcrun libtool -static -o "$dest/libMuonRuntime.a" "${objects[@]}"
-  libs+=(-library "$dest/libMuonRuntime.a")
-done
+  # Exercise the complete link before running the npm consumer and on the device SDK.
+  echo 'extern "C" int muon_main(int,char**); int main(int n,char** a){ return muon_main(n,a); }' > "$dest/main.mm"
+  "${compiler[@]}" "$dest/main.mm" "$dest/libMuonRuntime.a" -framework Foundation -framework CoreFoundation \
+    -framework CoreGraphics -framework UIKit -framework WebKit -framework UniformTypeIdentifiers -o "$dest/MuonApp"
+}
+build_runtime_slice iphoneos arm64
+build_runtime_slice iphonesimulator arm64
+build_runtime_slice iphonesimulator x86_64
+simulator="$PWD/.run/apple/iphonesimulator"
+xcrun lipo -create "$simulator"/{arm64,x86_64}/libMuonRuntime.a -output "$simulator/libMuonRuntime.a"
+libs=(-library "$PWD/.run/apple/iphoneos/arm64/libMuonRuntime.a" -library "$simulator/libMuonRuntime.a")
 rm -rf "$output/MuonRuntime.xcframework"
 xcodebuild -create-xcframework "${libs[@]}" -output "$output/MuonRuntime.xcframework"
 cp LICENSE* "$output/licenses/"

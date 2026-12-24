@@ -146,6 +146,28 @@ const readOptional = async (path: string) => {
   }
 };
 
+/** Xcode uses a different name for the Intel CPU than Node. */
+export const simulatorDestination = (
+  id: string,
+  arch: NodeJS.Architecture = process.arch,
+) => {
+  const cpu = arch === "x64" ? "x86_64" : arch;
+  if (cpu !== "x86_64" && cpu !== "arm64")
+    throw new Error("Unsupported Simulator CPU: " + arch);
+  return [
+    "-destination",
+    "platform=iOS Simulator,arch=" + cpu + ",id=" + id,
+    "ARCHS=" + cpu,
+  ];
+};
+
+/** A different project or a release build may have replaced the same bundle ID. */
+export const matchesInstallation = async (
+  app: string,
+  fingerprint: string,
+  read = readOptional,
+) => (await read(join(app, "Resources/development.sha256"))) === fingerprint;
+
 /** Build the bundled static runtime for Simulator. Only web-only edits reuse the installation. */
 export const buildIos = async (
   root: string,
@@ -190,30 +212,29 @@ int main(int argc, char** argv) { return muon_main(argc, argv); }
     .update(simulator.udid)
     .update(await readFile(join(pkg, "ios/toolchain.json")))
     .digest("hex");
-  const installed = join(dir, "installed");
   if (development) {
     await run("xcrun", ["simctl", "bootstatus", simulator.udid, "-b"]);
-    if ((await readOptional(installed)) === fingerprint) {
-      try {
-        await run("xcrun", [
-          "simctl",
-          "get_app_container",
-          simulator.udid,
-          meta.bundleId,
-          "app",
-        ]);
-        await run("xcrun", [
-          "simctl",
-          "launch",
-          "--terminate-running-process",
-          simulator.udid,
-          meta.bundleId,
-        ]);
-        return;
-      } catch {
-        await rm(installed, { force: true });
-      }
+    const installed = await run("xcrun", [
+      "simctl",
+      "get_app_container",
+      simulator.udid,
+      meta.bundleId,
+      "app",
+    ]).then(
+      ({ stdout }) => stdout.trim(),
+      () => undefined,
+    );
+    if (installed && (await matchesInstallation(installed, fingerprint))) {
+      await run("xcrun", [
+        "simctl",
+        "launch",
+        "--terminate-running-process",
+        simulator.udid,
+        meta.bundleId,
+      ]);
+      return;
     }
+    await writeFile(join(resources, "development.sha256"), fingerprint);
   }
   await writeFile(join(project, "project.pbxproj"), spec);
   await writeFile(join(dir, "main.mm"), main);
@@ -237,9 +258,7 @@ int main(int argc, char** argv) { return muon_main(argc, argv); }
       "Release",
       "-sdk",
       "iphonesimulator",
-      "-destination",
-      "platform=iOS Simulator,arch=arm64,id=" + simulator.udid,
-      "ARCHS=arm64",
+      ...simulatorDestination(simulator.udid),
       "-derivedDataPath",
       join(dir, "DerivedData"),
       "CONFIGURATION_BUILD_DIR=" + join(dir, "Products"),
@@ -267,6 +286,5 @@ int main(int argc, char** argv) { return muon_main(argc, argv); }
       meta.bundleId,
     ]);
     await writeFile(join(dir, "device"), simulator.udid);
-    await writeFile(installed, fingerprint);
   }
 };

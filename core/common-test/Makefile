@@ -22,6 +22,12 @@ QUICKJS_VERSION := $(shell node -p "require('../common/quickjs-source.json').ver
 CPPFLAGS += -DMUON_QUICKJS_VERSION='"$(QUICKJS_VERSION)"'
 QUICKJS_SOURCE_DIR := $(COMMON)/.deps/quickjs/quickjs-$(QUICKJS_VERSION)
 QUICKJS_INCLUDE_DIR ?= $(QUICKJS_SOURCE_DIR)
+# QuickJS's JS_UNDEFINED and JS_EXCEPTION expand to C99 compound literals.
+# Clang diagnoses these at the C++ call site even with a system include.
+ifneq ($(findstring clang,$(shell $(CXX) --version)),)
+$(OUT)/quickjs-engine $(OUT)/quickjs-service $(OUT)/quickjs-service-sdk \
+  $(OUT)/service-plugin-pool: private CXXFLAGS += -Wno-c99-extensions
+endif
 QUICKJS_OBJECTS := $(addprefix $(OUT)/quickjs/,quickjs.o dtoa.o libregexp.o libunicode.o cutils.o)
 QUICKJS_GLIBC_HEADER := $(COMMON)/src/quickjs/muon_quickjs_glibc.h
 TESTS += $(OUT)/quickjs-engine $(OUT)/quickjs-service $(OUT)/quickjs-service-sdk

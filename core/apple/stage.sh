@@ -23,6 +23,6 @@ case "$target" in
     ;;
   *) exit 2 ;;
 esac
-mkdir -p "$stage/revisions"
-git rev-parse HEAD > "$stage/revisions/$target"
-COPYFILE_DISABLE=1 tar -C "$stage" -czf ".run/apple/$target.tgz" .
+sdk=macosx
+if [[ "$target" == ios ]]; then sdk=iphonesimulator; fi
+node core/apple/payload.mjs save "$stage" .run/apple "$target" "$(xcrun --sdk "$sdk" --show-sdk-version)"

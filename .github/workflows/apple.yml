@@ -81,7 +81,9 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: native-${{ matrix.target }}
-          path: .run/apple/${{ matrix.target }}.tgz
+          path: |
+            .run/apple/${{ matrix.target }}.tgz
+            .run/apple/${{ matrix.target }}.json
       - name: Build a standalone development archive
         run: |
           npm run build:js --workspace muon-plugin-sdk
@@ -96,6 +98,11 @@ jobs:
           if [[ "${{ matrix.target }}" == ios ]]; then platform=ios; fi
           bash sdk/scripts/check-apple-plugins.sh "$platform"
           node core/apple/smoke.mjs "${{ matrix.target }}" .run/apple/muon-ui-*.tgz sdk/.build/apple-plugins/"$platform"/*.tgz
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: examples-${{ matrix.target }}
+          path: sdk/.build/apple-plugins/*/*.tgz
+          if-no-files-found: error
       - name: Collect diagnostics
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

@@ -212,6 +212,7 @@ static cardio::promise<void> PumpSocketEvents(SocketServiceState* service) {
     }
     for (const auto& signal : signals) signal->try_reject(service->pump_failure);
   }
+  co_return;
 }
 #endif
 

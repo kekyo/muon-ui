@@ -354,6 +354,7 @@ static cardio::promise<void> RunTests(bool& passed, std::string selected) {
     try { std::rethrow_exception(failure); }
     catch (const std::exception& error) { std::cerr << test_case << ": " << error.what() << '\n'; }
   } else { passed = true; }
+  co_return;
 }
 
 int main(int argc, char** argv) {

@@ -16,6 +16,11 @@ if [[ "$sdk" != linux ]]; then
   fi
 fi
 bash ../cef/build_yyjson.sh
+node ../common/prepare-quickjs-source.mjs
+version=$(node -p 'require("../common/quickjs-source.json").version')
+mkdir -p "$out/headers"
+cp "../common/.deps/quickjs/quickjs-$version/quickjs.h" "$out/headers/"
+export QUICKJS_INCLUDE_DIR="$out/headers"
 "$make_tool" -j3 OUT="$host" "$host/muon-quickjs-compiler"
 mkdir -p "$out"
 # These two inputs are intentionally produced by the host tool.

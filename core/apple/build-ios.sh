@@ -9,6 +9,8 @@ bash core/cef/build_yyjson.sh
 node core/common/prepare-quickjs-source.mjs
 quick_version=$(node -p 'require("./core/common/quickjs-source.json").version')
 quick="core/common/.deps/quickjs/quickjs-$quick_version"
+mkdir -p .run/apple/headers
+cp "$quick/quickjs.h" .run/apple/headers/
 yyjson=core/cef/.deps/src/yyjson-0.12.0/src
 cp "$quick/LICENSE" "$output/licenses/QuickJS"
 cp "$yyjson/../LICENSE" "$output/licenses/yyjson"
@@ -25,7 +27,7 @@ for sdk in iphoneos iphonesimulator; do
   if [[ ! -f "$ffi/.libs/libffi.a" ]]; then bash core/apple/verify-runtime.sh "$sdk"; fi
   compiler+=(-Isdk/include -Ideps/sha2 -Ideps/cardio/include -Ideps/tra-ffic/include
     -isystem "$ffi/include" -DCARDIO_WITH_CFRUNLOOP=1
-    -I"$yyjson" -isystem "$quick" "-DMUON_QUICKJS_VERSION=\"$quick_version\"")
+    -I"$yyjson" -isystem .run/apple/headers "-DMUON_QUICKJS_VERSION=\"$quick_version\"")
   objects=("$dest/sha2.o" "$ffi/.libs/libffi.a")
   for file in "$quick"/{quickjs,dtoa,libregexp,libunicode,cutils}.c "$yyjson"/yyjson.c; do
     obj="$dest/$(basename "$file").o"

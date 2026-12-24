@@ -113,13 +113,18 @@ const capture = async () => {
     .filter((line) => line.includes(basename(root)) && line.includes(".app/Contents/"));
   console.error("Running app processes", processes.map((line) => line.split(" --")[0]));
   console.error("Renderer state", await evaluate(9132, "[location.href,document.readyState,document.body?.innerText]"));
-  const main = processes.find((line) => line.trim().endsWith("/MacOS/muon-apple-sample"));
-  if (main) {
-    const pid = main.trim().split(/\s+/)[0];
-    run("sample", [pid, "2", "-file", join(diagnostics,"sample.log")]);
+  for (const executable of ["muon-apple-sample", "muon-service-host"]) {
+    const main = processes.find((line) =>
+      line.split(" --")[0].trim().endsWith("/MacOS/" + executable),
+    );
+    if (main) {
+      const pid = main.trim().split(/\s+/)[0];
+      run("sample", [pid, "2", "-file", join(diagnostics,executable + ".log")]);
+    }
   }
 };
 const result = async (version) => {
+  let previous;
   await until(async () => {
     if (ios) {
       let docs;
@@ -146,10 +151,14 @@ const result = async (version) => {
       rmSync(marker);
       return true;
     }
-    const value = await evaluate(
+    const { value, step } = (await evaluate(
       9132,
-      "document.querySelector('output')?.value",
-    );
+      "(()=>{const e=document.querySelector('output');return {value:e?.value,step:e?.dataset.step}})()",
+    )) ?? {};
+    if (step && step !== previous) {
+      console.log("Renderer", target, version, step);
+      previous = step;
+    }
     if (
       value !== undefined &&
       value !== "Loading" &&
@@ -228,7 +237,10 @@ try {
   }
   writeFileSync("revision.js", "export const revision = 2;");
   await result(2);
-  if (ios)
+  if (!ios) {
+    await evaluate(9132, "setTimeout(() => window.close(), 50); true");
+    await stopped();
+  } else
     assert.equal(
       sim("get_app_container", id, "app"),
       installed,

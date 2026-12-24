@@ -2,22 +2,30 @@
 import { revision } from "./revision.js";
 const output = document.querySelector("output");
 const run = async (version) => {
+  output.dataset.step = "navigation";
   if (version === 1) await (await import("./navigation.js")).checkNavigation();
   const fs = globalThis.muon.fs;
   if (import.meta.env.VITE_MUON_PLUGINS === "true") {
     const { counter, echo } = globalThis.muon;
-    if ((await echo.echo(await counter.increment(41))) !== 42)
+    output.dataset.step = "counter.increment";
+    const count = await counter.increment(41);
+    output.dataset.step = "echo.echo";
+    if ((await echo.echo(count)) !== 42)
       throw Error("Plugin result mismatch");
     for (const id of ["worker", "source", "compiled"]) {
+      output.dataset.step = id + ".acquire";
       const handle = await globalThis.muon.services.acquire(id);
       try {
+        output.dataset.step = id + ".echo";
         if ((await handle.echo("日本語")) !== "日本語")
           throw Error("Service mismatch " + id);
       } finally {
+        output.dataset.step = id + ".release";
         await handle.release();
       }
     }
   }
+  output.dataset.step = "files";
   if (import.meta.env.VITE_MUON_FILES === "true" && version === 2) {
     const fromMac = await fs.readTextFile("transfer.txt", "utf8");
     await fs.writeTextFile("returned.txt", fromMac + " → Files", "utf8");
@@ -40,6 +48,7 @@ const run = async (version) => {
     }
     if (!denied) throw Error("Unexpected environment access");
   }
+  output.dataset.step = "complete";
   output.value = "passed " + version;
   await fs.writeTextFile("result.txt", output.value, "utf8");
 };

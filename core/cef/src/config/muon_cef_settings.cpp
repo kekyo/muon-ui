@@ -53,8 +53,12 @@ static cef_log_severity_t GetCefLogSeverity(MuonLogLevel level) {
 }
 
 static bool ShouldEnableCefSandbox() {
+#if defined(__APPLE__)
+  return true;
+#else
   const char* value = std::getenv("MUON_CEF_SANDBOX");
   return value != nullptr && std::string_view(value) == "1";
+#endif
 }
 
 CefSettings CreateMuonCefSettings(

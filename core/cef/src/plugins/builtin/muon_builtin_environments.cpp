@@ -246,7 +246,11 @@ extern "C" void muon_builtin_environments_get_autostart(
     CompleteMuonString(completion, "null");
     return;
   }
+#if defined(__APPLE__)
+  CompleteMuonString(completion, "null");
+#else
   GetMuonBuiltinUiAutostart(completion);
+#endif
 }
 
 extern "C" void muon_builtin_environments_set_autostart(
@@ -256,7 +260,12 @@ extern "C" void muon_builtin_environments_set_autostart(
     CompleteMuonError(completion, "Autostart launch source is unsupported: " + source);
     return;
   }
+#if defined(__APPLE__)
+  (void)enabled;
+  CompleteMuonError(completion, "Autostart is unavailable on macOS");
+#else
   SetMuonBuiltinUiAutostart(completion, enabled);
+#endif
 }
 
 static const muon_plugin_function_metadata get_variables_function = {

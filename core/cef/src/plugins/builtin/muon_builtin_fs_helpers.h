@@ -12,7 +12,7 @@
 #include <string>
 #include <string_view>
 
-#if !defined(_WIN32)
+#if defined(__linux__)
 #include <gio/gio.h>
 #endif
 
@@ -84,7 +84,7 @@ struct MuonFsAccessOptions {
 };
 
 bool ContainsNul(const std::string& value);
-#if !defined(_WIN32)
+#if defined(__linux__)
 bool LooksLikeUri(std::string_view value);
 GFile* CreateGFileFromPathOrUri(const std::string& value);
 #endif
@@ -220,9 +220,9 @@ std::filesystem::file_status ReadFilesystemStatus(
     const std::filesystem::path& path, bool follow_symlink);
 std::string CreateStatusJson(const std::filesystem::path& path,
                              bool follow_symlink);
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__)
 /**
- * Serializes a Windows directory entry obtained by native enumeration.
+ * Serializes a directory entry obtained by native enumeration.
  * @param path Exact child path, including its extended-length parent.
  * @return Entry name and metadata, describing a link rather than its target.
  * @throws std::runtime_error When entry metadata cannot be read.

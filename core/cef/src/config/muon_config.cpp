@@ -768,6 +768,14 @@ static bool GetDefaultStateHomeDirectory(std::filesystem::path* directory,
   }
   *error_message = "LOCALAPPDATA and USERPROFILE are unavailable";
   return false;
+#elif defined(__APPLE__)
+  std::filesystem::path home;
+  if (!GetEnvironmentPath("HOME", &home)) {
+    *error_message = "HOME is unavailable";
+    return false;
+  }
+  *directory = home / "Library" / "Application Support";
+  return true;
 #else
   if (GetEnvironmentPath("XDG_STATE_HOME", directory)) {
     return true;
@@ -2107,7 +2115,8 @@ static bool ValidateMuonPluginEntryName(const std::string& name,
     }
   }
   if (name != kMuonInternalPluginName &&
-      (EndsWithAscii(name, ".so") || EndsWithAscii(name, ".dll"))) {
+      (EndsWithAscii(name, ".so") || EndsWithAscii(name, ".dll") ||
+       EndsWithAscii(name, ".dylib"))) {
     *error_message =
         "muon.json plugin.plugins entry name must omit the library "
         "extension: " +
@@ -3166,7 +3175,12 @@ static bool LoadMuonConfigPathSequence(
 }
 
 std::filesystem::path GetDefaultMuonConfigPath() {
+#if defined(__APPLE__)
+  return GetMuonMacOSResourcesDirectory(GetMuonExecutableDirectory()) /
+         kMuonConfigFileName;
+#else
   return GetMuonExecutableDirectory() / kMuonConfigFileName;
+#endif
 }
 
 bool LoadMuonConfig(const std::filesystem::path& path,

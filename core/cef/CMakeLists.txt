@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(muon LANGUAGES C CXX)
+if(APPLE)
+  enable_language(OBJCXX)
+  set(CMAKE_OBJCXX_STANDARD 20)
+  set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
+endif()
 
 set(MUON_COMMON_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../common")
 set(MUON_COMMON_TEST_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../common-test")
@@ -191,6 +196,10 @@ if(NOT MUON_TARGET_NAME)
     else()
       set(MUON_TARGET_NAME "windows-amd64")
     endif()
+  elseif(APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "arm64")
+    set(MUON_TARGET_NAME "macos-arm64")
+  elseif(APPLE)
+    set(MUON_TARGET_NAME "macos-amd64")
   elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|amd64")
     set(MUON_TARGET_NAME "linux-amd64")
   elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
@@ -215,6 +224,10 @@ if(NOT MUON_CEF_TARGET_NAME)
     set(MUON_CEF_TARGET_NAME "windows32")
   elseif(MUON_TARGET_NAME STREQUAL "windows-amd64")
     set(MUON_CEF_TARGET_NAME "windows64")
+  elseif(MUON_TARGET_NAME STREQUAL "macos-arm64")
+    set(MUON_CEF_TARGET_NAME "macosarm64")
+  elseif(MUON_TARGET_NAME STREQUAL "macos-amd64")
+    set(MUON_CEF_TARGET_NAME "macosx64")
   else()
     message(FATAL_ERROR
       "Unsupported MUON_TARGET_NAME: ${MUON_TARGET_NAME}")
@@ -222,7 +235,7 @@ if(NOT MUON_CEF_TARGET_NAME)
 endif()
 if(NOT MUON_CEF_VERSION)
   get_filename_component(MUON_CEF_ROOT_NAME "${CEF_ROOT}" NAME)
-  if(MUON_CEF_ROOT_NAME MATCHES "^cef_binary_(.+)_([^_]+.*)$")
+  if(MUON_CEF_ROOT_NAME MATCHES "^cef_binary_(.+)_${MUON_CEF_TARGET_NAME}(_minimal)?$")
     set(MUON_CEF_VERSION "${CMAKE_MATCH_1}")
   endif()
 endif()
@@ -239,7 +252,7 @@ muon_cef_api_hash("${CEF_ROOT}/include/cef_api_versions.h"
   "${MUON_TARGET_NAME}" "${MUON_CEF_API_VERSION}" MUON_CEF_API_HASH)
 
 set(MUON_CARDIO_GLIB_TARGETS)
-if(NOT WIN32)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   find_package(PkgConfig REQUIRED)
   pkg_check_modules(MUON_GLIB REQUIRED IMPORTED_TARGET glib-2.0)
   pkg_check_modules(MUON_GIO REQUIRED IMPORTED_TARGET "gio-2.0>=2.74")
@@ -295,7 +308,7 @@ if(LIBFFI_ROOT)
     )
   find_library(LIBFFI_LIBRARY
     NAMES ffi libffi
-    HINTS "${LIBFFI_ROOT}/lib"
+    HINTS "${LIBFFI_ROOT}/lib" "${LIBFFI_ROOT}/.libs"
     NO_DEFAULT_PATH
     NO_CMAKE_FIND_ROOT_PATH
     )
@@ -508,7 +521,10 @@ if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND NOT EXISTS "${CEF_LIB_DEBUG}")
   set(CEF_BINARY_DIR_EFFECTIVE "${CEF_BINARY_DIR_RELEASE}")
 endif()
 
-ADD_LOGICAL_TARGET(libcef_lib "${CEF_LIB_DEBUG_EFFECTIVE}" "${CEF_LIB_RELEASE}")
+if(NOT APPLE)
+  # macOS uses CefScopedLibraryLoader to load the bundled framework.
+  ADD_LOGICAL_TARGET(libcef_lib "${CEF_LIB_DEBUG_EFFECTIVE}" "${CEF_LIB_RELEASE}")
+endif()
 add_subdirectory("${CEF_LIBCEF_DLL_WRAPPER_PATH}" libcef_dll_wrapper)
 target_compile_definitions(libcef_dll_wrapper PUBLIC
   CEF_API_VERSION=${MUON_CEF_API_VERSION}
@@ -644,6 +660,8 @@ set(MUON_CARDIO_RUNTIME_LIBRARY_NAME
 include("${MUON_COMMON_ROOT}/../../sdk/cmake/MuonRuntimeProfile.cmake")
 if(WIN32)
   muon_runtime_cardio_definitions(windows MUON_CARDIO_CONFIG_DEFINES)
+elseif(APPLE)
+  muon_runtime_cardio_definitions(macos MUON_CARDIO_CONFIG_DEFINES)
 else()
   muon_runtime_cardio_definitions(linux MUON_CARDIO_CONFIG_DEFINES)
 endif()
@@ -672,6 +690,11 @@ target_link_libraries(cardio_shared PRIVATE
   ${MUON_CARDIO_GLIB_TARGETS}
   )
 MUON_APPLY_SANITIZERS(cardio_shared)
+if(APPLE)
+  target_link_libraries(cardio_shared PUBLIC "-framework CoreFoundation")
+  set_target_properties(cardio_shared PROPERTIES
+    BUILD_WITH_INSTALL_NAME_DIR ON INSTALL_NAME_DIR "@rpath")
+endif()
 
 add_library(muon_cardio INTERFACE)
 target_compile_definitions(muon_cardio INTERFACE
@@ -764,6 +787,7 @@ MUON_APPLY_SANITIZERS(muon_rpc_core)
 include("${MUON_COMMON_ROOT}/cmake/MuonPluginRuntimeCore.cmake")
 muon_add_plugin_runtime_core(muon_plugin_runtime_core)
 
+if(NOT APPLE)
 if(WIN32)
   set(MUON_SERVICE_PLATFORM windows)
 else()
@@ -845,6 +869,7 @@ else()
   target_link_libraries(muon_service_host PRIVATE muon_llhttp)
 endif()
 MUON_APPLY_SANITIZERS(muon_service_host)
+endif()
 
 set(APP_SOURCES
   src/main.cpp
@@ -1012,6 +1037,20 @@ elseif(MSVC)
     )
 endif()
 
+if(APPLE)
+  list(REMOVE_ITEM APP_SOURCES
+    src/config/muon_autostart.cpp
+    src/plugins/builtin/muon_builtin_services.cpp
+    src/plugins/builtin/muon_builtin_fs_gio_read_source.cpp)
+  list(APPEND APP_SOURCES
+    src/platform/muon_macos.mm
+    src/platform/muon_macos_dialogs.mm)
+  set_source_files_properties(src/platform/muon_macos.mm src/platform/muon_macos_dialogs.mm
+    PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  add_library(muon_ui STATIC
+    src/ui/muon_ui_notification_activation.cpp
+    src/ui/muon_ui_title_bar.cpp)
+else()
 add_library(muon_ui SHARED
   ${MUON_COMMON_ROOT}/src/muon_json_helpers.cpp
   ${MUON_COMMON_ROOT}/src/muon_json_helpers.h
@@ -1025,6 +1064,7 @@ add_library(muon_ui SHARED
   src/ui/muon_ui_title_bar.cpp
   src/ui/muon_ui_title_bar.h
   )
+endif()
 set_target_properties(muon_ui PROPERTIES
   OUTPUT_NAME "muon-ui"
   PREFIX "lib"
@@ -1052,7 +1092,7 @@ if(WIN32)
     shell32
     uuid
     )
-else()
+elseif(NOT APPLE)
   target_link_libraries(muon_ui PRIVATE
     PkgConfig::MUON_GTK3
     )
@@ -1071,7 +1111,12 @@ set(MUON_CORE_PAYLOAD_ITEMS
   "muon-service-host${CMAKE_EXECUTABLE_SUFFIX}"
   "node-service-bridge.mjs"
   )
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+if(APPLE)
+  set(MUON_CORE_PAYLOAD_ITEMS
+    "${APP_EXECUTABLE_NAME}"
+    "muon-helper"
+    "${MUON_CARDIO_RUNTIME_LIBRARY_NAME}")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   list(APPEND MUON_CORE_PAYLOAD_ITEMS
     "muon-executor-supervisor${CMAKE_EXECUTABLE_SUFFIX}"
     )
@@ -1309,7 +1354,16 @@ if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_dependencies(${APP_NAME} muon_notification_renderer)
   target_include_directories(${APP_NAME} PRIVATE "${MUON_NOTIFICATION_RENDERER_DIR}")
 endif()
-SET_EXECUTABLE_TARGET_PROPERTIES(${APP_NAME})
+if(APPLE)
+  target_link_libraries(${APP_NAME} PRIVATE "-framework UniformTypeIdentifiers")
+  target_include_directories(${APP_NAME} SYSTEM PRIVATE "${CEF_ROOT}")
+  target_compile_definitions(${APP_NAME} PRIVATE ${CEF_COMPILER_DEFINES})
+  set_target_properties(${APP_NAME} PROPERTIES
+    BUILD_WITH_INSTALL_RPATH ON
+    INSTALL_RPATH "@executable_path/../Frameworks;@executable_path/../../..")
+else()
+  SET_EXECUTABLE_TARGET_PROPERTIES(${APP_NAME})
+endif()
 target_compile_features(${APP_NAME} PRIVATE cxx_std_20)
 set_target_properties(${APP_NAME} PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${MUON_RUNTIME_DIR}"
@@ -1318,14 +1372,14 @@ target_link_libraries(${APP_NAME} PRIVATE
   muon_ui
   muon_cardio
   muon_plugin_runtime_core
-  muon_service_desktop
+  $<$<NOT:$<BOOL:${APPLE}>>:muon_service_desktop>
   muon_rpc_core
   muon_sha2
   muon_sha1
   muon_llhttp
   muon_wslay
   libcef_dll_wrapper
-  libcef_lib
+  $<$<NOT:$<BOOL:${APPLE}>>:libcef_lib>
   yyjson
   miniz
   ${LIBFFI_TARGET}
@@ -1380,6 +1434,37 @@ if(MUON_BUILD_TESTS)
   target_compile_definitions(${APP_NAME} PRIVATE MUON_TEST_BUILD)
 endif()
 MUON_APPLY_SANITIZERS(${APP_NAME})
+
+if(APPLE OR MUON_BUILD_TESTS)
+  enable_testing()
+  add_executable(muon_macos_paths_test
+    ../cef-test/native/muon_macos_paths_test.cpp
+    src/config/muon_paths.cpp)
+  target_compile_features(muon_macos_paths_test PRIVATE cxx_std_20)
+  target_include_directories(muon_macos_paths_test PRIVATE src)
+  add_test(NAME macos_paths COMMAND muon_macos_paths_test)
+  if(NOT WIN32)
+    add_executable(muon_builtin_fs_posix_test
+      ../cef-test/native/muon_builtin_fs_posix_test.cpp)
+    target_compile_features(muon_builtin_fs_posix_test PRIVATE cxx_std_20)
+    target_include_directories(muon_builtin_fs_posix_test PRIVATE src)
+    target_link_libraries(muon_builtin_fs_posix_test PRIVATE ${MUON_CARDIO_GLIB_TARGETS})
+    add_test(NAME builtin_fs_posix COMMAND muon_builtin_fs_posix_test)
+  endif()
+endif()
+
+if(APPLE)
+  # App bundle creation, framework placement and signing happen in the CLI.
+  enable_testing()
+  add_executable(muon_server_socket_test
+    ../cef-test/native/muon_server_socket_test.cpp
+    ${MUON_COMMON_ROOT}/src/server/muon_server_socket.cpp)
+  target_compile_features(muon_server_socket_test PRIVATE cxx_std_20)
+  target_include_directories(muon_server_socket_test PRIVATE "${MUON_COMMON_ROOT}/src")
+  target_link_libraries(muon_server_socket_test PRIVATE muon_cardio)
+  add_test(NAME server_socket COMMAND muon_server_socket_test)
+  return()
+endif()
 
 if(NOT MUON_RUNTIME_INCLUDE_APP_FILES AND CMAKE_BUILD_TYPE STREQUAL "Release")
   foreach(target IN ITEMS ${APP_NAME} muon_service_host)

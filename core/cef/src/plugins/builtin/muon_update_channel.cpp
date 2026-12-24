@@ -142,6 +142,7 @@ static cardio::promise<void> WriteRequests(std::shared_ptr<UpdateChannel> state)
 }
 
 void OpenLauncherChannel() {
+#if !defined(__APPLE__)
   const auto* text = std::getenv("MUON_UPDATE_CHANNEL");
   if (!text) return;
   std::uintptr_t value = 0;
@@ -156,6 +157,7 @@ void OpenLauncherChannel() {
   auto state = std::make_shared<UpdateChannel>();
   state->transport = AdoptMuonLauncherTransport(value);
   channel = std::move(state);
+#endif
 }
 
 bool HasLauncherChannel() { return channel != nullptr; }

@@ -691,6 +691,8 @@ static void* GetMuonDynamicLibrarySymbol(MuonPluginRuntimeImpl* impl,
 static const char* GetMuonPluginLibraryExtension() {
 #if defined(_WIN32)
   return ".dll";
+#elif defined(__APPLE__)
+  return ".dylib";
 #else
   return ".so";
 #endif

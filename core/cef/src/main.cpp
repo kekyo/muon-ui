@@ -35,6 +35,9 @@
 #include "muon_filesystem.h"
 #include "plugins/builtin/muon_builtin_services.h"
 #include "services/muon_service_session.h"
+#if defined(__APPLE__)
+#include "platform/muon_macos.h"
+#endif
 
 #if defined(__linux__)
 #include "notifications/muon_notification_linux.h"
@@ -65,6 +68,7 @@ static CefMainArgs CreateMainArgs(int argc, char* argv[]) {
 #endif
 }
 
+#if !defined(__APPLE__)
 static cardio::promise<void> PrepareLogin(const MuonConfig& config,
     const std::vector<std::filesystem::path>& paths, bool setup,
     bool& show_ui, int& result, std::function<void()> finished) {
@@ -90,6 +94,7 @@ static cardio::promise<void> PrepareLogin(const MuonConfig& config,
   }
   finished();
 }
+#endif
 
 NO_STACK_PROTECTOR static int RunMuon(int argc, char* argv[]) {
   SetMuonStartupCommandLine(argc, argv);
@@ -142,6 +147,10 @@ NO_STACK_PROTECTOR static int RunMuon(int argc, char* argv[]) {
   cardio::dispatcher_group group;
   cardio::dispatcher_host_win32_auto d(group);
   dispatcher = &d;
+#elif CARDIO_WITH_CFRUNLOOP
+  cardio::dispatcher_group group;
+  cardio::dispatcher_host_cfrunloop_auto d(group);
+  dispatcher = &d;
 #endif
 
 #if defined(__linux__)
@@ -161,6 +170,7 @@ NO_STACK_PROTECTOR static int RunMuon(int argc, char* argv[]) {
   }
 #endif
 
+#if !defined(__APPLE__)
   bool login = false;
   bool setup = false;
   bool subprocess = false;
@@ -191,11 +201,19 @@ NO_STACK_PROTECTOR static int RunMuon(int argc, char* argv[]) {
 #endif
     if (result != 0 || !show_ui) { ShutdownMuonLogger(); return result; }
   }
+#endif
 
   auto main_args = CreateMainArgs(argc, argv);
 
   CefRefPtr<MuonApp> app(
       new MuonApp(config, cef_log_path, config_paths, dispatcher));
+#if defined(__APPLE__)
+  if (IsMuonMacOSHelper(argc, argv)) {
+    const auto result = CefExecuteProcess(main_args, app.get(), nullptr);
+    ShutdownMuonLogger();
+    return result;
+  }
+#else
   const auto exit_code = CefExecuteProcess(main_args, app.get(), nullptr);
   if (exit_code >= 0) {
     ShutdownMuonLogger();
@@ -207,6 +225,7 @@ NO_STACK_PROTECTOR static int RunMuon(int argc, char* argv[]) {
       !RefreshMuonAppImageAutostart(autostart_options, &error_message)) {
     std::fprintf(stderr, "muon autostart update failed: %s\n", error_message.c_str());
   }
+#endif
 
   auto settings =
       CreateMuonCefSettings(config, executable_directory, cef_log_path);
@@ -272,6 +291,10 @@ NO_STACK_PROTECTOR int wmain(int argc, wchar_t* argv[]) {
   for (auto& value : values) arguments.push_back(value.data());
   arguments.push_back(nullptr);
   return RunMuon(argc, arguments.data());
+}
+#elif defined(__APPLE__)
+NO_STACK_PROTECTOR int main(int argc, char* argv[]) {
+  return RunMuonMacOS(argc, argv, RunMuon);
 }
 #else
 NO_STACK_PROTECTOR int main(int argc, char* argv[]) {

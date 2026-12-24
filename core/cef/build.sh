@@ -347,7 +347,7 @@ bash "${SCRIPT_DIR}/build_wslay.sh"
 bash "${SCRIPT_DIR}/build_miniz.sh"
 MINIZ_ARGS=("-DMINIZ_SOURCE_DIR=${OUTPUT_ROOT}/.deps/src/miniz-${MINIZ_VERSION}")
 
-CEF_VERSION="147.0.14+g76d2442+chromium-147.0.7727.138"
+source "${SCRIPT_DIR}/cef_version.sh"
 CEF_DIST_SUFFIX="${CEF_ARCH}_minimal"
 CEF_PACKAGE="cef_binary_${CEF_VERSION}_${CEF_DIST_SUFFIX}.tar.bz2"
 CEF_CACHE_DIR="${OUTPUT_ROOT}/.cef"

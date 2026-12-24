@@ -636,10 +636,12 @@ bool MuonApp::RequestShutdown(int32_t exit_code) {
   if (!shutdown_requested_) {
     exit_code_ = static_cast<int>(exit_code);
     shutdown_requested_ = true;
+#if !defined(__APPLE__)
     // A development recycle replaces only the UI. Its supervisor retains the
     // service host, saved preferences, and any resident service generations.
     if (!config_.service_development || exit_code != kMuonRecycleExitCode)
       RequestMuonBuiltinServicesShutdown();
+#endif
   }
   return true;
 }
@@ -728,7 +730,9 @@ void MuonApp::OnContextInitialized() {
                                 std::move(launcher_policy), plugin_capability_policies_);
   InitializeMuonBuiltinEnvironments(config_.config);
   InitializeMuonBuiltinNotifications(config_);
+#if !defined(__APPLE__)
   InitializeMuonBuiltinServices(config_, config_paths_);
+#endif
   const auto rpc_bridge = CreateMuonCefRpcBridge();
   const auto plugin_runtime =
       CreateMuonPluginRuntime(config_.plugin.path, std::move(plugins),

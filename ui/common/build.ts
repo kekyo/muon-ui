@@ -13,7 +13,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { type MuonDesktopTarget } from "./targets.js";
+import { isAppleTarget, type MuonDesktopTarget } from "./targets.js";
 
 import type {
   InternalMuonBuildOptions,
@@ -82,7 +82,11 @@ export async function buildMuonApp(
   options: MuonBuildOptions = {},
 ): Promise<MuonBuildResult> {
   const targets = resolveBuildTargets(options);
-  const desktop = targets.filter((target) => target !== "android");
+  const desktop = targets.filter(
+    (target) => target !== "android" && !isAppleTarget(target),
+  );
+  if (targets.some(isAppleTarget))
+    throw new Error("Apple runtime is not staged.");
   if (desktop.length === 0 && options.includeCef)
     throw new Error("--include-cef requires a desktop target.");
   const buildDesktop = async () =>

@@ -18,6 +18,7 @@ import type {
   ViteDevServer,
   WatchOptions,
 } from "vite";
+import { isAppleTarget } from "./targets.ts";
 import { isAbsolute, join, resolve } from "node:path";
 import {
   readBuildConfig,
@@ -612,7 +613,7 @@ const createMuonPlugin = (
         ...(normalizedTargets.length
           ? { targets: normalizedTargets, allTargets: false }
           : {}),
-      }).filter((target) => target !== "android");
+      }).filter((target) => target !== "android" && !isAppleTarget(target));
     let projectConfigIgnored = false;
     developmentInputs = [];
     resolvedPluginAccess = await resolveMuonPluginAccessOptions({

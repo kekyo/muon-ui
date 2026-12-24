@@ -11,7 +11,7 @@ import {
   resolveMuonViteBuildOptions,
 } from "./build-sequence.js";
 
-import { allMuonTargets } from "./targets.js";
+import { isAppleTarget, allMuonTargets } from "./targets.js";
 import { readBuildConfig, resolveBuildTargets } from "./build-config.ts";
 
 import type { MuonPackOptions, MuonPackResult } from "./pack-types.js";
@@ -50,7 +50,7 @@ export const packMuonApp = async (
             .map((target) => target.trim().toLowerCase())
             .filter((target) => target.length > 0)
             .flatMap((target) =>
-              target === "android"
+              target === "android" || isAppleTarget(target)
                 ? [target]
                 : normalizePackTargetSelectors([target]),
             ),
@@ -81,7 +81,11 @@ export const packMuonApp = async (
     throw new Error("Specify at least one package type with --type.");
   if (types?.includes("apk") && !targets.includes("android"))
     throw new Error("APK packaging requires an Android target.");
-  const desktop = targets.filter((target) => target !== "android");
+  const desktop = targets.filter(
+    (target) => target !== "android" && !isAppleTarget(target),
+  );
+  if (targets.some(isAppleTarget))
+    throw new Error("Apple pack requires distribution signing.");
   const formats = types?.filter((type) => type !== "apk");
   if (desktop.length === 0 && formats?.length)
     throw new Error("Android supports --type apk only.");

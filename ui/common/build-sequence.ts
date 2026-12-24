@@ -26,7 +26,7 @@ import type { MuonProgressCallback } from "./progress.js";
 import { assertMuonNodeProjectViteBuildIsSafe } from "../cef/node-project.js";
 import type { MuonRuntimePluginConfig } from "./capability.js";
 import type { InternalMuonBuildOptions } from "./build-types.ts";
-import { allMuonTargets } from "./targets.ts";
+import { selectHostTargets, allMuonTargets } from "./targets.ts";
 
 /**
  * Environment variable used to prevent the Vite plugin build hook from running
@@ -379,6 +379,8 @@ export const resolveMuonBuildSequenceOptions = async (
   options: MuonBuildSequenceOptions = {},
   loadedProject?: MuonBuildSequenceProject,
 ): Promise<MuonBuildOptions> => {
+  if (options.targets?.length || options.allTargets)
+    selectHostTargets(options.targets, options.allTargets);
   const internalOptions = options as InternalMuonBuildSequenceOptions;
   const progress = internalOptions.progress;
   const project =

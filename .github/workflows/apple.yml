@@ -1,0 +1,61 @@
+name: Apple
+on:
+  push:
+    branches: ['feature/plan31', develop, main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: apple-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  runtime:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-26, arch: arm64, target: macos-arm64 }
+          - { runner: macos-26-intel, arch: x86_64, target: macos-amd64 }
+          - { runner: macos-26, arch: arm64, target: ios }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24
+      - name: Check toolchain and host
+        run: |
+          sw_vers
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          xcodebuild -version
+          xcodebuild -showsdks
+          for tool in autoconf automake libtool make ninja coreutils; do
+            brew list --versions "$tool" >/dev/null || brew install "$tool"
+          done
+          echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
+      - name: Run native Mac tests
+        if: matrix.target != 'ios'
+        run: bash core/apple/verify-runtime.sh macosx
+      - name: Link for iPhone and run the same driver in Simulator
+        if: matrix.target == 'ios'
+        run: |
+          bash core/apple/verify-runtime.sh iphoneos
+          xcrun simctl list devices available
+          export MUON_SIMULATOR=$(node core/apple/select-simulator.mjs)
+          echo "MUON_SIMULATOR=$MUON_SIMULATOR" >> "$GITHUB_ENV"
+          xcrun simctl bootstatus "$MUON_SIMULATOR" -b
+          bash core/apple/verify-runtime.sh iphonesimulator
+      - name: Collect diagnostics
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: diagnostics-${{ matrix.target }}
+          path: |
+            .run/apple/**/*.log
+            ~/Library/Logs/DiagnosticReports/muon*.ips
+          include-hidden-files: true

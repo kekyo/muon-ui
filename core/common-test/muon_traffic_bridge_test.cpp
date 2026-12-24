@@ -22,6 +22,7 @@
 static const tra_ffic_type kI32Type = {
     TRA_FFIC_TYPE_INT32,
     nullptr,
+    0, nullptr,
 };
 
 static const tra_ffic_type kI32FunctionArgs[] = {
@@ -39,11 +40,13 @@ static const tra_ffic_signature kI32FunctionSignature = {
 static const tra_ffic_type kI32FunctionType = {
     TRA_FFIC_TYPE_FUNCTION,
     &kI32FunctionSignature,
+    0, nullptr,
 };
 
 static const tra_ffic_type kBufferViewType = {
     TRA_FFIC_TYPE_BUFFER_VIEW,
     nullptr,
+    0, nullptr,
 };
 
 static const tra_ffic_type kBufferViewFunctionArgs[] = {

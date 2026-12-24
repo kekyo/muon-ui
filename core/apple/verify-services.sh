@@ -22,6 +22,7 @@ mkdir -p "$out/headers"
 cp "../common/.deps/quickjs/quickjs-$version/quickjs.h" "$out/headers/"
 export QUICKJS_INCLUDE_DIR="$out/headers"
 "$make_tool" -j3 OUT="$host" "$host/muon-quickjs-compiler"
+if [[ ${2:-} == --compiler-only ]]; then exit 0; fi
 mkdir -p "$out"
 # These two inputs are intentionally produced by the host tool.
 "$host/muon-quickjs-compiler" fixture.mjs muon:fixture < quickjs-bytecode.mjs > "$out/quickjs-bytecode.qbc"

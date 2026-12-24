@@ -58,11 +58,13 @@ jobs:
         if: matrix.target == 'ios'
         run: |
           xcrun simctl list devices available
-          export MUON_SIMULATOR=$(node core/apple/select-simulator.mjs)
+          MUON_SIMULATOR=$(node core/apple/select-simulator.mjs)
+          export MUON_SIMULATOR
           echo "MUON_SIMULATOR=$MUON_SIMULATOR" >> "$GITHUB_ENV"
-          xcrun simctl boot "$MUON_SIMULATOR"
+          xcrun simctl bootstatus "$MUON_SIMULATOR" -b &
+          boot=$!
           bash core/apple/verify-runtime.sh iphoneos
-          xcrun simctl bootstatus "$MUON_SIMULATOR" -b
+          wait "$boot"
           bash core/apple/verify-runtime.sh iphonesimulator
       - name: Run native Mac tests
         if: matrix.target != 'ios'
@@ -70,11 +72,8 @@ jobs:
       - name: Build static XCFramework
         if: matrix.target == 'ios'
         run: bash core/apple/build-ios.sh
-      - name: Check portable services and stage the host compiler
-        run: |
-          sdk=macosx
-          if [[ "${{ matrix.target }}" == ios ]]; then sdk=iphonesimulator; fi
-          bash core/apple/verify-services.sh "$sdk"
+      - name: Stage the host compiler
+        run: bash core/apple/verify-services.sh macosx --compiler-only
       - run: bash core/apple/stage.sh "${{ matrix.target }}"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
@@ -88,7 +87,14 @@ jobs:
           npm run build:js --workspace muon-ui
           tar -C ui/dist -xzf ".run/apple/${{ matrix.target }}.tgz"
           npm pack --ignore-scripts --workspace muon-ui --pack-destination .run/apple
+      - name: Check portable service lifecycle and bytecode
+        id: services
+        run: |
+          sdk=macosx
+          if [[ "${{ matrix.target }}" == ios ]]; then sdk=iphonesimulator; fi
+          bash core/apple/verify-services.sh "$sdk"
       - name: Exercise offline and development launches
+        if: "!cancelled() && (success() || steps.services.outcome == 'failure')"
         run: node core/apple/smoke.mjs "${{ matrix.target }}" .run/apple/muon-ui-*.tgz
       - name: Verify signed plugin calls and service drivers
         run: |

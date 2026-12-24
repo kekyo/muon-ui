@@ -49,6 +49,20 @@ export const verifyFramework = async (path: string) => {
   }
 };
 
+/** The Intel archive contains unsigned dylibs. Seal nested code first on either CPU. */
+export const signFramework = async (
+  path: string,
+  sign: (file: string) => Promise<void> = async (file) => {
+    await run("codesign", ["--force", "--sign", "-", file]);
+  },
+) => {
+  const libs = join(path, "Libraries");
+  for (const name of (await readdir(libs)).sort()) {
+    if (name.endsWith(".dylib")) await sign(join(libs, name));
+  }
+  await sign(path);
+};
+
 const digest = async (file: string) => {
   const hash = createHash("sha256");
   for await (const chunk of createReadStream(file)) hash.update(chunk);
@@ -130,7 +144,7 @@ export const buildMac = async (
     await verifyFramework(source);
     const framework = join(frameworks, frameworkName + ".framework");
     await rename(source, framework);
-    await run("codesign", ["--force", "--sign", "-", framework]);
+    await signFramework(framework);
   } finally {
     await rm(temp, { recursive: true, force: true });
   }

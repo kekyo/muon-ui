@@ -40,3 +40,23 @@ test("follows framework links only inside the verified bundle", async () => {
     await rm(tmp, { force: true, recursive: true });
   }
 });
+
+test("signs nested CEF libraries before their enclosing framework", async () => {
+  const { signFramework } = await import("../apple/mac.ts");
+  const root = await mkdtemp(join(tmpdir(), "muon-cef-sign-"));
+  try {
+    await mkdir(join(root, "Libraries"));
+    const libraries = ["libEGL.dylib", "libGLESv2.dylib"].map((name) =>
+      join(root, "Libraries", name),
+    );
+    for (const file of [...libraries, join(root, "Libraries/vk.json")])
+      await writeFile(file, "fixture");
+    const signed: string[] = [];
+    await signFramework(root, async (file: string) => {
+      signed.push(file);
+    });
+    expect(signed).toEqual([...libraries, root]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

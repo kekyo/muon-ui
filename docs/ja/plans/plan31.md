@@ -452,6 +452,66 @@ UbuntuでFilesの画面と端末ごとのファイル操作を分け、既存の
 - FilesでSimulatorとファイルを往復させ、アプリから転送結果を読み取れる。利用できない操作には理由を表示する。
 - CIの結果から、使ったnpmアーカイブ、実行環境、再現手順、実機と配布環境で確認する項目を特定できる。
 
+#### 第8段階の検証手順
+
+[CI](../../../.github/workflows/ci.yml)の実行画面でコミットIDを確認します。[Apple向けジョブ](../../../.github/workflows/apple.yml)には、実行したMacのCPU、macOSとXcodeのバージョン、SDKの一覧が記録されます。iOSのジョブには利用可能なSimulatorの一覧も残ります。
+
+| 成果物 | 確認できる内容 |
+| --- | --- |
+| `native-ubuntu` | 共通のJavaScript、Linux x64、Windowsの32・64ビット版、Androidのランタイム |
+| `native-macos-arm64`、`native-macos-amd64`、`native-ios` | 各対象のネイティブ部品。付属のJSONにコミットID、ホストのCPU、SDK、各ファイルのSHA-256を記録 |
+| `examples-対象名` | サンプルのプラグイン、ネイティブサービス、QuickJS用の開発SDK |
+| `combined-muon-ui` | `assembled-archive` ジョブが作ったnpmアーカイブと `SHA256SUMS` |
+
+各OSの `consumer` ジョブは同じアーカイブを使います。対象ごとの開発用アーカイブだけで起動した場合や、統合後のジョブを実行できなかった場合は、第8段階の完了判定を保留します。
+
+##### 同じアーカイブでの再実行
+
+対象のコミットをチェックアウトし、リポジトリのルートで実行します。`RUN_ID` にはGitHub Actionsの実行IDを設定します。Node.jsはCIと同じ24を使います。
+
+```bash
+out=$(mktemp -d)
+gh run download "$RUN_ID" -n combined-muon-ui -D "$out"
+(cd "$out" && shasum -a 256 -c SHA256SUMS)
+```
+
+UbuntuではJDKとAndroid SDKを用意し、次のコマンドでLinuxのtar.gz、WindowsのZIP、AndroidのAPKを作ります。テスト用の署名鍵は一時ディレクトリに作成し、検証後に削除します。
+
+```bash
+node core/apple/ubuntu-smoke.mjs "$out"/muon-ui-*.tgz
+```
+
+Macでは `target` に `macos-arm64`、`macos-amd64`、`ios` のいずれかを指定します。macOS版はMacのCPUに合わせます。iOS版の確認にはXcodeとiPhone Simulatorが必要です。
+
+```bash
+target=ios
+gh run download "$RUN_ID" -n "examples-$target" -D "$out/examples-$target"
+if [ "$target" = ios ]; then
+  MUON_SIMULATOR=$(node core/apple/select-simulator.mjs)
+  export MUON_SIMULATOR
+  xcrun simctl bootstatus "$MUON_SIMULATOR" -b
+fi
+node core/apple/smoke.mjs "$target" "$out"/muon-ui-*.tgz "$out/examples-$target"/*/*.tgz
+```
+
+テストは[サンプル](../../../core/apple/sample)をリポジトリ外にコピーし、取得したアーカイブを `npm install` で導入します。最初にビルドしたアプリを別の場所に移して起動します。
+
+次に開発サーバーを起動してJavaScriptを書き換えます。画面の表示が `passed 1` から `passed 2` に変われば、変更が反映されています。iOSではFilesでMacから送ったファイルをアプリが読み、書き戻した内容をMacで照合します。
+
+##### LinuxのArm版も含める場合
+
+通常のCIでビルドするLinux版はx64です。全CPU向けのパッケージを作る場合は、同じコミットのApple向け成果物を取得し、Ubuntuの[セルフビルド環境](../muon-ui-self-build-advanced-topic.md)で次のコマンドを実行します。
+
+```bash
+native=$(mktemp -d)
+for target in macos-arm64 macos-amd64 ios; do
+  gh run download "$RUN_ID" -n "native-$target" -D "$native"
+done
+MUON_APPLE_PAYLOAD_DIR="$native" bash build_package.sh --target all
+```
+
+iOS実機用SDKでのリンクとSimulatorでの実行結果は分けて記録します。実機での起動は第9段階、DMGの公証とIPAの書き出しは第10段階で確認します。
+
 ### 第9段階　手元のMacとiOS実機での検証
 
 手元のMacで使うのは第8段階で検証したnpmアーカイブとサンプルです。Macではウィンドウ、入力、ダイアログ、通知、DevToolsを対話的に確認し、CIで取得した結果と照合します。iPhoneでは開発署名、ペアリング済み端末の選択、インストール、Macの開発サーバーへの接続を確認します。

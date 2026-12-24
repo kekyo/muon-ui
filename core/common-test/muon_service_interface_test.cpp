@@ -79,7 +79,10 @@ int main() {
   }
   assert(std::get<double>(DecodeMuonServiceValue(f64, "\"1e-07\"").data) == 1e-7);
   assert(std::get<double>(DecodeMuonServiceValue(f64, "\"0e-999\"").data) == 0);
-  for (const auto* json : {"1", "\"01\"", "\"+1\"", "\".5\"", "\"1.\"", "\"1e999\"", "\"1e-999\"", "\"nan\"", "\"0x1p0\""})
+  for (const auto* json : {"\"-0\"", "\"-0.00E+5\"", "\"-0e-999\""})
+    assert(std::signbit(std::get<double>(DecodeMuonServiceValue(f64, json).data)));
+  for (const auto* json : {"1", "\"01\"", "\"+1\"", "\".5\"", "\"1.\"", "\"1e999\"",
+      "\"1e-999\"", "\"nan\"", "\"0x1p0\"", "\"\\t1\"", "\"1\\n\"", "\"-0.1e-999\""})
     Reject([&] { DecodeMuonServiceValue(f64, json); });
   Reject([&] { EncodeMuonServiceValue(f64, {std::numeric_limits<double>::infinity()}); });
 

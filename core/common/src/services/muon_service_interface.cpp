@@ -155,15 +155,19 @@ static Integer Decimal(yyjson_val* value) {
 static double Float(yyjson_val* value) {
   const auto text = Text(value);
   Require(!text.empty() && text.size() <= 32);
-  // Checking the JSON number grammar also rejects from_chars extensions such
-  // as nan, inf, a missing integer/fraction part, and leading zeroes.
-  const auto number_doc = Read(text);
-  Require(yyjson_is_num(yyjson_doc_get_root(number_doc.get())));
-  Require(text.front() != ' ' && text.back() != ' ');
-  auto result = double{};
-  const auto parsed = std::from_chars(text.data(), text.data() + text.size(), result);
-  Require(parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size() && std::isfinite(result));
-  return result;
+  // The JSON number grammar rejects nan, inf, a missing integer/fraction part,
+  // and leading zeroes. Apple's older libc++ lacks floating-point charconv.
+  yyjson_val number{};
+  const auto* end = yyjson_read_number(text.c_str(), &number, 0, nullptr, nullptr);
+  Require(end == text.data() + text.size());
+  const auto result = yyjson_get_num(&number);
+  Require(std::isfinite(result));
+  if (result != 0) return result;
+  // Reject underflow just like the SDK, while preserving a literal -0 even
+  // when the JSON reader represents it as an integer.
+  const auto mantissa = std::string_view(text).substr(0, text.find_first_of("eE"));
+  Require(mantissa.find_first_of("123456789") == std::string_view::npos);
+  return text.front() == '-' ? -0.0 : 0.0;
 }
 
 static constexpr auto kBase64 = std::string_view("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/");
@@ -274,10 +278,12 @@ static yyjson_mut_val* Encode(yyjson_mut_doc* doc, const MuonServiceType& type,
     case MUON_SERVICE_VALUE_FLOAT64: {
       const auto number = Get<double>(value);
       Require(std::isfinite(number));
-      char text[128];
-      const auto encoded = std::to_chars(text, text + sizeof(text), number);
-      Require(encoded.ec == std::errc{});
-      return yyjson_mut_strncpy(doc, text, static_cast<size_t>(encoded.ptr - text));
+      yyjson_mut_val decimal{};
+      yyjson_mut_set_real(&decimal, number);
+      char text[40];
+      const auto* end = yyjson_mut_write_number(&decimal, text);
+      Require(end != nullptr);
+      return yyjson_mut_strncpy(doc, text, static_cast<size_t>(end - text));
     }
     case MUON_SERVICE_VALUE_STRING: {
       const auto& text = Get<std::string>(value);

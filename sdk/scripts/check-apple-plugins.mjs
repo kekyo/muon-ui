@@ -1,14 +1,23 @@
-// Build both sample packages on Apple runners. Recheck the resulting archives
+// Build the sample plugins and service on Apple runners. Recheck the resulting archives
 // on other hosts with --verify, without executing any target code.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import {
   getPluginTarget,
   packagePlugin,
+  packageService,
   readPluginArtifact,
+  readServiceArtifact,
   renderSdkTemplate,
 } from '../dist/index.mjs';
 
@@ -26,6 +35,7 @@ const include = resolve('include');
 const samples = [
   ['counter', 'muon.counter.increment'],
   ['echo', 'muon.echo.echo'],
+  ['worker', undefined],
 ];
 
 const build = async (dir, name) => {
@@ -57,7 +67,9 @@ const build = async (dir, name) => {
       '-dynamiclib',
       '-I' + include,
       ...definitions,
-      join(input, 'plugin.c'),
+      name === 'worker'
+        ? resolve('examples/services/native-echo.c')
+        : join(input, 'plugin.c'),
       '-o',
       output,
       '-Wl,-install_name,' + installName,
@@ -116,19 +128,23 @@ try {
       const dir = join(work, name);
       await mkdir(dir);
       const inputs = await build(dir, name);
-      await packagePlugin({
-        outputDirectory,
-        name,
-        functions: [method],
-        targets: inputs,
-      });
+      const options = { outputDirectory, name, targets: inputs };
+      const manifestName = method ? 'muon-plugin.json' : 'muon-service.json';
+      const exports = { './muon-plugin.json': './' + manifestName };
+      if (method) {
+        await packagePlugin({ ...options, functions: [method] });
+      } else {
+        const manifest = await packageService({ ...options, kind: 'service' });
+        await rename(manifest, join(outputDirectory, manifestName));
+        exports['./muon-service.json'] = './' + manifestName;
+      }
       await writeFile(
         join(outputDirectory, 'package.json'),
         JSON.stringify({
           name: packageName,
           version: '1.0.0',
-          exports: { './muon-plugin.json': './muon-plugin.json' },
-          files: ['muon-plugin.json', 'native'],
+          exports,
+          files: [manifestName, 'native'],
         })
       );
       run(
@@ -158,6 +174,26 @@ try {
     const manifest = require.resolve(
       'muon-sample-' + name + '/muon-plugin.json'
     );
+    if (!method) {
+      assert.equal(
+        manifest,
+        require.resolve('muon-sample-' + name + '/muon-service.json')
+      );
+      const service = await readServiceArtifact(manifest, targets);
+      for (const target of targets) {
+        assert.ok(
+          service.targets[target].binary.exports.includes(
+            'muon_get_service_factory'
+          )
+        );
+      }
+      await assert.rejects(
+        readPluginArtifact(manifest, targets),
+        /artifact kind/
+      );
+      console.log('Verified service ' + name + ' on ' + targets.join(', '));
+      continue;
+    }
     const artifact = await readPluginArtifact(manifest, targets);
     for (const target of targets) {
       assert.deepEqual(artifact.targets[target].binary.functions, [method]);

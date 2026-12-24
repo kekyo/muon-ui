@@ -1,6 +1,8 @@
+import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { promisify } from 'node:util';
 import { expect, it } from 'vitest';
 import {
   getPluginTarget,
@@ -9,6 +11,19 @@ import {
   readPluginArtifact,
   validatePluginLibraryDependencies,
 } from '../src/index.ts';
+
+it('accepts the Apple plugin catalog declaration in a portable C99 build', async () => {
+  await promisify(execFile)('cc', [
+    '-std=c99',
+    '-Wall',
+    '-Wextra',
+    '-Wpedantic',
+    '-Werror',
+    '-fsyntax-only',
+    '-Iinclude',
+    'examples/apple/plugin.c',
+  ]);
+});
 
 // A small, non-executable loader fixture. The Apple runner repeats these
 // assertions with linked dylibs and xcodebuild-created XCFrameworks.

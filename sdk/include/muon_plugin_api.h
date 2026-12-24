@@ -22,7 +22,8 @@
   __attribute__((used, section("__TEXT,__muon_api"))) \
   static const char muon_plugin_catalog[] = names
 #else
-#define MUON_PLUGIN_CATALOG(names)
+/* Keep the declaration valid in strict C99 without emitting catalog data. */
+#define MUON_PLUGIN_CATALOG(names) enum { muon_plugin_catalog_size = sizeof(names) }
 #endif
 
 /** Export a plugin entry point with its unmangled C name. */

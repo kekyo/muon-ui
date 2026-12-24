@@ -51,6 +51,8 @@ case "$sdk" in
   iphoneos) echo "iOS device executable linked (not executed)" ;;
   iphonesimulator)
     codesign --force --sign - "$out/driver"
-    xcrun simctl spawn "${MUON_SIMULATOR:?}" "$out/driver" ;;
+    if [[ ${2:-} != --link-only ]]; then
+      xcrun simctl spawn "${MUON_SIMULATOR:?}" "$out/driver"
+    fi ;;
   *) "$out/driver" ;;
 esac

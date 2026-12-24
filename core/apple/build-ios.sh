@@ -57,9 +57,13 @@ build_runtime_slice() {
   "${compiler[@]}" "$dest/main.mm" "$dest/libMuonRuntime.a" -framework Foundation -framework CoreFoundation \
     -framework CoreGraphics -framework UIKit -framework WebKit -framework UniformTypeIdentifiers -o "$dest/MuonApp"
 }
-build_runtime_slice iphoneos arm64
+# Device and Simulator use disjoint libffi trees. Keep the two Simulator
+# compilations in sequence because they prepare the same source directory.
+build_runtime_slice iphoneos arm64 &
+device_build=$!
 build_runtime_slice iphonesimulator arm64
 build_runtime_slice iphonesimulator x86_64
+wait "$device_build"
 simulator="$PWD/.run/apple/iphonesimulator"
 xcrun lipo -create "$simulator"/{arm64,x86_64}/libMuonRuntime.a -output "$simulator/libMuonRuntime.a"
 libs=(-library "$PWD/.run/apple/iphoneos/arm64/libMuonRuntime.a" -library "$simulator/libMuonRuntime.a")

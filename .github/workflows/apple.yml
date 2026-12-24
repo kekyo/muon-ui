@@ -54,24 +54,27 @@ jobs:
       - name: Build native applications and host runtime
         if: matrix.target != 'ios'
         run: bash core/cef/build_macos.sh "${{ matrix.target }}"
-      - name: Link for iPhone and run the same driver in Simulator
+      - name: Link for iPhone and Simulator during the first boot
         if: matrix.target == 'ios'
         run: |
           xcrun simctl list devices available
           MUON_SIMULATOR=$(node core/apple/select-simulator.mjs)
           export MUON_SIMULATOR
           echo "MUON_SIMULATOR=$MUON_SIMULATOR" >> "$GITHUB_ENV"
-          xcrun simctl bootstatus "$MUON_SIMULATOR" -b &
-          boot=$!
+          xcrun simctl boot "$MUON_SIMULATOR"
           bash core/apple/verify-runtime.sh iphoneos
-          wait "$boot"
-          bash core/apple/verify-runtime.sh iphonesimulator
+          bash core/apple/verify-runtime.sh iphonesimulator --link-only
       - name: Run native Mac tests
         if: matrix.target != 'ios'
         run: bash core/apple/verify-runtime.sh macosx
       - name: Build static XCFramework
         if: matrix.target == 'ios'
         run: bash core/apple/build-ios.sh
+      - name: Run the same driver on the booted Simulator
+        if: matrix.target == 'ios'
+        run: |
+          xcrun simctl bootstatus "$MUON_SIMULATOR" -b
+          xcrun simctl spawn "$MUON_SIMULATOR" "$PWD/.run/apple/iphonesimulator/driver"
       - name: Stage the host compiler
         run: bash core/apple/verify-services.sh macosx --compiler-only
       - run: bash core/apple/stage.sh "${{ matrix.target }}"

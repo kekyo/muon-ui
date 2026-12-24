@@ -47,7 +47,7 @@ const findStep = (steps: unknown[], name: string): Mapping => {
 };
 
 describe("GitHub Actions CI", () => {
-  it("builds and tests on Ubuntu, analyzes all project languages, and does not publish", async () => {
+  it("builds and tests on Ubuntu and macOS, analyzes all project languages, and does not publish", async () => {
     const workflow = requireMapping(
       parse(await readFile(workflowPath, "utf8")),
       "Workflow",
@@ -64,27 +64,101 @@ describe("GitHub Actions CI", () => {
 
     const jobs = requireMapping(workflow.jobs, "Workflow jobs");
     expect(Object.keys(jobs).sort()).toEqual([
+      "apple",
+      "assembled-archive",
       "build-test",
       "codeql",
+      "consumer",
       "platform-tests",
     ]);
     for (const [jobName, value] of Object.entries(jobs)) {
       const job = requireMapping(value, `Job ${jobName}`);
-      expect(job["runs-on"]).toBe(
-        jobName === "codeql" ? "ubuntu-latest" : "ubuntu-24.04",
-      );
+      if (jobName === "apple") {
+        expect(job.uses).toBe("./.github/workflows/apple.yml");
+      } else {
+        expect(job["runs-on"]).toBe(
+          jobName === "consumer"
+            ? "${{ matrix.runner }}"
+            : jobName === "codeql"
+              ? "ubuntu-latest"
+              : "ubuntu-24.04",
+        );
+      }
     }
 
+    const apple = requireMapping(
+      parse(
+        await readFile(
+          new URL("../../.github/workflows/apple.yml", import.meta.url),
+          "utf8",
+        ),
+      ),
+      "Apple workflow",
+    );
+    expect(apple.permissions).toEqual({ contents: "read" });
+    const runtime = requireMapping(
+      requireMapping(apple.jobs, "Apple jobs").runtime,
+      "Apple runtime",
+    );
+    expect(runtime["runs-on"]).toBe("${{ matrix.runner }}");
+    const platforms = [
+      { runner: "macos-26", target: "macos-arm64" },
+      { runner: "macos-26-intel", target: "macos-amd64" },
+      { runner: "macos-26", target: "ios" },
+    ];
+    expect(runtime.strategy).toEqual({
+      "fail-fast": false,
+      matrix: {
+        include: platforms.map((p) => ({
+          ...p,
+          arch: p.target === "macos-amd64" ? "x86_64" : "arm64",
+        })),
+      },
+    });
+    const runtimeSteps = requireSequence(runtime.steps, "Apple runtime steps");
+    expect(
+      findStep(runtimeSteps, "Exercise offline and development launches").run,
+    ).toContain("core/apple/smoke.mjs");
+    const assembly = requireMapping(
+      jobs["assembled-archive"],
+      "Archive assembly",
+    );
+    expect(assembly.needs).toEqual(["platform-tests", "apple"]);
+    const assemblySteps = requireSequence(assembly.steps, "Archive steps");
+    const merge = findStep(assemblySteps, "Verify native inputs and pack once");
+    expect(merge.run).toContain(
+      "node core/apple/payload.mjs merge ui/dist .run/apple",
+    );
+    expect(merge.run).toContain(
+      "npm pack --workspace muon-ui --ignore-scripts",
+    );
+    const consumer = requireMapping(jobs.consumer, "Archive consumers");
+    expect(consumer.needs).toBe("assembled-archive");
+    expect(consumer.strategy).toEqual({
+      "fail-fast": false,
+      matrix: {
+        include: [{ runner: "ubuntu-24.04", target: "ubuntu" }, ...platforms],
+      },
+    });
+    const consumerSteps = requireSequence(consumer.steps, "Consumer steps");
+    expect(
+      findStep(consumerSteps, "Check the installed archive").run,
+    ).toContain("shasum -a 256 -c SHA256SUMS");
     const gate = requireMapping(jobs["build-test"], "Build/test result");
     expect(gate.name).toBe("Build and test");
-    expect(gate.needs).toBe("platform-tests");
+    expect(gate.needs).toEqual(["platform-tests", "consumer"]);
     expect(gate.if).toBe("always()");
     const check = findStep(
       requireSequence(gate.steps, "Result steps"),
       "Check test results",
     );
-    expect(check.env).toEqual({ RESULT: "${{ needs.platform-tests.result }}" });
-    expect(check.run).toBe('test "$RESULT" = success');
+    expect(check.env).toEqual({
+      RESULT: "${{ needs.platform-tests.result }}",
+      CONSUMER: "${{ needs.consumer.result }}",
+    });
+    expect(check.run).toBe(
+      'test "$RESULT" = success && test "$CONSUMER" = success',
+    );
 
     const buildTestJob = requireMapping(
       jobs["platform-tests"],
@@ -109,8 +183,36 @@ describe("GitHub Actions CI", () => {
     const setupNode = findStep(buildTestSteps, "Set up Node.js");
     expect(setupNode.with).toEqual({ cache: "npm", "node-version": 24 });
 
-    const setupJava = findStep(buildTestSteps, "Set up Java");
-    expect(setupJava.if).toBe("matrix.suite == 'packages'");
+    const android = requireMapping(
+      parse(
+        await readFile(
+          new URL(
+            "../../.github/actions/setup-android/action.yml",
+            import.meta.url,
+          ),
+          "utf8",
+        ),
+      ),
+      "Android setup",
+    );
+    const androidRuns = requireMapping(
+      android.runs,
+      "Android composite action",
+    );
+    expect(androidRuns.using).toBe("composite");
+    const androidSteps = requireSequence(androidRuns.steps, "Android steps");
+    const setupAction = "./.github/actions/setup-android";
+    const setup = buildTestSteps.find(
+      (step) => requireMapping(step, "Platform step").uses === setupAction,
+    );
+    expect(setup).toMatchObject({ if: "matrix.suite == 'packages'" });
+    expect(consumerSteps).toContainEqual(
+      expect.objectContaining({
+        uses: setupAction,
+        if: "matrix.target == 'ubuntu'",
+      }),
+    );
+    const setupJava = findStep(androidSteps, "Set up Java");
     const javaOptions = requireMapping(setupJava.with, "Java setup options");
     expect(javaOptions.cache).toBe("gradle");
     expect(javaOptions["cache-path"]).toBe(
@@ -146,9 +248,11 @@ describe("GitHub Actions CI", () => {
     );
     expect(desktop.if).toBe("matrix.suite == 'desktop'");
     expect(packages.if).toBe("matrix.suite == 'packages'");
-    const mirror = findStep(buildTestSteps, "Configure Maven Central mirror");
-    expect(mirror.if).toBe("matrix.suite == 'packages'");
-    expect(buildTestSteps.indexOf(mirror)).toBeLessThan(
+    const mirror = findStep(androidSteps, "Configure Maven Central mirror");
+    expect(androidSteps.indexOf(setupJava)).toBeLessThan(
+      androidSteps.indexOf(mirror),
+    );
+    expect(buildTestSteps.indexOf(setup)).toBeLessThan(
       buildTestSteps.indexOf(packages),
     );
     const installMirror = requireString(mirror.run, "Gradle mirror setup");
@@ -299,7 +403,14 @@ describe("GitHub Actions CI", () => {
       codeqlSteps.indexOf(analyzeCodeql),
     );
 
-    const allSteps = [...buildTestSteps, ...codeqlSteps].map((value, index) =>
+    const allSteps = [
+      ...buildTestSteps,
+      ...androidSteps,
+      ...runtimeSteps,
+      ...assemblySteps,
+      ...consumerSteps,
+      ...codeqlSteps,
+    ].map((value, index) =>
       requireMapping(value, `Combined step ${index + 1}`),
     );
     const externalActions = allSteps
@@ -309,6 +420,8 @@ describe("GitHub Actions CI", () => {
     expect(externalActions.length).toBeGreaterThan(0);
     const allowedActions = [
       "actions/cache",
+      "actions/download-artifact",
+      "actions/upload-artifact",
       "actions/checkout",
       "actions/setup-node",
       "actions/setup-java",

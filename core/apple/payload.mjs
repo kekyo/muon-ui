@@ -70,11 +70,14 @@ const save = async (root, folder, target, sdk) => {
     { env: { ...process.env, COPYFILE_DISABLE: "1" } },
   );
 };
-const merge = async (destination, folder) => {
+const merge = async (destination, folder, includeUbuntu) => {
   const revision = current();
   const temp = await mkdtemp(join(tmpdir(), "muon-archive-"));
   try {
-    for (const target of ["ubuntu", "macos-arm64", "macos-amd64", "ios"]) {
+    const copies = [];
+    const targets = ["macos-arm64", "macos-amd64", "ios"];
+    if (includeUbuntu) targets.unshift("ubuntu");
+    for (const target of targets) {
       const root = join(temp, target);
       await mkdir(root);
       const metadata = JSON.parse(
@@ -98,9 +101,7 @@ const merge = async (destination, folder) => {
           await access(join(root, required));
         // The standalone iOS archive includes the host compiler for development.
         // The combined package has already verified and installed the arm64 Mac compiler.
-        await cp(join(root, "ios"), join(destination, "ios"), {
-          recursive: true,
-        });
+        copies.push([join(root, "ios"), join(destination, "ios")]);
       } else {
         if (target !== "ubuntu") {
           for (const name of [
@@ -118,12 +119,12 @@ const merge = async (destination, folder) => {
           );
           assert.equal(ref.target, target);
           await access(join(root, "native", target, "muon-quickjs-compiler"));
-        }
-        await cp(root, destination, {
-          recursive: true,
-          force: false,
-          errorOnExist: true,
-        });
+          for (const part of ["native", "runtime"])
+            copies.push([
+              join(root, part, target),
+              join(destination, part, target),
+            ]);
+        } else copies.push([root, destination]);
       }
     }
     for (const file of [
@@ -134,7 +135,11 @@ const merge = async (destination, folder) => {
       "runtime/windows-i686/muon-core.exe",
       "runtime/windows-amd64/muon-core.exe",
     ])
-      await access(join(destination, file));
+      await access(
+        join(includeUbuntu ? join(temp, "ubuntu") : destination, file),
+      );
+    for (const [from, to] of copies)
+      await cp(from, to, { recursive: true, force: false, errorOnExist: true });
   } finally {
     await rm(temp, { recursive: true, force: true });
   }
@@ -142,6 +147,7 @@ const merge = async (destination, folder) => {
 if (import.meta.main) {
   const [command, root, folder, target, sdk] = process.argv.slice(2);
   if (command === "save") await save(root, folder, target, sdk);
-  else if (command === "merge") await merge(root, folder);
-  else throw Error("Expected save or merge");
+  else if (command === "merge" || command === "merge-apple")
+    await merge(root, folder, command === "merge");
+  else throw Error("Expected save, merge or merge-apple");
 }

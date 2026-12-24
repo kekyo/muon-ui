@@ -11,7 +11,7 @@ import {
   existsSync,
   renameSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as wait } from "node:timers/promises";
 import assert from "node:assert/strict";
@@ -76,6 +76,24 @@ const until = async (condition, seconds) => {
   }
   throw Error("Timed out waiting for " + condition);
 };
+// The node process and npm continue to run from this directory. Only app
+// executables, CEF helpers and the service host belong to the window.
+const stopped = async () => {
+  const marker = "/" + basename(root) + "/";
+  await until(
+    () =>
+      !output("ps", ["-ax", "-o", "command="])
+        .split("\n")
+        .some(
+          (line) =>
+            line.includes(marker) &&
+            line.includes(".app/Contents/") &&
+            line.includes("/MacOS/"),
+        ),
+    30,
+  );
+  console.log("Verified application and helper shutdown", target);
+};
 const result = async (version) => {
   await until(async () => {
     if (ios) {
@@ -139,7 +157,10 @@ try {
   if (ios) sim("terminate", id);
   else child?.kill();
 }
-if (!ios) run("codesign", ["--verify", "--deep", "--strict", relocated]);
+if (!ios) {
+  await stopped();
+  run("codesign", ["--verify", "--deep", "--strict", relocated]);
+}
 let files;
 const dev = spawn(
   "npm",
@@ -149,6 +170,19 @@ const dev = spawn(
 try {
   await result(1);
   const installed = ios ? sim("get_app_container", id, "app") : undefined;
+  if (ios && packages.length) {
+    // Move to Settings and back without terminating the original process.
+    // The next HMR update must acquire fresh services after the page was released.
+    const running = sim("launch", id);
+    sim("launch", "com.apple.Preferences");
+    await wait(2500);
+    assert.equal(
+      sim("launch", id),
+      running,
+      "The app restarted instead of resuming",
+    );
+    await wait(1000);
+  }
   if (checkFiles) {
     files = spawn(cli, ["files", "--target", "ios", "--cdp-port", "9133"], {
       stdio: "inherit",
@@ -176,4 +210,5 @@ try {
     process.kill(-dev.pid, "SIGTERM");
   } catch {}
   if (ios) sim("terminate", id);
+  else await stopped();
 }

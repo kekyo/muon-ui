@@ -748,7 +748,12 @@ describeMuonPluginBridge("Windows long path application inputs", () => {
                 { timeoutMs: 10000 },
               );
               try {
-                await dialog.activate();
+                try {
+                  await dialog.activate();
+                  await dialog.focus();
+                } catch {
+                  // Windows can deny foreground activation. Click the Edit control below.
+                }
                 const input = await vi.waitUntil(
                   async () =>
                     (await dialog.descendants({ maxDepth: 8 })).find(

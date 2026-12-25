@@ -273,13 +273,15 @@ const stopDevelopment = async (processHandle) => {
     } catch {}
   } else await stopped();
 };
+if (ios && packages.length) process.env.VITE_MUON_CHECK_RESUME = "true";
 const dev = startDevelopment();
+delete process.env.VITE_MUON_CHECK_RESUME;
 try {
   await result(1);
   const installed = ios ? sim("get_app_container", id, "app") : undefined;
   if (ios && packages.length) {
     // Move to Settings and back without terminating the original process.
-    // The next HMR update must acquire fresh services after the page was released.
+    // The next HMR update must acquire fresh services and reject the old database handle.
     const running = sim("launch", id);
     sim("launch", "com.apple.Preferences");
     await wait(2500);

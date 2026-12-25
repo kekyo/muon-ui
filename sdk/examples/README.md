@@ -4,6 +4,8 @@ English · [العربية](./README_ar.md) · [Español](./README_es.md) · [Fr
 
 Copy this directory outside the muon-ui repository. Run `npm install` in `application`, then `npx muon-plugin doctor --target linux-amd64` to check prerequisites. Before publication, install the SDK and muon-ui tarballs with `npm install -D /path/to/muon-plugin-sdk.tgz /path/to/muon-ui.tgz`.
 
+To share SQLite between the UI and a QuickJS service, run `npm install` and `npm run dev` in `sqlite-application`. Save one note with `Save from page` and another with `Save from service`. Both appear in the same list. Restart the app to see the latest 20 notes. Build a distribution with `npm run build -- --target linux-amd64`, substituting `windows-amd64`, `windows-i686` or `android` for other targets.
+
 | Directory       | Workflow                                                                                               |
 | --------------- | ------------------------------------------------------------------------------------------------------ |
 | `local`         | Application-local C++20/cardio plugin built with Make and pkg-config.                                  |

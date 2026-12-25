@@ -192,6 +192,56 @@ export default defineService({
 
 On Windows and Linux the service keeps running when a session-end query is cancelled. Linux session notifications require a desktop portal that supports session monitoring. Android delivers notifications to a running service host. A process crash or power loss can prevent the host from calling `stop`. [Windows session notification](https://learn.microsoft.com/en-us/windows/win32/shutdown/wm-endsession) · [Linux session monitoring](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Inhibit.html) · [Android shutdown broadcast](https://developer.android.com/reference/android/content/Intent#ACTION_SHUTDOWN)
 
+## Sharing SQLite with the UI
+
+[Register the database in muon.json](./muon-json-reference.md#sqlite-key) and grant the service access in `services.<ID>.io.sqlite`. The page needs both `pageAccess` and `muon.sqlite.open` to open the same database. `muon.services.acquire` alone grants no database access.
+
+QuickJS and Node.js provide `context.sqlite.open()` with the [same operations as the page](./muon-built-in-plugin-reference.md#muonsqlite-namespace). This fragment of `start(context)` opens a connection and reads the latest note on each call. The UI must have created the `notes` table first.
+
+```ts
+const db = await context.sqlite.open("notes", { readOnly: true });
+return {
+  methods: {
+    latest: async (call) => {
+      const row = await db.get<{ title: string }>(
+        "SELECT title FROM notes ORDER BY id DESC LIMIT 1",
+        [],
+        { signal: call.signal },
+      );
+      return row?.title ?? "";
+    },
+  },
+  stop: async (info) => await db.close({ signal: info.signal }),
+};
+```
+
+Operations default to `context.signal`. Pass `call.signal` to propagate cancellation from an invocation or `info.signal` for writes during `stop(info)`. Cancelled operations report `cancelled`.
+
+A running service keeps its connections when the UI closes. Stopping the service releases its connections. Open new ones on restart.
+
+Pages and services open independent connections to one local file. [Write-ahead logging (WAL)](https://www.sqlite.org/wal.html#concurrency) records changes separately so other connections can read committed data during a write. A commit made during a query becomes visible on the next query. Only one connection can write at a time. If the lock is unavailable, the operation fails with `busy`. Set `busyTimeoutMs` to bound the wait.
+
+Long reads can [increase the size of the WAL file](https://www.sqlite.org/wal.html#avoiding_excessively_large_wal_files). If you need to make network requests per row, consider reading chunks using a unique key and `WHERE id > ? ORDER BY id LIMIT ?`. Finish each read before starting the network request. Use a single `query()` if the entire read must see one snapshot.
+
+Muon permissions govern the SQLite API. OS file access by Node.js and native code is separate. To [avoid database corruption](https://www.sqlite.org/howtocorrupt.html), leave the live database and its `-wal` and `-shm` files untouched.
+
+### Using C and C++
+
+Use Service I/O ABI v3 with the `MUON_SERVICE_SQLITE_*` operations in `muon_service_io.h`. In C, copy borrowed results during the `io->request` completion callback. In C++20, `muon::request_service_io` returns an owned copy.
+
+```cpp
+const muon_service_io_request request = {
+    MUON_SERVICE_ABI_VERSION, sizeof(muon_service_io_request),
+    MUON_SERVICE_SQLITE_OPEN,
+    R"({"name":"notes","options":{"readOnly":true}})",
+    nullptr, 0, context->signal};
+auto result = co_await muon::request_service_io(*context->io, request);
+```
+
+On success, read the string `db` from the JSON in `result.metadata`. Pass it to subsequent requests. `sqlite.query` and `sqlite.next` return `rows`. If a `cursor` is present, pass `db` and `cursor` to `sqlite.next` or release the cursor early with `sqlite.release`. Finish by passing `db` to `sqlite.close`.
+
+Encode an integer as `{"integer":"42"}` and a BLOB as `{"bytes":[0,3]}`. The array gives the offset and length in the binary body, in bytes. The [C](../../sdk/examples/services/native-sqlite.c) and [TypeScript](../../sdk/examples/services/sqlite.ts) examples save the same note as a BLOB.
+
 ## Service files, outgoing requests and local listeners
 
 Give each service its own `io` grants in `muon.json`. Page permissions apply separately. This example grants private storage, a packaged initial value, one outgoing HTTP origin and a loopback listener. An origin identifies a scheme, host and port.

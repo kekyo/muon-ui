@@ -256,6 +256,56 @@ export default defineService({
 
 WindowsとLinuxではセッション終了の照会が取り消されるとサービスは動作を続けます。Linuxのセッション通知には対応するデスクトップポータルが必要です。Androidでは稼働中のサービスホストが受け取った通知を扱います。クラッシュや電源断など、ホストが終了を通知できない場合には `stop` は呼ばれません。[Windowsの終了通知](https://learn.microsoft.com/en-us/windows/win32/shutdown/wm-endsession)・[Linuxのセッション通知](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Inhibit.html)・[Androidの終了通知](https://developer.android.com/reference/android/content/Intent#ACTION_SHUTDOWN)
 
+## 画面とSQLiteを共有する
+
+[muon.json](./muon-json-reference.md#sqliteキー)でデータベースを登録し、`services.<ID>.io.sqlite` にそのサービスの権限を指定します。画面が同じデータベースを開くには `pageAccess` と `muon.sqlite.open` の許可が必要です。`muon.services.acquire` の許可だけでは開けません。
+
+QuickJSとNode.jsでは `context.sqlite.open()` で接続し、[画面と同じ操作](./muon-built-in-plugin-reference.md#muonsqlite名前空間)を使えます。次は画面が作成した `notes` テーブルから、呼び出しごとに最新のメモを読む例です。サービスの `start(context)` に記述してください。
+
+```ts
+const db = await context.sqlite.open("notes", { readOnly: true });
+return {
+  methods: {
+    latest: async (call) => {
+      const row = await db.get<{ title: string }>(
+        "SELECT title FROM notes ORDER BY id DESC LIMIT 1",
+        [],
+        { signal: call.signal },
+      );
+      return row?.title ?? "";
+    },
+  },
+  stop: async (info) => await db.close({ signal: info.signal }),
+};
+```
+
+サービスでの既定のシグナルは `context.signal` です。呼び出しの取り消しをSQLにも伝えるには `call.signal`、停止時の保存には `stop(info)` が受け取る `info.signal` を渡してください。取り消した操作のエラーコードは `cancelled` です。
+
+画面を閉じても実行中のサービスは接続を使い続けられます。サービスを停止するとそのサービスの接続を解放します。再起動時は改めて `open()` を呼んでください。
+
+画面とサービスは独立した接続で同じローカルファイルを開きます。[WAL](https://www.sqlite.org/wal.html#concurrency) は変更を別ファイルに記録する方式です。更新中もほかの接続は直前の確定内容を読めます。読み取り中に確定した更新は次の検索から見えます。同時に書き込める接続は1つです。ロックを取得できないと `busy` になります。待機の上限は `busyTimeoutMs` で指定します。
+
+読み取りを長く続けると[WALファイルが大きくなることがあります](https://www.sqlite.org/wal.html#avoiding_excessively_large_wal_files)。行ごとに通信を待つ場合は、一意なキーを使って `WHERE id > ? ORDER BY id LIMIT ?` のように分割し、読み取りを終えてから通信できます。途中の更新を含めずに全行を読むには1回の `query()` を使ってください。
+
+データベースのアクセス設定はmuonのSQLite APIに適用します。Node.jsやネイティブコードがOSの権限で行うファイル操作は別です。[データの破損を防ぐため](https://www.sqlite.org/howtocorrupt.html)、使用中のデータベースや付随する `-wal`、`-shm` ファイルを直接変更しないでください。
+
+### CとC++から使う
+
+Service I/OのABI v3で `muon_service_io.h` の `MUON_SERVICE_SQLITE_*` を操作名に指定します。Cでは `io->request` の完了コールバック中に必要な結果をコピーしてください。C++20では `muon::request_service_io` でコピー済みの結果を受け取れます。
+
+```cpp
+const muon_service_io_request request = {
+    MUON_SERVICE_ABI_VERSION, sizeof(muon_service_io_request),
+    MUON_SERVICE_SQLITE_OPEN,
+    R"({"name":"notes","options":{"readOnly":true}})",
+    nullptr, 0, context->signal};
+auto result = co_await muon::request_service_io(*context->io, request);
+```
+
+成功したら `result.metadata` のJSONから文字列 `db` を取り出し、次の要求に渡してください。`sqlite.query` と `sqlite.next` の結果は `rows` に入っています。`cursor` があれば `sqlite.next` に `db` と `cursor` を渡して続きを読めます。中断する場合は `sqlite.release` でカーソルを解放してください。最後に `sqlite.close` に `db` を渡します。
+
+整数は `{"integer":"42"}`、BLOBは `{"bytes":[0,3]}` のように表します。配列の要素はバイナリー本体の開始位置と長さで、単位はバイトです。[Cのサンプル](../../sdk/examples/services/native-sqlite.c)と[TypeScriptのサンプル](../../sdk/examples/services/sqlite.ts)では同じメモをBLOBとして保存します。
+
 ## サービスのファイル、HTTP、ローカルサーバー
 
 サービスごとに、使用する操作を `muon.json` の `io` で許可します。画面の権限は引き継ぎません。次の例は専用領域への読み書き、プロジェクト内の初期値の読み取り、ひとつのオリジンへのHTTP通信、ループバックでの待受を許可します。オリジンはスキーム、ホスト名、ポートの組み合わせです。

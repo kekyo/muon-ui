@@ -4,6 +4,10 @@
 
 このディレクトリをmuon-uiのリポジトリ外へコピーして使用できます。`application`で`npm install`を実行し、`npx muon-plugin doctor --target linux-amd64`で必要な環境を確認してください。公開前のSDKとmuon-uiを試す場合は、両パッケージのtgzを`npm install -D /path/to/muon-plugin-sdk.tgz /path/to/muon-ui.tgz`で指定します。
 
+画面とQuickJSサービスでSQLiteを共有する例は `sqlite-application` にあります。このディレクトリで `npm install` を実行し、`npm run dev` で起動してください。`Save from page` と `Save from service` でメモを1件ずつ保存すると、同じ一覧に表示されます。再起動すると直近の20件を読み戻せます。
+
+Linuxの配布用ビルドには `npm run build -- --target linux-amd64` を使います。Windowsでは `windows-amd64` または `windows-i686`、Androidでは `android` を指定してください。
+
 | ディレクトリ    | 示す使い方                                                                                                              |
 | --------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | `local`         | アプリ専用のC++20・cardioプラグイン。標準Makeとpkg-configを使用します。                                                 |

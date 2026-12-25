@@ -94,6 +94,7 @@ muon Viteプラグインから起動する場合 (`vite dev`) に設定ファイ
 | `config`   | `readonly object` | `{}`             | rendererコードから参照できるアプリケーション用の文字列key-value設定です。 |
 | `notifications` | `object` | `{ "enabled": false }` | Android・CEF共通のローカル通知設定です。 |
 | `android` | `object` | なし | [Androidのビルド・表示設定](./android.md)です。 |
+| `sqlite` | `object` | なし | [データベースの名前と画面の権限](#sqliteキー)を指定します。 |
 | `services` | `object` | `{}` | 画面とは独立して実行するサービスの一覧です。 |
 
 - `iconPath` は `.png` のみ受け付けます。相対パスは `muon.json` が置かれているディレクトリから解決されます。
@@ -101,6 +102,45 @@ muon Viteプラグインから起動する場合 (`vite dev`) に設定ファイ
   内部的には、 `asset://main/.muon/app-icon.png"` に配置されます。従って、既存アセットに同じエントリがある場合はビルドエラーになります。
 - Windowsだけ、またはLinuxだけ別アイコンにしたい場合は、それぞれ `windows.resource.iconPath`、`linux.desktop.iconPath` をoverrideとして指定します。
 - 実行中に通常ブラウザウインドウのタイトルバーアイコンだけを変更する場合は、`window.muon.browser.setTitleBarIcon()` を使用します。
+
+## sqliteキー
+
+`sqlite.databases` にアプリで使うデータベースの名前を登録します。画面から使う場合は `pageAccess` に `"read"`（読み取り）か `"read-write"`（作成、読み取り、更新）を指定してください。省略すると画面からは開けません。
+
+次の例では画面と `sync` サービスの両方が `notes` を更新できます。サービスが先に作成する `cache` は画面からは読み取り専用です。`logs` はサービスだけが使えます。
+
+```json
+{
+  "sqlite": {
+    "databases": {
+      "notes": { "pageAccess": "read-write" },
+      "cache": { "pageAccess": "read" },
+      "logs": {}
+    }
+  },
+  "plugin": {
+    "mode": "simple",
+    "plugins": [{ "name": "internal", "allow": ["muon.sqlite.open"] }]
+  },
+  "services": {
+    "sync": {
+      "runtime": "quickjs",
+      "entry": "services/sync.ts",
+      "io": {
+        "sqlite": { "notes": "read-write", "cache": "read-write", "logs": "read-write" }
+      }
+    }
+  }
+}
+```
+
+画面で使うには `muon.sqlite.open` も許可してください。指定先は `simple` では `plugins[].allow`、`validate` では呼び出し元に対応する `plugins[].imports[].allow` です。APIを使えるページのURLは `plugin.pages` で指定します。画面だけで使うアプリでは `services` を省略できます。
+
+サービスの権限は `services.<ID>.io.sqlite` で個別に指定します。画面の権限や `io.fs.data` は引き継ぎません。登録した名前を正確に指定してください。名前には半角英数字、`_`、`-` を1〜64文字使えます。大文字と小文字だけが異なる名前の併用や、`CON`、`NUL`、`PRN`、`AUX`、`COM0`〜`COM9`、`LPT0`〜`LPT9` は使えません。
+
+LinuxとWindowsでは同じプロファイルの画面とサービスが `muon-sqlite/notes.db` を共有します。プロファイルが異なれば同名でも別のファイルです。Androidでは[アプリ専用のデータベース領域](https://developer.android.com/reference/android/content/Context#getDatabasePath(java.lang.String))に `muon-sqlite-notes.db` を保存します。通知の履歴は別のファイルに保存します。任意のパス、URI、`:memory:` は指定できません。
+
+[画面での開き方](./muon-built-in-plugin-reference.md#muonsqlite名前空間)と[サービスからの操作](./services.md#画面とsqliteを共有する)も参照してください。
 
 ## servicesキー
 

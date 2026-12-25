@@ -139,6 +139,71 @@ Channels are available on API 26 and later. Registration requires `id`, `name`, 
 Targets are `"app-details"`, `"notifications"`, and `{ type: "notification-channel", channelId }`. Channel settings require API 26 or later and a registered ID. If a dedicated notification screen is unavailable, app details are used only when explicitly permitted with `{ fallback: "app-details" }`. The dedicated notification screen is unsupported on API 24 and 25. A missing Activity or destination rejects the Promise. See [Android settings actions](https://developer.android.com/reference/android/provider/Settings).
 
 
+## muon.sqlite namespace
+
+On Linux, Windows and Android, [register a database in muon.json](./muon-json-reference.md#sqlite-key) and grant the page both `pageAccess` and `muon.sqlite.open`. Use `window.muon.sqlite.open()` in `simple` mode. In `validate` mode, import `open` as shown below.
+
+```ts
+import { open } from "muon:sqlite";
+
+async function readNotes(signal: AbortSignal) {
+  const db = await open("notes", { busyTimeoutMs: 2000, signal });
+  try {
+    await db.execute(
+      "CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, title TEXT NOT NULL)",
+      [],
+      { signal },
+    );
+    await db.execute("INSERT INTO notes(title) VALUES(?)", ["Shopping"], { signal });
+    const sql = "SELECT id, title FROM notes WHERE id > ? ORDER BY id";
+    for await (const note of db.query<{ id: bigint; title: string }>(sql, [0], { signal })) {
+      console.log(note.id, note.title);
+      if (note.title === "Shopping") break;
+    }
+  } finally {
+    await db.close();
+  }
+}
+```
+
+### open(name, options?)
+
+Each call returns a `Promise<MuonSqliteDatabase>` for an independent connection. All options are optional.
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `readOnly` | `true` for `read`, `false` for `read-write` | Restrict the connection to reads. Requesting write access with a read grant fails with `permission-denied`. |
+| `create` | `false` for read-only, otherwise `true` | A missing file yields `not-found` when false. Creation requires write access. |
+| `busyTimeoutMs` | `5000` | Lock wait limit in milliseconds, an integer from 0 to 2,147,483,647. Zero disables waiting. |
+| `foreignKeys` | `true` | Enforce foreign key constraints on this connection. |
+| `synchronous` | `"full"` | `"normal"` syncs less often and [may lose recent commits after power loss](https://www.sqlite.org/pragma.html#pragma_synchronous). |
+| `cacheSizeKiB` | SQLite default | Suggested page cache size for this connection, in KiB, from 1 to 2,147,483,647. |
+| `integerMode` | `"bigint"` | In `"number"` mode, an unsafe integer column fails with `invalid-input`. |
+| `signal` | None on pages | Pass an `AbortSignal` to cancel opening. Supply it separately to subsequent calls. |
+
+### Using a connection
+
+| Method | Result |
+| --- | --- |
+| `query<T>(sql, params?, options?)` | Starts on the first `next()`. Use `for await...of` to read one row at a time. |
+| `get<T>(sql, params?, options?)` | Returns the first row or `undefined`. |
+| `all<T>(sql, params?, options?)` | Collects every row into an array. Use for small results. |
+| `execute(sql, params?, options?)` | Runs one write or schema statement and returns `changes` and `lastInsertRowId` as `bigint`. |
+| `transaction(statements, options?)` | Commits an array of `{ sql, params? }` together and returns results in order. Failure rolls back the entire transaction. |
+| `close(options?)` | Releases the cursor and connection. Safe to call repeatedly. |
+
+Use one SQL statement per item. Supply values in `params` in the order of the `?` placeholders. Values can be `null`, strings, `Uint8Array`, signed 64-bit `bigint` or finite `number`. Integer numbers must be safe integers. Rows are objects keyed by column name. Use `AS` to avoid duplicate names. The type argument `T` has no runtime validation.
+
+Queries must be read-only. Writes cannot use `RETURNING`. Manual transaction control, `ATTACH`, `DETACH`, `VACUUM`, `PRAGMA` and extension loading are unavailable.
+
+`query()` fetches batches on demand, up to 64 rows and normally up to 256 KiB. A larger row travels alone or fails with `size-limit` if it cannot fit within 1 MiB including metadata. Pages use hexadecimal for BLOBs, which takes twice the byte count plus metadata. Sorting in SQLite and retaining rows in your application may require additional memory.
+
+Leaving the loop with `break` or an exception releases the cursor. Call `await iterator.return?.()` if you stop calling `next()` manually. Other SQL on the same connection fails with `cursor-active` while the cursor remains open. Open another connection for concurrent updates.
+
+Pass `options.signal` to cancel a pending or running operation. Pages receive `signal.reason` or `AbortError`. Writes roll back if cancelled before commit starts. Once commit starts, its result determines the outcome. Cancelling `close()` only stops waiting. Call it again to await cleanup.
+
+Lock contention yields `busy`, constraint violations yield `constraint` and SQL syntax errors yield `sql-error`. See [sharing SQLite with a service](./services.md#sharing-sqlite-with-the-ui) for visibility and locking.
+
 ## muon.services namespace
 
 `window.muon.services` operates services declared in `muon.json`. In `validate` mode, import from `muon:services`. Access requires grants such as `muon.services.*`.

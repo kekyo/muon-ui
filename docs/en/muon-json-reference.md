@@ -95,6 +95,7 @@ The following example shows a desktop `muon.json` file.
 | `config` | `readonly object` | `{}` | Application string key-value settings available to renderer code. |
 | `notifications` | `object` | `{ "enabled": false }` | Shared local notification settings for Android and CEF. |
 | `android` | `object` | None | [Android build and display settings](./android.md). |
+| `sqlite` | `object` | None | [Database names and page permissions](#sqlite-key). |
 | `services` | `object` | `{}` | Services that run independently of the UI. |
 
 - `iconPath` accepts only `.png`. Relative paths are resolved from the directory where `muon.json` is located.
@@ -103,6 +104,45 @@ The following example shows a desktop `muon.json` file.
   Therefore, if an existing asset has the same entry, the build fails.
 - To use separate icons only for Windows or only for Linux, specify `windows.resource.iconPath` or `linux.desktop.iconPath` respectively as overrides.
 - To change only the title-bar icon of a normal browser window at runtime, use `window.muon.browser.setTitleBarIcon()`.
+
+## sqlite key
+
+Register each database by name in `sqlite.databases`. Use `pageAccess` to grant the UI `"read"` or `"read-write"` access. The latter allows creation and updates. Omitting `pageAccess` prevents the UI from opening that database.
+
+Here both the UI and `sync` can update `notes`. The service must create `cache` before the UI can read it. Only the service can open `logs`.
+
+```json
+{
+  "sqlite": {
+    "databases": {
+      "notes": { "pageAccess": "read-write" },
+      "cache": { "pageAccess": "read" },
+      "logs": {}
+    }
+  },
+  "plugin": {
+    "mode": "simple",
+    "plugins": [{ "name": "internal", "allow": ["muon.sqlite.open"] }]
+  },
+  "services": {
+    "sync": {
+      "runtime": "quickjs",
+      "entry": "services/sync.ts",
+      "io": {
+        "sqlite": { "notes": "read-write", "cache": "read-write", "logs": "read-write" }
+      }
+    }
+  }
+}
+```
+
+Also grant `muon.sqlite.open` in `plugins[].allow` for `simple` mode or the calling module's `plugins[].imports[].allow` for `validate` mode. `plugin.pages` selects eligible page URLs. Omit `services` if only the UI uses SQLite.
+
+Grant each service its own `services.<ID>.io.sqlite` permissions. UI and `io.fs.data` permissions do not grant SQLite access. Use the exact registered name, consisting of 1–64 ASCII letters, digits, underscores or hyphens. Names must be unique ignoring case. Reserved names include `CON`, `NUL`, `PRN`, `AUX`, `COM0` through `COM9` and `LPT0` through `LPT9`.
+
+On Linux and Windows, pages and services share `muon-sqlite/notes.db` within one browser profile. A different profile uses a separate file. Android stores `muon-sqlite-notes.db` in the [app's database directory](https://developer.android.com/reference/android/content/Context#getDatabasePath(java.lang.String)), separately from notification history. Paths, URIs and `:memory:` are unsupported.
+
+See [opening a database from the UI](./muon-built-in-plugin-reference.md#muonsqlite-namespace) and [sharing SQLite with a service](./services.md#sharing-sqlite-with-the-ui).
 
 ## services key
 

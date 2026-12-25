@@ -139,6 +139,71 @@ Insetsは画面の端からの距離で、`top`、`right`、`bottom`、`left`を
 
 `target`には`"app-details"`、`"notifications"`、`{ type: "notification-channel", channelId }`を指定できます。チャンネル画面はAPI 26以降の登録済みIDが必要です。通知専用画面がない場合、`{ fallback: "app-details" }`を明示したときだけアプリ情報へ切り替えます。API 24・25の通知専用画面は非対応です。Activityが利用できない場合や遷移先がない場合はPromiseを拒否します。[Androidの設定画面アクション](https://developer.android.com/reference/android/provider/Settings)
 
+## muon.sqlite名前空間
+
+Linux、Windows、AndroidでアプリのSQLiteデータベースを開けます。[muon.jsonの設定](./muon-json-reference.md#sqliteキー)でデータベースを登録し、画面に `pageAccess` と `muon.sqlite.open` を許可してください。`simple` モードでは `window.muon.sqlite.open()` を使います。`validate` モードでは次のように書きます。
+
+```ts
+import { open } from "muon:sqlite";
+
+async function readNotes(signal: AbortSignal) {
+  const db = await open("notes", { busyTimeoutMs: 2000, signal });
+  try {
+    await db.execute(
+      "CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, title TEXT NOT NULL)",
+      [],
+      { signal },
+    );
+    await db.execute("INSERT INTO notes(title) VALUES(?)", ["買い物"], { signal });
+    const sql = "SELECT id, title FROM notes WHERE id > ? ORDER BY id";
+    for await (const note of db.query<{ id: bigint; title: string }>(sql, [0], { signal })) {
+      console.log(note.id, note.title);
+      if (note.title === "買い物") break;
+    }
+  } finally {
+    await db.close();
+  }
+}
+```
+
+### open(name, options?)
+
+`open()` は呼び出すたびに独立した接続を作り、`Promise<MuonSqliteDatabase>` を返します。`options` の各項目は省略できます。
+
+| 項目 | 既定値 | 動作 |
+| --- | --- | --- |
+| `readOnly` | `read` 権限なら `true`、`read-write` なら `false` | `true` で読み取り専用にします。`read` 権限で `false` を指定すると `permission-denied` になります。 |
+| `create` | 読み取り専用なら `false`、それ以外は `true` | `false` でファイルがなければ `not-found` になります。読み取り専用では `true` を指定できません。 |
+| `busyTimeoutMs` | `5000` | ロックを待つ上限をミリ秒で指定します。0〜2,147,483,647の整数を指定でき、0なら待ちません。 |
+| `foreignKeys` | `true` | この接続で外部キー制約を検査します。 |
+| `synchronous` | `"full"` | `"normal"` は同期回数を減らしますが、[電源断などで直近の更新を失う場合があります](https://www.sqlite.org/pragma.html#pragma_synchronous)。 |
+| `cacheSizeKiB` | SQLiteの既定値 | 接続ごとのページキャッシュ容量の目安をKiB単位で指定します。1〜2,147,483,647の整数を指定できます。 |
+| `integerMode` | `"bigint"` | `"number"` にすると、整数列が安全な整数の範囲を超えたときに `invalid-input` になります。 |
+| `signal` | 画面では指定なし | `AbortSignal` で接続処理を中断できます。接続後の操作には個別に渡します。 |
+
+### 接続を使う
+
+| 操作 | 結果 |
+| --- | --- |
+| `query<T>(sql, params?, options?)` | 最初の `next()` で検索を始め、`for await...of` で1行ずつ取り出せます。 |
+| `get<T>(sql, params?, options?)` | 先頭の1行だけを返します。0件なら `undefined` です。 |
+| `all<T>(sql, params?, options?)` | 全件を配列に集めます。件数が少ない検索向きです。 |
+| `execute(sql, params?, options?)` | 更新またはテーブル作成を1文実行し、`changes` と `lastInsertRowId` を `bigint` で返します。 |
+| `transaction(statements, options?)` | `{ sql, params? }` の配列を順に実行し、確定後に各文の結果を同じ順序で返します。途中で失敗すると全体を取り消します。 |
+| `close(options?)` | カーソルと接続を解放します。繰り返し呼べます。 |
+
+SQLは1項目につき1文です。`?` の順に `params` の値を渡してください。`null`、文字列、`Uint8Array`、符号付き64ビットの `bigint`、有限の `number` を使えます。整数の `number` は安全な範囲に限ります。結果行は列名をキーとするオブジェクトです。重複する列名には `AS` で別名を付けてください。型引数 `T` は実行時に検査しません。
+
+検索は読み取り専用です。更新では `RETURNING` を使えません。トランザクションの開始や終了、`ATTACH`、`DETACH`、`VACUUM`、`PRAGMA`、拡張機能の読み込みも許可していません。
+
+`query()` は呼び出し元が読み進めるたびに、最大64行、通常は256 KiB以内のまとまりで取得します。単独で256 KiBを超える行は1行で受け取ります。列名などを含めて1行が1 MiBに収まらない場合は `size-limit` です。画面ではBLOBを16進数に変換するため、転送時には元の2倍の長さになります。SQLの並べ替えや呼び出し元が保持した行には別にメモリが必要です。
+
+`break` や例外でループを抜けると読み取り位置を保持するカーソルを解放します。手動で `next()` を呼ぶ場合は中断時に `await iterator.return?.()` を呼んでください。カーソルが残る接続で別のSQLを実行すると `cursor-active` になります。並行して更新する場合はもう1つ接続を開いてください。
+
+各操作の `options.signal` で待機や実行を中断できます。画面で受け取るのは `signal.reason` または `AbortError` です。更新はコミットに入る前なら取り消し、入った後は確定結果を返します。`close()` は待機を取り消しても解放を続けます。完了を待つには再び `close()` を呼んでください。
+
+ロックの競合は `busy`、制約違反は `constraint`、SQLの構文エラーは `sql-error` です。画面とサービスが同時に使う場合は[更新の見え方と競合](./services.md#画面とsqliteを共有する)も確認してください。
+
 ## muon.services名前空間
 
 `window.muon.services`は、`muon.json`に登録したサービスを操作します。`validate`モードでは`muon:services`からimportします。利用には`muon.services.*`などの許可が必要です。

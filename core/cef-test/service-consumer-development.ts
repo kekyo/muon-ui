@@ -221,7 +221,8 @@ export const runServiceConsumerDevelopment = async (
               return false;
             }
           },
-          { timeout: 120000, interval: 100 },
+          // The first launch also extracts the CEF and Node distributions.
+          { timeout: 300000, interval: 100 },
         );
         const mcp = await createConnection({
           browser: { cdpEndpoint: endpoint },
@@ -329,7 +330,8 @@ export const runServiceConsumerDevelopment = async (
                 return false;
               }
             },
-            { timeout: 30000, interval: 100 },
+            // Windows stages the dependencies of every Node service before restarting.
+            { timeout: 120000, interval: 100 },
           );
           if (remoteSocket) {
             const state = await remoteSocket.waitForExit({ timeoutMs: 15000 });

@@ -1,6 +1,7 @@
 // muon - Multi-platform GUI application framework that uses CEF as its backend
 // Copyright (c) Kouji Matsui. (@kekyo@mi.kekyo.net)
 // Under MIT.
+// https://github.com/kekyo/muon-ui
 
 /** Verify committed bytes in both directions, including the native C callback path. */
 export const exerciseConsumerSqlite = `
@@ -19,5 +20,13 @@ export const exerciseConsumerSqlite = `
       } finally { await service.release(); }
     }
     return true;
+  } finally {await db.close();}
+`;
+
+/** Read the timestamp committed by the resident service while the UI was closed. */
+export const readResidentCommit = `
+  const db=await window.muon.sqlite.open('notes',{readOnly:true,integerMode:'number'});
+  try {
+    return (await db.get('SELECT at FROM progress WHERE id=1')).at;
   } finally {await db.close();}
 `;

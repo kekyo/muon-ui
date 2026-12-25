@@ -34,7 +34,10 @@ import {
 } from "./plugin-e2e/windows-agent.ts";
 import { discoverWindowsTestNetwork } from "./plugin-e2e/windows-network.ts";
 import { exerciseConsumerNetwork } from "./service-consumer-network.ts";
-import { exerciseConsumerSqlite } from "./service-consumer-sqlite.ts";
+import {
+  exerciseConsumerSqlite,
+  readResidentCommit,
+} from "./service-consumer-sqlite.ts";
 import { runServiceConsumerDevelopment } from "./service-consumer-development.ts";
 
 const target = process.env.MUON_SERVICE_CONSUMER_TARGET ?? "linux-amd64";
@@ -306,6 +309,7 @@ const runWindowsConsumer = async (
     );
     expect(progress).toBe(true);
     await launch();
+    expect(await evaluate(readResidentCommit)).toBeGreaterThan(closedAt);
     const reopened = await evaluate(
       `globalThis.native=await api.acquire('native');globalThis.script=await api.acquire('script');globalThis.extension=await api.acquire('extension');await api.setAutostart('extension',false);return {native:native.generation,script:script.generation,extension:extension.generation,next:await extension.call('next',[99]),autostart:(await api.getState('extension')).autostart};`,
     );
@@ -760,8 +764,25 @@ export default defineService({
       import original from './src/service.ts';
       export default defineService({...original,start:async context=>{
         const running=await original.start(context); let count=0;
-        let timer: ReturnType<typeof setTimeout>; const tick=()=>{console.log('consumer-work:'+JSON.stringify({count:++count,at:Date.now()}));timer=setTimeout(tick,100)};timer=setTimeout(tick,100);
-        return {...running,stop:async reason=>{clearTimeout(timer);await running.stop(reason)}};
+        const db=await context.sqlite.open('notes');
+        await db.execute('CREATE TABLE IF NOT EXISTS progress(id INTEGER PRIMARY KEY,at INTEGER)');
+        let timer: ReturnType<typeof setTimeout>;
+        const tick=async()=>{
+          const at=Date.now();
+          try {
+            await db.execute('INSERT OR REPLACE INTO progress VALUES(1,?)',[at]);
+            console.log('consumer-work:'+JSON.stringify({count:++count,at}));
+            if(!context.signal.aborted) timer=setTimeout(tick,100);
+          } catch(error) {
+            if(!context.signal.aborted) console.error(String(error));
+          }
+        };
+        timer=setTimeout(tick,100);
+        return {...running,stop:async reason=>{
+          clearTimeout(timer);
+          await db.close({signal:reason.signal});
+          await running.stop(reason);
+        }};
       }});`,
     );
     await mkdir(join(app, "src"));
@@ -886,6 +907,7 @@ export default defineService({
             runtime: "quickjs",
             project: "quickjs",
             entry: "resident.ts",
+            io: { sqlite: { notes: "read-write" } },
             bytecode: true,
             autostart: true,
           },
@@ -1054,7 +1076,7 @@ export default defineService({
           },
         },
       );
-      exited = once(child, "exit", { signal: AbortSignal.timeout(120000) });
+      exited = once(child, "exit", { signal: AbortSignal.timeout(360000) });
       child.stdout!.on("data", (chunk) => {
         diagnostic += String(chunk);
       });
@@ -1085,7 +1107,7 @@ export default defineService({
             return false;
           }
         },
-        { timeout: 120000, interval: 100 },
+        { timeout: 300000, interval: 100 },
       );
       const mcp = await createConnection({
         browser: { cdpEndpoint: endpoint },
@@ -1157,6 +1179,7 @@ export default defineService({
       } while (observation.at <= closedAt);
       expect(observation.count).toBeGreaterThan(0);
       await launch();
+      expect(await evaluate(readResidentCommit)).toBeGreaterThan(closedAt);
       const reopened = await evaluate(
         `globalThis.native=await api.acquire('native');globalThis.script=await api.acquire('script');globalThis.extension=await api.acquire('extension');await api.setAutostart('extension',false);return {native:native.generation,script:script.generation,extension:extension.generation,next:await extension.call('next',[99]),autostart:(await api.getState('extension')).autostart};`,
       );

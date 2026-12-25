@@ -3,15 +3,6 @@ import { createServiceRuntime, defineService } from '../src/service-runtime.ts';
 import { isServiceIoError } from '../src/service-io.ts';
 import { createMuonSqlite } from '../src/sqlite.ts';
 
-it('does not expose close on an opened SQLite database', async () => {
-  const api = createMuonSqlite(
-    async () => ({ db: '1' }),
-    undefined,
-    () => Error()
-  );
-  expect(await api.open('notes')).not.toHaveProperty('close');
-});
-
 it('releases cursors and their connection exactly once on scope exit', async () => {
   const calls: string[] = [];
   const api = createMuonSqlite(

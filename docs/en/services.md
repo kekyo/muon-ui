@@ -211,11 +211,13 @@ return {
       return row?.title ?? "";
     },
   },
-  stop: async (info) => await db.close({ signal: info.signal }),
+  stop: async (info) => await db.release({ signal: info.signal }),
 };
 ```
 
-Operations default to `context.signal`. Pass `call.signal` to propagate cancellation from an invocation or `info.signal` for writes during `stop(info)`. Cancelled operations report `cancelled`.
+Here the service keeps using the connection after `start(context)` returns, so it calls `await db.release()` in `stop(info)`. If only one invocation needs the connection, declare `await using db = await context.sqlite.open("notes")` inside the method. The method waits for cleanup before returning.
+
+Opening a connection and executing SQL default to `context.signal`. Pass `call.signal` to propagate cancellation from an invocation or `info.signal` for writes during `stop(info)`. Cancelled operations report `cancelled`. Cancelling `release({ signal })` stops the wait while cleanup continues.
 
 A running service keeps its connections when the UI closes. Stopping the service releases its connections. Open new ones on restart.
 

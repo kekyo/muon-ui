@@ -275,11 +275,13 @@ return {
       return row?.title ?? "";
     },
   },
-  stop: async (info) => await db.close({ signal: info.signal }),
+  stop: async (info) => await db.release({ signal: info.signal }),
 };
 ```
 
-サービスでの既定のシグナルは `context.signal` です。呼び出しの取り消しをSQLにも伝えるには `call.signal`、停止時の保存には `stop(info)` が受け取る `info.signal` を渡してください。取り消した操作のエラーコードは `cancelled` です。
+この例では `start(context)` が戻った後もメソッドが接続を使うため、`stop(info)` で `await db.release()` を呼びます。1回の呼び出しだけで接続を使う場合は、そのメソッド内で `await using db = await context.sqlite.open("notes")` と宣言すると、メソッドを抜けるときに解放を待てます。
+
+接続やSQL実行時の既定のシグナルは `context.signal` です。呼び出しの取り消しをSQLにも伝えるには `call.signal`、停止時の保存には `stop(info)` が受け取る `info.signal` を渡してください。取り消した操作のエラーコードは `cancelled` です。`release({ signal })` では待機を取り消しても解放が続きます。
 
 画面を閉じても実行中のサービスは接続を使い続けられます。サービスを停止するとそのサービスの接続を解放します。再起動時は改めて `open()` を呼んでください。
 

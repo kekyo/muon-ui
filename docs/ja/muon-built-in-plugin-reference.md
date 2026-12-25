@@ -147,21 +147,17 @@ Linux、Windows、AndroidでアプリのSQLiteデータベースを開けます�
 import { open } from "muon:sqlite";
 
 async function readNotes(signal: AbortSignal) {
-  const db = await open("notes", { busyTimeoutMs: 2000, signal });
-  try {
-    await db.execute(
-      "CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, title TEXT NOT NULL)",
-      [],
-      { signal },
-    );
-    await db.execute("INSERT INTO notes(title) VALUES(?)", ["買い物"], { signal });
-    const sql = "SELECT id, title FROM notes WHERE id > ? ORDER BY id";
-    for await (const note of db.query<{ id: bigint; title: string }>(sql, [0], { signal })) {
-      console.log(note.id, note.title);
-      if (note.title === "買い物") break;
-    }
-  } finally {
-    await db.close();
+  await using db = await open("notes", { busyTimeoutMs: 2000, signal });
+  await db.execute(
+    "CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, title TEXT NOT NULL)",
+    [],
+    { signal },
+  );
+  await db.execute("INSERT INTO notes(title) VALUES(?)", ["買い物"], { signal });
+  const sql = "SELECT id, title FROM notes WHERE id > ? ORDER BY id";
+  for await (const note of db.query<{ id: bigint; title: string }>(sql, [0], { signal })) {
+    console.log(note.id, note.title);
+    if (note.title === "買い物") break;
   }
 }
 ```
@@ -185,12 +181,12 @@ async function readNotes(signal: AbortSignal) {
 
 | 操作 | 結果 |
 | --- | --- |
-| `query<T>(sql, params?, options?)` | 最初の `next()` で検索を始め、`for await...of` で1行ずつ取り出せます。 |
+| `query<T>(sql, params?, options?)` | 読み取り位置を保持するカーソル `MuonSqliteCursor<T>` を返します。最初の `next()` で検索を始め、`for await...of` で1行ずつ取り出せます。 |
 | `get<T>(sql, params?, options?)` | 先頭の1行だけを返します。0件なら `undefined` です。 |
 | `all<T>(sql, params?, options?)` | 全件を配列に集めます。件数が少ない検索向きです。 |
 | `execute(sql, params?, options?)` | 更新またはテーブル作成を1文実行し、`changes` と `lastInsertRowId` を `bigint` で返します。 |
 | `transaction(statements, options?)` | `{ sql, params? }` の配列を順に実行し、確定後に各文の結果を同じ順序で返します。途中で失敗すると全体を取り消します。 |
-| `close(options?)` | カーソルと接続を解放します。繰り返し呼べます。 |
+| `release(options?)` | 接続とそのカーソルを解放します。繰り返し呼べます。 |
 
 SQLは1項目につき1文です。`?` の順に `params` の値を渡してください。`null`、文字列、`Uint8Array`、符号付き64ビットの `bigint`、有限の `number` を使えます。整数の `number` は安全な範囲に限ります。結果行は列名をキーとするオブジェクトです。重複する列名には `AS` で別名を付けてください。型引数 `T` は実行時に検査しません。
 
@@ -198,9 +194,22 @@ SQLは1項目につき1文です。`?` の順に `params` の値を渡してく�
 
 `query()` は呼び出し元が読み進めるたびに、最大64行、通常は256 KiB以内のまとまりで取得します。単独で256 KiBを超える行は1行で受け取ります。列名などを含めて1行が1 MiBに収まらない場合は `size-limit` です。画面ではBLOBを16進数に変換するため、転送時には元の2倍の長さになります。SQLの並べ替えや呼び出し元が保持した行には別にメモリが必要です。
 
-`break` や例外でループを抜けると読み取り位置を保持するカーソルを解放します。手動で `next()` を呼ぶ場合は中断時に `await iterator.return?.()` を呼んでください。カーソルが残る接続で別のSQLを実行すると `cursor-active` になります。並行して更新する場合はもう1つ接続を開いてください。
+### 接続とカーソルを解放する
 
-各操作の `options.signal` で待機や実行を中断できます。画面で受け取るのは `signal.reason` または `AbortError` です。更新はコミットに入る前なら取り消し、入った後は確定結果を返します。`close()` は待機を取り消しても解放を続けます。完了を待つには再び `close()` を呼んでください。
+接続とカーソルは `Releaseable` と `AsyncReleaseable` を実装しています。[`await using` と `using`](https://www.typescriptlang.org/docs/handbook/variable-declarations.html#await-using-declarations) の違いは、スコープを抜けるときに解放の完了を待つかどうかです。例外が起きたときも同じように解放します。
+
+| 宣言 | スコープを抜けるときの動作 |
+| --- | --- |
+| `await using` | `[Symbol.asyncDispose]()` を呼び、解放が終わるまで待ちます。 |
+| `using` | `[Symbol.dispose]()` で解放を開始し、完了を待たずに次の処理へ進みます。 |
+
+明示的に解放するときは `await db.release()` を使います。`for await...of` を `break` や例外で抜けたときはカーソルだけが解放され、同じ接続を再利用できます。手動で `next()` を呼ぶ場合も `await using cursor = db.query(sql)` と書くか、`finally` で `await cursor.release()` を呼んでください。
+
+カーソルが残る接続で別のSQLを実行すると `cursor-active` になります。並行して更新する場合はもう1つ接続を開いてください。
+
+### 操作の中断とエラー
+
+各操作の `options.signal` で待機や実行を中断できます。画面で受け取るのは `signal.reason` または `AbortError` です。更新はコミットに入る前なら取り消し、入った後は確定結果を返します。`release({ signal })` は待機を取り消しても解放を続けます。完了を待つには再び `release()` を呼んでください。
 
 ロックの競合は `busy`、制約違反は `constraint`、SQLの構文エラーは `sql-error` です。画面とサービスが同時に使う場合は[更新の見え方と競合](./services.md#画面とsqliteを共有する)も確認してください。
 

@@ -103,20 +103,16 @@ interface Note {
 }
 
 const listNotes = async (category: string, signal: AbortSignal) => {
-  const db = await open("notes", {
+  await using db = await open("notes", {
     readOnly: true,
     create: false,
     busyTimeoutMs: 1000,
     cacheSizeKiB: 2048,
     signal,
   });
-  try {
-    const sql = "SELECT id, title FROM notes WHERE category = ? ORDER BY id";
-    for await (const note of db.query<Note>(sql, [category], { signal })) {
-      console.log(note.id, note.title);
-    }
-  } finally {
-    await db.close();
+  const sql = "SELECT id, title FROM notes WHERE category = ? ORDER BY id";
+  for await (const note of db.query<Note>(sql, [category], { signal })) {
+    console.log(note.id, note.title);
   }
 };
 ```
@@ -150,12 +146,16 @@ const listNotes = async (category: string, signal: AbortSignal) => {
 
 | 呼び出し | 戻り値 | 動作 |
 | --- | --- | --- |
-| `query<T>(sql, params?, options?)` | `AsyncIterableIterator<T>` | 最初の `next()` で読み込みを始め、1行ずつ返します。 |
+| `query<T>(sql, params?, options?)` | `MuonSqliteCursor<T>` | 最初の `next()` で読み込みを始め、1行ずつ返します。 |
 | `all<T>(sql, params?, options?)` | `Promise<readonly T[]>` | `query()` の結果を呼び出し側で配列に集めます。0件なら空配列です。 |
 | `get<T>(sql, params?, options?)` | `Promise<T \| undefined>` | 先頭の1行を取得して読み込みを終了します。0件なら `undefined` です。 |
 | `execute(sql, params?, options?)` | `Promise<ExecuteResult>` | 1文の更新やテーブル作成を実行します。 |
 | `transaction(statements, options?)` | `Promise<readonly ExecuteResult[]>` | 複数の更新をまとめて実行し、コミット後に指定順で結果を返します。 |
-| `close(options?)` | `Promise<void>` | 新しい操作の受け付けを止めて接続を解放します。繰り返し呼べます。 |
+| `release(options?)` | `Promise<void>` | 新しい操作の受け付けを止めて接続を解放します。繰り返し呼べます。 |
+
+接続とカーソルは `Releaseable` と `AsyncReleaseable` を実装します。`using` はスコープを抜けるときに解放を開始し、`await using` は完了まで待ちます。
+
+`MuonSqliteCursor<T>` は `AsyncIterableIterator<T>` としても使えます。`await cursor.release()` はその検索だけを終了し、`await db.release()` は接続とそのカーソルを解放します。
 
 型引数 `T` は列名をキーとする行の型です。省略時は列名とSQLiteの値の組を返します。型引数による実行時の検査は行いません。同じ名前の列が含まれるときは上書きを防ぐためにエラーを返します。呼び出し元はSQLの `AS` で別名を付けられます。
 
@@ -195,7 +195,7 @@ try {
     },
   ], { signal: call.signal });
 } finally {
-  await db.close();
+  await db.release();
 }
 ```
 
@@ -215,7 +215,7 @@ JavaScriptのコールバックを待つ間に書き込みロックを保持し�
 1. `query()` は非同期ジェネレーターを返します。列挙しなければSQLを実行せず、ネイティブ側にも資源を確保しません。
 2. 最初の `next()` でネイティブ側が[SQLを準備](https://www.sqlite.org/c3ref/prepare.html)し、値をバインドします。この文と読み取り位置をまとめてカーソルと呼びます。続けて [`sqlite3_step()`](https://www.sqlite.org/c3ref/step.html) で先頭の行から読み取り、カーソルの識別子と最初のまとまりを返します。
 3. JavaScript側は受け取った行を1行ずつ `yield` します。手元の行を使い切り、呼び出し元がさらに要求したときだけ次のまとまりを取得します。ネイティブ側は同じ文を続けて実行します。
-4. 最後の行を読み終えたらネイティブ側で[文を解放](https://www.sqlite.org/c3ref/finalize.html)します。途中で [`for await...of` を抜けたとき](https://developer.mozilla.org/ja/docs/Web/JavaScript/Reference/Statements/for-await...of)は、ジェネレーターの `finally` で解放を待ちます。手動で `next()` を使う場合は途中で `return()` を呼びます。
+4. 最後の行を読み終えたらネイティブ側で[文を解放](https://www.sqlite.org/c3ref/finalize.html)します。途中で [`for await...of` を抜けたとき](https://developer.mozilla.org/ja/docs/Web/JavaScript/Reference/Statements/for-await...of)は、ジェネレーターの `finally` で解放を待ちます。手動で `next()` を使う場合は `await using` でカーソルを宣言するか、途中で `await cursor.release()` を呼びます。
 
 1行ごとにプロセス間を往復すると、結果の行数だけ通信が発生します。そこで1回の応答の目安を64行または符号化後256 KiBのうち先に達したほうとし、収まらない行は次回に回します。列名や型情報も転送量に含めた初期案で、値は実測して決めます。
 
@@ -247,7 +247,7 @@ WALでは読み取り開始時点の確定内容を参照します。これは�
 | 行の取得中、次の `next()` を待つ間 | 未配信の行を破棄し、次の要求を待たずにカーソルの解放を始めます。保留中または次の `next()` に取り消しを通知します。 |
 | `get()`、`all()` の実行中 | カーソルを解放し、途中までの結果を成功として返しません。 |
 | `execute()`、`transaction()` の確定時 | コミットに入る前に受理した中断はロールバックします。コミットに入った後は確定結果を待ち、成功済みの更新をキャンセル扱いに変えません。 |
-| `close()` の実行時 | シグナルで中止できるのは呼び出し元の待機だけです。解放処理は完了まで続け、再度 `close()` すれば同じ終了を待てます。 |
+| `release()` の実行時 | シグナルで中止できるのは呼び出し元の待機だけです。解放処理は完了まで続き、再度 `release()` を呼ぶとその完了を待てます。 |
 
 画面では[既存のファイルAPI](../../../ui/muon.d.ts)と同様に `signal.reason`、理由を取得できなければ `AbortError` で拒否します。サービスのエラーコードは `cancelled` です。各操作は一度だけ完了し、完了時にはリスナーを外します。
 
@@ -354,7 +354,7 @@ SQLの実行とロック待ちには既存のcardioによる非同期処理を�
 | 結果の大きさ | 行幅と転送上限を固定して件数を増やしても、`query()` が全件を保持せず、消費を止めると次の取得も止まります。行数とバイト数の境目、単独で大きい行、空の結果、`get()`、`all()` も確認します。 |
 | 値の往復 | NULL、空文字列、空のBLOB、UTF-8文字列、64ビット整数の両端が一致します。`number` に変換できない整数は精度を落とさず拒否します。 |
 | キャンセル | 開始前、待機列、ロック待ち、SQL実行中、列挙の中断、コミット直前と直後、終了処理を個別に再現します。完了は各1回で、中断が他の要求に及ばず、未確定の更新が残りません。 |
-| 所有者と解放 | `break`、例外、`return()` でカーソルだけが解放され、接続は再利用できます。`close()`、ページ破棄、サービス停止時は接続も解放されます。別のページや旧世代の識別子では操作できません。 |
+| 所有者と解放 | `break`、例外、`return()`、`cursor.release()` でカーソルだけが解放され、接続は再利用できます。`db.release()`、ページ破棄、サービス停止時は接続も解放されます。別のページや旧世代の識別子では操作できません。 |
 | 権限と保存先 | 読み取り専用、サービス専用、画面専用を区別し、別プロファイルからは同名でも別のDBを開きます。SQLやリンクを使った許可外のファイル操作も拒否します。 |
 
 第1節の全対象で同じメモを画面とサービスの双方から読み書きし、大量の検索結果を逐次処理できることが全体の完了条件です。検索の中断後も次の操作を続けられ、コミット済みの変更は再起動後にも読み戻せることを確認します。

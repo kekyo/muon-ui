@@ -147,21 +147,17 @@ On Linux, Windows and Android, [register a database in muon.json](./muon-json-re
 import { open } from "muon:sqlite";
 
 async function readNotes(signal: AbortSignal) {
-  const db = await open("notes", { busyTimeoutMs: 2000, signal });
-  try {
-    await db.execute(
-      "CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, title TEXT NOT NULL)",
-      [],
-      { signal },
-    );
-    await db.execute("INSERT INTO notes(title) VALUES(?)", ["Shopping"], { signal });
-    const sql = "SELECT id, title FROM notes WHERE id > ? ORDER BY id";
-    for await (const note of db.query<{ id: bigint; title: string }>(sql, [0], { signal })) {
-      console.log(note.id, note.title);
-      if (note.title === "Shopping") break;
-    }
-  } finally {
-    await db.close();
+  await using db = await open("notes", { busyTimeoutMs: 2000, signal });
+  await db.execute(
+    "CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, title TEXT NOT NULL)",
+    [],
+    { signal },
+  );
+  await db.execute("INSERT INTO notes(title) VALUES(?)", ["Shopping"], { signal });
+  const sql = "SELECT id, title FROM notes WHERE id > ? ORDER BY id";
+  for await (const note of db.query<{ id: bigint; title: string }>(sql, [0], { signal })) {
+    console.log(note.id, note.title);
+    if (note.title === "Shopping") break;
   }
 }
 ```
@@ -185,12 +181,12 @@ Each call returns a `Promise<MuonSqliteDatabase>` for an independent connection.
 
 | Method | Result |
 | --- | --- |
-| `query<T>(sql, params?, options?)` | Starts on the first `next()`. Use `for await...of` to read one row at a time. |
+| `query<T>(sql, params?, options?)` | Returns a `MuonSqliteCursor<T>` that tracks your position in the results. The query starts on the first `next()`. Use `for await...of` to read one row at a time. |
 | `get<T>(sql, params?, options?)` | Returns the first row or `undefined`. |
 | `all<T>(sql, params?, options?)` | Collects every row into an array. Use for small results. |
 | `execute(sql, params?, options?)` | Runs one write or schema statement and returns `changes` and `lastInsertRowId` as `bigint`. |
 | `transaction(statements, options?)` | Commits an array of `{ sql, params? }` together and returns results in order. Failure rolls back the entire transaction. |
-| `close(options?)` | Releases the cursor and connection. Safe to call repeatedly. |
+| `release(options?)` | Releases the connection and its cursor. Safe to call repeatedly. |
 
 Use one SQL statement per item. Supply values in `params` in the order of the `?` placeholders. Values can be `null`, strings, `Uint8Array`, signed 64-bit `bigint` or finite `number`. Integer numbers must be safe integers. Rows are objects keyed by column name. Use `AS` to avoid duplicate names. The type argument `T` has no runtime validation.
 
@@ -198,9 +194,22 @@ Queries must be read-only. Writes cannot use `RETURNING`. Manual transaction con
 
 `query()` fetches batches on demand, up to 64 rows and normally up to 256 KiB. A larger row travels alone or fails with `size-limit` if it cannot fit within 1 MiB including metadata. Pages use hexadecimal for BLOBs, which takes twice the byte count plus metadata. Sorting in SQLite and retaining rows in your application may require additional memory.
 
-Leaving the loop with `break` or an exception releases the cursor. Call `await iterator.return?.()` if you stop calling `next()` manually. Other SQL on the same connection fails with `cursor-active` while the cursor remains open. Open another connection for concurrent updates.
+### Releasing connections and cursors
 
-Pass `options.signal` to cancel a pending or running operation. Pages receive `signal.reason` or `AbortError`. Writes roll back if cancelled before commit starts. Once commit starts, its result determines the outcome. Cancelling `close()` only stops waiting. Call it again to await cleanup.
+Connections and cursors implement both `Releaseable` and `AsyncReleaseable`. Choose between [`await using` and `using`](https://www.typescriptlang.org/docs/handbook/variable-declarations.html#await-using-declarations) based on whether the next operation needs to wait for cleanup. Both declarations release the handle even when an exception ends the scope.
+
+| Declaration | On scope exit |
+| --- | --- |
+| `await using` | Calls `[Symbol.asyncDispose]()` and waits for cleanup to finish. |
+| `using` | Calls `[Symbol.dispose]()` to start cleanup and continues immediately. |
+
+To release the connection explicitly, call `await db.release()`. Leaving a `for await...of` loop with `break` or an exception releases only the cursor. You can reuse the connection. If you call `next()` manually, declare the cursor with `await using cursor = db.query(sql)` or call `await cursor.release()` in a `finally` block.
+
+Other SQL on the same connection fails with `cursor-active` while the cursor remains open. Open another connection for concurrent updates.
+
+### Cancellation and errors
+
+Pass `options.signal` to cancel a pending or running operation. Pages receive `signal.reason` or `AbortError`. Writes roll back if cancelled before commit starts. Once commit starts, its result determines the outcome. Cancelling `release({ signal })` only stops waiting. Call `release()` again to await cleanup.
 
 Lock contention yields `busy`, constraint violations yield `constraint` and SQL syntax errors yield `sql-error`. See [sharing SQLite with a service](./services.md#sharing-sqlite-with-the-ui) for visibility and locking.
 

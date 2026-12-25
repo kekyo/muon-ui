@@ -195,6 +195,16 @@ export const createMuonSqlite = (
   const check = (signal: Signal | undefined) => {
     if (signal?.aborted) throw aborted(signal);
   };
+  const operationSignal = (signal = defaultSignal) => {
+    if (
+      signal !== undefined &&
+      (typeof signal?.aborted !== 'boolean' ||
+        typeof signal.addEventListener !== 'function' ||
+        typeof signal.removeEventListener !== 'function')
+    )
+      invalid();
+    return signal;
+  };
   return {
     open: async (name, options = {}) => {
       if (
@@ -204,7 +214,8 @@ export const createMuonSqlite = (
         typeof name !== 'string'
       )
         invalid();
-      const { signal = defaultSignal, ...settings } = options;
+      const { signal: requested, ...settings } = options;
+      const signal = operationSignal(requested);
       check(signal);
       for (const [key, value] of Object.entries(settings)) {
         if (
@@ -244,7 +255,7 @@ export const createMuonSqlite = (
         opts: MuonSqliteOptions | undefined,
         first: boolean
       ) {
-        const s = opts?.signal ?? defaultSignal;
+        const s = operationSignal(opts?.signal);
         verify(s);
         let batch: Batch | undefined;
         let releasing: Promise<unknown> | undefined;
@@ -259,6 +270,11 @@ export const createMuonSqlite = (
         };
         const cancel = () => {
           void Promise.allSettled([release()]);
+          // A consumer can keep an iterator suspended at yield indefinitely.
+          if (batch) {
+            batch.rows.length = 0;
+            delete batch.body;
+          }
         };
         s?.addEventListener('abort', cancel, { once: true });
         try {
@@ -269,9 +285,9 @@ export const createMuonSqlite = (
           )) as Batch;
           for (;;) {
             verify(s);
-            for (const values of batch.rows) {
+            for (let index = 0; index < batch.rows.length; ++index) {
               verify(s);
-              yield row<T>(values, batch.body);
+              yield row<T>(batch.rows[index]!, batch.body);
             }
             verify(s);
             if (!batch.cursor) break;
@@ -312,7 +328,7 @@ export const createMuonSqlite = (
           return rows;
         },
         execute: async (sql, params, opts) => {
-          const s = opts?.signal ?? defaultSignal;
+          const s = operationSignal(opts?.signal);
           verify(s);
           return result(
             (await send(
@@ -323,7 +339,7 @@ export const createMuonSqlite = (
           );
         },
         transaction: async (statements, opts) => {
-          const s = opts?.signal ?? defaultSignal;
+          const s = operationSignal(opts?.signal);
           verify(s);
           if (!Array.isArray(statements)) invalid();
           const writes = statements.map((item) =>
@@ -338,7 +354,7 @@ export const createMuonSqlite = (
           ).map(result);
         },
         close: async (opts) => {
-          const s = opts?.signal ?? defaultSignal;
+          const s = operationSignal(opts?.signal);
           closing ??= closeNative(s?.aborted ? undefined : s);
           if (!s) return await closing;
           let cancel!: () => void;

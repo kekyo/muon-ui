@@ -1,6 +1,34 @@
 import { expect, it } from 'vitest';
 import { createServiceRuntime, defineService } from '../src/service-runtime.ts';
 import { isServiceIoError } from '../src/service-io.ts';
+import { createMuonSqlite } from '../src/sqlite.ts';
+
+it('rejects invalid signals before opening and discards buffered rows on idle abort', async () => {
+  const batch = { rows: [{ n: 1 }, { n: 2 }], body: new Uint8Array(32768) };
+  const calls: string[] = [];
+  const api = createMuonSqlite(
+    async (op) => {
+      calls.push(op);
+      if (op === 'open') return { db: '1' };
+      return batch;
+    },
+    undefined,
+    (signal) => (signal as AbortSignal).reason
+  );
+  await expect(
+    api.open('notes', { signal: {} as AbortSignal })
+  ).rejects.toMatchObject({ code: 'invalid-input' });
+  expect(calls).toEqual([]);
+  const db = await api.open('notes');
+  const controller = new AbortController();
+  const rows = db.query('SELECT n FROM notes', [], { signal: controller.signal });
+  expect((await rows.next()).value).toEqual({ n: 1 });
+  controller.abort();
+  expect(batch.rows).toHaveLength(0);
+  expect(batch.body).toBeUndefined();
+  await expect(rows.next()).rejects.toBe(controller.signal.reason);
+  await db.close();
+});
 
 it('streams only on demand, releases on abort and uses the shutdown signal for SQLite', async () => {
   const calls: string[] = [];

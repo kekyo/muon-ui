@@ -113,7 +113,8 @@ static Options options(Json* input, bool writable) {
   return result;
 }
 
-static void bind_value(sqlite3_stmt* stmt, int index, Json* value, const std::vector<uint8_t>& body) {
+static void bind_value(sqlite3_stmt* stmt, int index, Json* value, const std::vector<uint8_t>& body,
+    size_t& remaining) {
   if (sqlite3_bind_parameter_name(stmt, index)) fail();
   if (yyjson_is_null(value)) check(sqlite3_bind_null(stmt, index));
   else if (yyjson_is_str(value)) {
@@ -138,6 +139,8 @@ static void bind_value(sqlite3_stmt* stmt, int index, Json* value, const std::ve
     size_t start = integer(yyjson_arr_get(range, 0), 0);
     int size = integer(yyjson_arr_get(range, 1), 0);
     if (start > body.size() || static_cast<size_t>(size) > body.size() - start) fail();
+    if (static_cast<size_t>(size) > remaining) fail("size-limit");
+    remaining -= size;
     if (size) check(sqlite3_bind_blob(stmt, index, body.data() + start, size, SQLITE_TRANSIENT));
     else check(sqlite3_bind_zeroblob(stmt, index, 0));
   } else if (yyjson_obj_size(value) == 1 && yyjson_obj_get(value, "blob")) {
@@ -348,8 +351,9 @@ struct MuonSqliteConnection {
     if (yyjson_arr_size(params) != static_cast<size_t>(sqlite3_bind_parameter_count(raw))) fail();
     size_t index, count;
     Json* param;
+    size_t remaining = MaxBytes;
     yyjson_arr_foreach(params, index, count, param) {
-      bind_value(raw, static_cast<int>(index + 1), param, body);
+      bind_value(raw, static_cast<int>(index + 1), param, body, remaining);
     }
     return stmt;
   }
@@ -369,12 +373,13 @@ struct MuonSqliteConnection {
 
   std::string Row(sqlite3_stmt* stmt, std::vector<uint8_t>& bytes) const {
     std::string row = "{";
+    const auto start = bytes.size();
     for (int i = 0; i < sqlite3_column_count(stmt); ++i) {
       auto key = sqlite3_column_name(stmt, i);
       if (!key) fail("resource-exhausted");
       if (i) row += ",";
       row += quote(key, std::char_traits<char>::length(key)) + ":" + column_value(stmt, i, number, binary ? &bytes : nullptr);
-      if (row.size() + 64 > MaxBytes) fail("size-limit");
+      if (row.size() + bytes.size() - start + 65 > MaxBytes) fail("size-limit");
     }
     return row + "}";
   }
@@ -398,7 +403,6 @@ struct MuonSqliteConnection {
       if (rc != SQLITE_ROW) check(rc);
       auto start = bytes.size();
       auto row = Row(cursor.get(), bytes);
-      if (row.size() + bytes.size() - start + 64 > MaxBytes) fail("size-limit");
       if (n && json.size() + row.size() + bytes.size() + 40 > 256 * 1024) {
         bytes.resize(start);
         pending_row = true;
@@ -525,9 +529,18 @@ MuonServiceIoReply MuonSqliteOwner::Run(MuonServiceIoRequest request, std::share
         if (std::filesystem::is_symlink(entry)) fail("permission-denied");
       }
       if (!opts.create && !std::filesystem::exists(path)) fail("not-found");
-      if (opts.create) std::filesystem::create_directories(directory_);
       auto connection = std::make_shared<MuonSqliteConnection>();
+      auto id = std::to_string(next_id++);
+      {
+        // Reserve capacity before creating files. Other opens can proceed while
+        // this one waits for a WAL lock, but the handle is not usable yet.
+        std::lock_guard lock(mutex_);
+        if (handles_.size() >= 64) fail("resource-exhausted");
+        handles_.emplace(id, nullptr);
+      }
       try {
+        signal->Check();
+        if (opts.create) std::filesystem::create_directories(directory_);
         connection->binary = binary_;
 #if defined(__ANDROID__)
         // Android may alias /data/user/0 to /data/data in the app mount namespace.
@@ -536,15 +549,15 @@ MuonServiceIoReply MuonSqliteOwner::Run(MuonServiceIoRequest request, std::share
         path = std::filesystem::canonical(directory_.parent_path()) / directory_.filename() / path.filename();
 #endif
         connection->Open(path, opts, *signal);
+        if (connection->detach()) fail("cancelled");
       } catch (...) {
+        std::lock_guard lock(mutex_);
+        handles_.erase(id);
         if (connection->detach()) fail("cancelled");
         throw;
       }
-      if (connection->detach()) fail("cancelled");
-      auto id = std::to_string(next_id++);
       std::lock_guard lock(mutex_);
-      if (handles_.size() >= 64) fail("resource-exhausted");
-      handles_.emplace(id, std::move(connection));
+      handles_.at(id) = std::move(connection);
       return {R"({"db":")" + id + R"("})"};
     }
     auto id = field(input, "db");
@@ -552,7 +565,7 @@ MuonServiceIoReply MuonSqliteOwner::Run(MuonServiceIoRequest request, std::share
     {
       std::lock_guard lock(mutex_);
       auto it = handles_.find(id);
-      if (it == handles_.end()) fail("not-found");
+      if (it == handles_.end() || !it->second) fail("not-found");
       connection = it->second;
       if (op == "sqlite.close") handles_.erase(it);
     }

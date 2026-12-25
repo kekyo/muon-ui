@@ -93,6 +93,10 @@ static void streams(const std::filesystem::path& path) {
   assert(large.size() > 300000 && large.find("cursor") != std::string::npos);
   assert(run(owner,"next",db + large.substr(large.find(R"(,"cursor")"))) == R"({"rows":[{"b":{"blob":""}}]})");
   run(owner,"query",db + R"sql(,"sql":"SELECT zeroblob(600000)"})sql","size-limit");
+  auto wide = run(owner,"query",db +
+      R"sql(,"sql":"SELECT zeroblob(70000) AS b UNION ALL SELECT zeroblob(70000)"})sql");
+  assert(wide.size() < 256 * 1024 && wide.find("cursor") != std::string::npos);
+  assert(run(owner,"next",db + wide.substr(wide.find(R"(,"cursor")"))).size() > 140000);
   auto update = db + R"(,"statements":[{"sql":"UPDATE t SET s='a'"},{"sql":"UPDATE t SET s='b'"}]})";
   auto select = db + R"(,"sql":"SELECT s FROM t"})";
   run(owner,"transaction",update);
@@ -123,6 +127,22 @@ static void streams(const std::filesystem::path& path) {
   auto both = run(owner, "query", db + R"(,"sql":"SELECT ? AS lo,? AS hi,? AS b,? AS s","params":[{"integer":"-9223372036854775808"},{"integer":"9223372036854775807"},{"blob":""},""]})");
   assert(both == R"({"rows":[{"lo":{"integer":"-9223372036854775808"},"hi":{"integer":"9223372036854775807"},"b":{"blob":""},"s":""}]})");
   std::cout << "First page of 1000000 rows: " << page.size() << " bytes, oversized page: " << large.size() << " bytes\n";
+}
+
+static void limits(const std::filesystem::path& path) {
+  MuonSqliteOwner owner(path, "", R"({"notes":"read-write","extra":"read-write"})", true);
+  auto db = open_db(owner);
+  // A small wire request can reference the same body more than once. Cap the
+  // bound bytes before SQLite copies them into individual parameters.
+  auto duplicate = owner.Run({"sqlite.query",
+      db + R"(,"sql":"SELECT ? AS a, ? AS b WHERE 0","params":[{"bytes":[0,600000]},{"bytes":[0,600000]}]})",
+      std::vector<uint8_t>(600000)});
+  assert(duplicate.code == "size-limit");
+  run(owner,"query",db + R"sql(,"sql":"SELECT zeroblob(600000) AS a, zeroblob(600000) AS b"})sql","size-limit");
+  assert(run(owner,"query",db + R"(,"sql":"SELECT 1 WHERE 0"})") == R"({"rows":[]})");
+  for (int i = 1; i < 64; ++i) open_db(owner);
+  run(owner,"open",R"({"name":"extra"})","resource-exhausted");
+  assert(!std::filesystem::exists(path / "extra.db"));
 }
 
 static void concurrency(const std::filesystem::path& path) {
@@ -263,6 +283,7 @@ int main(int argc, char** argv) {
   }
   basic(path);
   streams(path);
+  limits(path);
   concurrency(path);
   generations(path);
   std::filesystem::remove_all(path);

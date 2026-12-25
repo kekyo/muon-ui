@@ -168,4 +168,4 @@ $(OUT)/sqlite3.o: $(COMMON)/prepare-sqlite-source.mjs $(COMMON)/muon_sqlite_conf
 	$(CC) -std=c11 -D_GNU_SOURCE -O2 -fvisibility=hidden -I$(COMMON) -include muon_sqlite_config.h -c $(SQLITE_DIR)/sqlite3.c -o $@
 
 $(OUT)/sqlite: muon_sqlite_test.cpp $(COMMON)/src/sqlite/muon_sqlite.cpp $(COMMON)/src/sqlite/muon_sqlite.h $(OUT)/sqlite3.o $(OUT)/yyjson.o | $(OUT)
-	$(CXX) $(CPPFLAGS) -I$(SQLITE_DIR) $(CXXFLAGS) $(filter %.cpp %.o,$^) -o $@
+	$(CXX) $(CPPFLAGS) -DMUON_SQLITE_TEST -I$(SQLITE_DIR) $(CXXFLAGS) $(filter %.cpp %.o,$^) -o $@

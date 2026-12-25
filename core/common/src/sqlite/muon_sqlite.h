@@ -6,11 +6,30 @@
 
 #include "services/muon_service_io.h"
 #include <filesystem>
+#include <condition_variable>
 #include <map>
 #include <mutex>
 
 struct MuonSqliteConnection;
-class MuonSqliteSignal;
+struct sqlite3;
+
+/** One operation. Synchronizes interrupts with connection reuse and COMMIT. */
+class MuonSqliteSignal final {
+ public:
+  /** Interrupt the current request only. Safe to call from another thread. */
+  void Cancel();
+  /** Throws when cancelled before work starts. */
+  void Check() const;
+#ifdef MUON_SQLITE_TEST
+  std::function<void(std::string_view)> observe; /**< Driver barriers at otherwise unobservable boundaries. */
+#endif
+ private:
+  friend struct MuonSqliteConnection;
+  std::atomic_bool cancelled_{false};
+  std::mutex mutex_;
+  std::condition_variable wake_;
+  sqlite3* active_ = nullptr;
+};
 
 /** Independent connection table belonging to exactly one document or service generation. */
 class MuonSqliteOwner final {

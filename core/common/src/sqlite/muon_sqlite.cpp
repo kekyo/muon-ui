@@ -192,11 +192,73 @@ static std::string column_value(sqlite3_stmt* stmt, int index, bool number) {
   }
 }
 
+void MuonSqliteSignal::Cancel() {
+  std::lock_guard lock(mutex_);
+  cancelled_ = true;
+  if (active_) sqlite3_interrupt(active_);
+  wake_.notify_all();
+}
+
+void MuonSqliteSignal::Check() const {
+  if (cancelled_) fail("cancelled");
+}
+
 struct MuonSqliteConnection {
   sqlite3* db = nullptr;
   std::mutex mutex;
   bool read_only = false, number = false, internal = false, ddl = false;
-  ~MuonSqliteConnection() { if (db) sqlite3_close(db); }
+  Statement cursor{nullptr, sqlite3_finalize};
+  std::string cursor_id;
+  bool pending_row = false, broken = false;
+  int timeout = 0;
+  std::chrono::steady_clock::time_point deadline;
+  MuonSqliteSignal* signal = nullptr;
+  ~MuonSqliteConnection() {
+    cursor.reset();
+    if (db) sqlite3_close(db);
+  }
+
+  void observe([[maybe_unused]] const char* event) const {
+#ifdef MUON_SQLITE_TEST
+    if (signal && signal->observe) signal->observe(event);
+#endif
+  }
+
+  static int progress(void* self) {
+    auto& c = *static_cast<MuonSqliteConnection*>(self);
+    c.observe("progress");
+    return c.signal && c.signal->cancelled_;
+  }
+
+  static int busy(void* self, int count) {
+    using namespace std::chrono;
+    auto& c = *static_cast<MuonSqliteConnection*>(self);
+    auto now = steady_clock::now();
+    if (count == 0) c.deadline = now + milliseconds(c.timeout);
+    if (now >= c.deadline) return 0;
+    auto until = std::min(c.deadline, now + milliseconds(std::min(50, 1 + count * 2)));
+    if (!c.signal) return 0;
+    auto& s = *c.signal;
+    if (count == 0) c.observe("busy");
+    std::unique_lock lock(s.mutex_);
+    return !s.wake_.wait_until(lock, until, [&s] { return s.cancelled_.load(); });
+  }
+
+  void attach(MuonSqliteSignal& s) {
+    std::lock_guard lock(s.mutex_);
+    s.Check();
+    signal = &s;
+    s.active_ = db;
+  }
+
+  bool detach() {
+    if (!signal) return false;
+    std::lock_guard lock(signal->mutex_);
+    bool cancelled = signal->cancelled_;
+    signal->active_ = nullptr;
+    signal = nullptr;
+    return cancelled;
+  }
 
   static int authorize(void* self, int action, const char*, const char*, const char*, const char*) {
     auto& c = *static_cast<MuonSqliteConnection*>(self);
@@ -228,7 +290,7 @@ struct MuonSqliteConnection {
     return mode && std::string_view(reinterpret_cast<const char*>(mode)) == "wal";
   }
 
-  void Open(const std::filesystem::path& path, Options opts) {
+  void Open(const std::filesystem::path& path, Options opts, MuonSqliteSignal& s) {
     read_only = opts.read_only;
     number = opts.number;
     const int flags = (read_only ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE) |
@@ -237,7 +299,10 @@ struct MuonSqliteConnection {
     check(sqlite3_open_v2(reinterpret_cast<const char*>(filename.c_str()), &db, flags, nullptr));
     if (!read_only && sqlite3_db_readonly(db, "main") != 0) fail("permission-denied");
     sqlite3_limit(db, SQLITE_LIMIT_LENGTH, MaxBytes);
-    check(sqlite3_busy_timeout(db, opts.timeout));
+    attach(s);
+    timeout = opts.timeout;
+    check(sqlite3_busy_handler(db, busy, this));
+    sqlite3_progress_handler(db, 1000, progress, this);
     if (!wal("PRAGMA journal_mode")) {
       if (read_only) fail("io-error");
       try {
@@ -288,11 +353,10 @@ struct MuonSqliteConnection {
   }
 
   std::string Row(sqlite3_stmt* stmt) const {
-    std::set<std::string> names;
     std::string row = "{";
     for (int i = 0; i < sqlite3_column_count(stmt); ++i) {
       auto key = sqlite3_column_name(stmt, i);
-      if (!key || !names.insert(key).second) fail();
+      if (!key) fail("resource-exhausted");
       if (i) row += ",";
       row += quote(key, std::char_traits<char>::length(key)) + ":" + column_value(stmt, i, number);
       if (row.size() + 64 > MaxBytes) fail("size-limit");
@@ -300,23 +364,102 @@ struct MuonSqliteConnection {
     return row + "}";
   }
 
-  std::string Run(const std::string& op, Json* input) {
-    if (op == "sqlite.query") {
-      auto stmt = Prepare(input, true);
-      int rc = sqlite3_step(stmt.get());
-      if (rc == SQLITE_DONE) return R"({"rows":[]})";
+  void release() {
+    cursor.reset();
+    cursor_id.clear();
+    pending_row = false;
+  }
+
+  std::string Batch(bool first) {
+    std::string json = R"({"rows":[)";
+    for (int n = 0; n < 64; ++n) {
+      signal->Check();
+      int rc = pending_row ? SQLITE_ROW : sqlite3_step(cursor.get());
+      pending_row = false;
+      if (rc == SQLITE_DONE) {
+        release();
+        break;
+      }
       if (rc != SQLITE_ROW) check(rc);
-      return R"({"rows":[)" + Row(stmt.get()) + "]}";
+      auto row = Row(cursor.get());
+      if (n && json.size() + row.size() + 40 > 256 * 1024) {
+        pending_row = true;
+        break;
+      }
+      if (n) json += ",";
+      json += row;
+      if (first) {
+        release();
+        break;
+      }
+      if (json.size() >= 256 * 1024) break;
     }
-    if (op != "sqlite.execute") fail();
-    if (read_only) fail("permission-denied");
-    control("BEGIN IMMEDIATE");
+    json += "]";
+    if (cursor) json += R"(,"cursor":")" + cursor_id + "\"";
+    return json + "}";
+  }
+
+  std::string Run(const std::string& op, Json* input, MuonSqliteSignal& s) {
+    if (broken) fail("not-found");
+    if (op == "sqlite.release") {
+      if (cursor && field(input, "cursor") == cursor_id) release();
+      return "null";
+    }
+    if (op == "sqlite.next") {
+      if (!cursor || field(input, "cursor") != cursor_id) fail("not-found");
+    } else if (cursor) fail("cursor-active");
     try {
-      auto result = Execute(input);
+      attach(s);
+      if (op == "sqlite.query" || op == "sqlite.next") {
+        bool first = false;
+        if (op == "sqlite.query") {
+          if (auto flag = yyjson_obj_get(input, "first")) first = boolean(flag);
+          cursor = Prepare(input, true);
+          std::set<std::string> names;
+          for (int i = 0; i < sqlite3_column_count(cursor.get()); ++i) {
+            auto key = sqlite3_column_name(cursor.get(), i);
+            if (!key || !names.insert(key).second) fail();
+          }
+          cursor_id = std::to_string(next_id++);
+        }
+        auto result = Batch(first);
+        if (detach()) fail("cancelled");
+        return result;
+      }
+      if (op != "sqlite.execute" && op != "sqlite.transaction") fail();
+      if (read_only) fail("permission-denied");
+      control("BEGIN IMMEDIATE");
+      std::string result;
+      if (op == "sqlite.transaction") {
+        auto statements = yyjson_obj_get(input, "statements");
+        if (!yyjson_is_arr(statements)) fail();
+        result = "[";
+        size_t index, count;
+        Json* item;
+        yyjson_arr_foreach(statements, index, count, item) {
+          s.Check();
+          if (index) result += ",";
+          result += Execute(item);
+          if (result.size() >= MaxBytes) fail("size-limit");
+        }
+        result += "]";
+      } else result = Execute(input);
+      observe("commit");
+      // The lock in detach linearizes cancellation with entry into COMMIT.
+      if (detach()) fail("cancelled");
       control("COMMIT");
+#ifdef MUON_SQLITE_TEST
+      if (s.observe) s.observe("committed");
+#endif
       return result;
     } catch (...) {
-      if (!sqlite3_get_autocommit(db)) control("ROLLBACK");
+      auto cancelled = detach();
+      release();
+      if (!sqlite3_get_autocommit(db)) {
+        try { control("ROLLBACK"); }
+        catch (...) { broken = true; throw; }
+      }
+      if (cancelled) fail("cancelled");
       throw;
     }
   }
@@ -341,12 +484,14 @@ MuonSqliteOwner::MuonSqliteOwner(std::filesystem::path directory, std::string pr
   }
 }
 
-MuonServiceIoReply MuonSqliteOwner::Run(MuonServiceIoRequest request, std::shared_ptr<MuonSqliteSignal>) {
+MuonServiceIoReply MuonSqliteOwner::Run(MuonServiceIoRequest request, std::shared_ptr<MuonSqliteSignal> signal) {
   try {
+    if (!signal) signal = std::make_shared<MuonSqliteSignal>();
     auto doc = parse(request.parameters);
     auto input = yyjson_doc_get_root(doc.get());
     const auto& op = request.operation;
     if (op == "sqlite.open") {
+      signal->Check();
       auto name = field(input, "name");
       normalize(name);
       auto grant = grants_.find(name);
@@ -362,9 +507,16 @@ MuonServiceIoReply MuonSqliteOwner::Run(MuonServiceIoRequest request, std::share
       if (!opts.create && !std::filesystem::exists(path)) fail("not-found");
       if (opts.create) std::filesystem::create_directories(directory_);
       auto connection = std::make_shared<MuonSqliteConnection>();
-      connection->Open(path, opts);
+      try {
+        connection->Open(path, opts, *signal);
+      } catch (...) {
+        if (connection->detach()) fail("cancelled");
+        throw;
+      }
+      if (connection->detach()) fail("cancelled");
       auto id = std::to_string(next_id++);
       std::lock_guard lock(mutex_);
+      if (handles_.size() >= 64) fail("resource-exhausted");
       handles_.emplace(id, std::move(connection));
       return {R"({"db":")" + id + R"("})"};
     }
@@ -378,8 +530,12 @@ MuonServiceIoReply MuonSqliteOwner::Run(MuonServiceIoRequest request, std::share
       if (op == "sqlite.close") handles_.erase(it);
     }
     std::lock_guard lock(connection->mutex);
-    if (op == "sqlite.close") return {};
-    return {connection->Run(op, input)};
+    if (op == "sqlite.close") {
+      connection->broken = true;
+      connection->release();
+      return {};
+    }
+    return {connection->Run(op, input, *signal)};
   } catch (const MuonServiceIoReply& reply) {
     return reply;
   } catch (const std::filesystem::filesystem_error&) {

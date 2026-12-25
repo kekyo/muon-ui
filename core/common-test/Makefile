@@ -33,6 +33,7 @@ QUICKJS_GLIBC_HEADER := $(COMMON)/src/quickjs/muon_quickjs_glibc.h
 TESTS += $(OUT)/quickjs-engine $(OUT)/quickjs-service $(OUT)/quickjs-service-sdk
 TESTS += $(OUT)/service-execution-router
 TESTS += $(OUT)/service-plugin-pool
+TESTS += $(OUT)/sqlite
 PLUGIN_RUNTIME_SOURCES := $(COMMON)/src/plugins/muon_plugin_runtime.cpp \
   $(COMMON)/src/plugins/muon_plugin_metadata.cpp $(COMMON)/src/plugins/muon_traffic_type_metadata.cpp \
   $(COMMON)/src/plugins/muon_function_wrapper_lifecycle.cpp \
@@ -157,3 +158,14 @@ clean:
 
 $(OUT)/service-files: muon_service_files_test.cpp $(SERVICE_VALUES) $(SERVICE_HEADERS) $(OUT)/yyjson.o | $(OUT)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(filter %.cpp %.o,$^) -o $@
+
+SQLITE_DIR := $(COMMON)/.deps/sqlite/3550000
+.PHONY: sqlite-source
+sqlite-source:
+	node $(COMMON)/prepare-sqlite-source.mjs
+
+$(OUT)/sqlite3.o: $(COMMON)/prepare-sqlite-source.mjs $(COMMON)/muon_sqlite_config.h | sqlite-source $(OUT)
+	$(CC) -std=c11 -D_GNU_SOURCE -O2 -fvisibility=hidden -I$(COMMON) -include muon_sqlite_config.h -c $(SQLITE_DIR)/sqlite3.c -o $@
+
+$(OUT)/sqlite: muon_sqlite_test.cpp $(COMMON)/src/sqlite/muon_sqlite.cpp $(COMMON)/src/sqlite/muon_sqlite.h $(OUT)/sqlite3.o $(OUT)/yyjson.o | $(OUT)
+	$(CXX) $(CPPFLAGS) -I$(SQLITE_DIR) $(CXXFLAGS) $(filter %.cpp %.o,$^) -o $@

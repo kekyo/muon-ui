@@ -1,0 +1,390 @@
+/* muon - Multi-platform GUI application framework that uses CEF as its backend
+ * Copyright (c) Kouji Matsui. (@kekyo@mi.kekyo.net)
+ * Under MIT.
+ */
+#include "sqlite/muon_sqlite.h"
+#include <sqlite3.h>
+#include <yyjson.h>
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <set>
+#include <string_view>
+
+using Json = yyjson_val;
+using Document = std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)>;
+using Statement = std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)>;
+static constexpr size_t MaxBytes = 1024 * 1024;
+static constexpr sqlite3_int64 SafeInteger = 9007199254740991LL;
+static std::atomic_uint64_t next_id{1};
+
+[[noreturn]] static void fail(const char* code = "invalid-input") {
+  throw MuonServiceIoReply{"null", {}, code, std::string("SQLite: ") + code};
+}
+
+static void check(int rc) {
+  switch (rc & 255) {
+    case SQLITE_OK: return;
+    case SQLITE_AUTH: case SQLITE_READONLY: case SQLITE_PERM: fail("permission-denied");
+    case SQLITE_BUSY: case SQLITE_LOCKED: fail("busy");
+    case SQLITE_TOOBIG: fail("size-limit");
+    case SQLITE_INTERRUPT: fail("cancelled");
+    case SQLITE_CONSTRAINT: fail("constraint");
+    case SQLITE_NOMEM: fail("resource-exhausted");
+    case SQLITE_CANTOPEN: case SQLITE_IOERR: case SQLITE_FULL: case SQLITE_CORRUPT: fail("io-error");
+    default: fail("sql-error");
+  }
+}
+
+static Document parse(const std::string& json) {
+  if (json.size() > MaxBytes) fail("size-limit");
+  Document doc(yyjson_read(json.data(), json.size(), 0), yyjson_doc_free);
+  if (!yyjson_is_obj(yyjson_doc_get_root(doc.get()))) fail();
+  return doc;
+}
+
+static std::string text(Json* value) {
+  if (!yyjson_is_str(value)) fail();
+  std::string result(yyjson_get_str(value), yyjson_get_len(value));
+  if (result.find('\0') != std::string::npos) fail();
+  return result;
+}
+
+static std::string field(Json* value, const char* key) {
+  return text(yyjson_obj_get(value, key));
+}
+
+static bool boolean(Json* value) {
+  if (!yyjson_is_bool(value)) fail();
+  return yyjson_get_bool(value);
+}
+
+static int integer(Json* value, int min) {
+  if (!yyjson_is_uint(value) || yyjson_get_uint(value) > INT32_MAX ||
+      yyjson_get_uint(value) < static_cast<uint64_t>(min)) fail();
+  return static_cast<int>(yyjson_get_uint(value));
+}
+
+static std::string normalize(const std::string& name) {
+  std::string lower;
+  if (name.empty() || name.size() > 64) fail();
+  for (auto c : name) {
+    if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    if (!(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') && c != '_' && c != '-') fail();
+    lower += c;
+  }
+  if (lower == "con" || lower == "nul" || lower == "prn" || lower == "aux" ||
+      (lower.size() == 4 && (lower.starts_with("com") || lower.starts_with("lpt")) &&
+       lower[3] >= '0' && lower[3] <= '9')) fail();
+  return lower;
+}
+
+struct Options {
+  bool read_only = false, create = true, foreign_keys = true, normal = false, number = false;
+  int timeout = 5000, cache = 0;
+};
+
+static Options options(Json* input, bool writable) {
+  Options result;
+  result.read_only = !writable;
+  if (input && !yyjson_is_obj(input)) fail();
+  size_t index, count;
+  Json *key, *value;
+  std::set<std::string> seen;
+  yyjson_obj_foreach(input, index, count, key, value) {
+    auto name = text(key);
+    if (!seen.insert(name).second) fail();
+    if (name == "readOnly") result.read_only = boolean(value);
+    else if (name == "create") result.create = boolean(value);
+    else if (name == "busyTimeoutMs") result.timeout = integer(value, 0);
+    else if (name == "foreignKeys") result.foreign_keys = boolean(value);
+    else if (name == "cacheSizeKiB") result.cache = integer(value, 1);
+    else if (name == "integerMode") {
+      result.number = text(value) == "number";
+      if (!result.number && text(value) != "bigint") fail();
+    } else if (name == "synchronous") {
+      result.normal = text(value) == "normal";
+      if (!result.normal && text(value) != "full") fail();
+    } else fail();
+  }
+  if (!writable && !result.read_only) fail("permission-denied");
+  if (!seen.contains("create")) result.create = !result.read_only;
+  if (result.create && result.read_only) fail();
+  return result;
+}
+
+static void bind_value(sqlite3_stmt* stmt, int index, Json* value) {
+  if (sqlite3_bind_parameter_name(stmt, index)) fail();
+  if (yyjson_is_null(value)) check(sqlite3_bind_null(stmt, index));
+  else if (yyjson_is_str(value)) {
+    check(sqlite3_bind_text(stmt, index, yyjson_get_str(value), static_cast<int>(yyjson_get_len(value)), SQLITE_TRANSIENT));
+  } else if (yyjson_is_num(value)) {
+    auto number = yyjson_get_num(value);
+    if (!std::isfinite(number)) fail();
+    if (std::trunc(number) == number) {
+      if (std::abs(number) > SafeInteger) fail();
+      check(sqlite3_bind_int64(stmt, index, static_cast<sqlite3_int64>(number)));
+    } else check(sqlite3_bind_double(stmt, index, number));
+  } else if (yyjson_obj_size(value) == 1 && yyjson_obj_get(value, "integer")) {
+    auto decimal = field(value, "integer");
+    sqlite3_int64 n;
+    auto end = decimal.data() + decimal.size();
+    auto parsed = std::from_chars(decimal.data(), end, n);
+    if (parsed.ec != std::errc{} || parsed.ptr != end) fail();
+    check(sqlite3_bind_int64(stmt, index, n));
+  } else if (yyjson_obj_size(value) == 1 && yyjson_obj_get(value, "blob")) {
+    auto hex = field(value, "blob");
+    if (hex.size() % 2) fail();
+    for (size_t i = 0; i < hex.size(); i += 2) {
+      unsigned char byte;
+      auto start = hex.data() + i;
+      auto parsed = std::from_chars(start, start + 2, byte, 16);
+      if (parsed.ec != std::errc{} || parsed.ptr != start + 2) fail();
+      hex[i / 2] = static_cast<char>(byte);
+    }
+    check(sqlite3_bind_blob(stmt, index, hex.data(), static_cast<int>(hex.size() / 2), SQLITE_TRANSIENT));
+  } else fail();
+}
+
+static std::string quote(const char* s, size_t length) {
+  if (length > MaxBytes) fail("size-limit");
+  if (!s) fail("resource-exhausted");
+  std::unique_ptr<yyjson_mut_doc, decltype(&yyjson_mut_doc_free)> doc(yyjson_mut_doc_new(nullptr), yyjson_mut_doc_free);
+  auto value = yyjson_mut_strn(doc.get(), s, length);
+  std::unique_ptr<char, decltype(&free)> encoded(yyjson_mut_val_write(value, 0, nullptr), free);
+  if (!encoded) fail();
+  return encoded.get();
+}
+
+static std::string column_value(sqlite3_stmt* stmt, int index, bool number) {
+  switch (sqlite3_column_type(stmt, index)) {
+    case SQLITE_NULL: return "null";
+    case SQLITE_INTEGER: {
+      auto n = sqlite3_column_int64(stmt, index);
+      if (!number) return R"({"integer":")" + std::to_string(n) + R"("})";
+      if (n > SafeInteger || n < -SafeInteger) fail();
+      return std::to_string(n);
+    }
+    case SQLITE_FLOAT: {
+      auto n = sqlite3_column_double(stmt, index);
+      if (!std::isfinite(n)) fail();
+      char buffer[64];
+      auto result = std::to_chars(buffer, buffer + sizeof(buffer), n);
+      if (result.ec != std::errc{}) fail();
+      return {buffer, result.ptr};
+    }
+    case SQLITE_TEXT: {
+      auto s = sqlite3_column_text(stmt, index);
+      return quote(reinterpret_cast<const char*>(s), sqlite3_column_bytes(stmt, index));
+    }
+    default: {
+      const auto data = static_cast<const uint8_t*>(sqlite3_column_blob(stmt, index));
+      const auto size = sqlite3_column_bytes(stmt, index);
+      if (size > static_cast<int>(MaxBytes / 2)) fail("size-limit");
+      std::string hex = R"({"blob":")";
+      static constexpr auto digits = "0123456789abcdef";
+      for (int i = 0; i < size; ++i) {
+        hex += digits[data[i] >> 4];
+        hex += digits[data[i] & 15];
+      }
+      return hex + R"("})";
+    }
+  }
+}
+
+struct MuonSqliteConnection {
+  sqlite3* db = nullptr;
+  std::mutex mutex;
+  bool read_only = false, number = false, internal = false, ddl = false;
+  ~MuonSqliteConnection() { if (db) sqlite3_close(db); }
+
+  static int authorize(void* self, int action, const char*, const char*, const char*, const char*) {
+    auto& c = *static_cast<MuonSqliteConnection*>(self);
+    switch (action) {
+      case SQLITE_ATTACH: case SQLITE_DETACH: case SQLITE_SAVEPOINT: case SQLITE_PRAGMA:
+      case SQLITE_CREATE_VTABLE: case SQLITE_DROP_VTABLE: return SQLITE_DENY;
+      case SQLITE_TRANSACTION: return c.internal ? SQLITE_OK : SQLITE_DENY;
+      case SQLITE_SELECT: case SQLITE_READ: case SQLITE_FUNCTION: case SQLITE_RECURSIVE: return SQLITE_OK;
+      case SQLITE_INSERT: case SQLITE_UPDATE: case SQLITE_DELETE: break;
+      default: c.ddl = true; break;
+    }
+    return c.read_only ? SQLITE_DENY : SQLITE_OK;
+  }
+
+  void control(const std::string& sql) {
+    internal = true;
+    auto rc = sqlite3_exec(db, sql.c_str(), nullptr, nullptr, nullptr);
+    internal = false;
+    check(rc);
+  }
+
+  bool wal(const char* pragma) {
+    sqlite3_stmt* raw = nullptr;
+    check(sqlite3_prepare_v2(db, pragma, -1, &raw, nullptr));
+    Statement stmt(raw, sqlite3_finalize);
+    auto rc = sqlite3_step(raw);
+    if (rc != SQLITE_ROW) check(rc);
+    auto mode = sqlite3_column_text(raw, 0);
+    return mode && std::string_view(reinterpret_cast<const char*>(mode)) == "wal";
+  }
+
+  void Open(const std::filesystem::path& path, Options opts) {
+    read_only = opts.read_only;
+    number = opts.number;
+    const int flags = (read_only ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE) |
+        (opts.create ? SQLITE_OPEN_CREATE : 0) | SQLITE_OPEN_NOFOLLOW;
+    const auto filename = path.u8string();
+    check(sqlite3_open_v2(reinterpret_cast<const char*>(filename.c_str()), &db, flags, nullptr));
+    if (!read_only && sqlite3_db_readonly(db, "main") != 0) fail("permission-denied");
+    sqlite3_limit(db, SQLITE_LIMIT_LENGTH, MaxBytes);
+    check(sqlite3_busy_timeout(db, opts.timeout));
+    if (!wal("PRAGMA journal_mode")) {
+      if (read_only) fail("io-error");
+      try {
+        if (!wal("PRAGMA journal_mode=WAL")) fail("io-error");
+      } catch (const MuonServiceIoReply& error) {
+        if (error.code != "busy" || !wal("PRAGMA journal_mode")) throw;
+      }
+    }
+    control(opts.foreign_keys ? "PRAGMA foreign_keys=ON" : "PRAGMA foreign_keys=OFF");
+    control(opts.normal ? "PRAGMA synchronous=NORMAL" : "PRAGMA synchronous=FULL");
+    if (opts.cache) control("PRAGMA cache_size=-" + std::to_string(opts.cache));
+    check(sqlite3_set_authorizer(db, authorize, this));
+  }
+
+  Statement Prepare(Json* input, bool query) {
+    ddl = false;
+    auto sql = field(input, "sql");
+    sqlite3_stmt* raw = nullptr;
+    const char* tail = nullptr;
+    check(sqlite3_prepare_v2(db, sql.c_str(), -1, &raw, &tail));
+    Statement stmt(raw, sqlite3_finalize);
+    if (!raw || std::string_view(tail).find_first_not_of(" \t\r\n") != std::string_view::npos) fail();
+    // VACUUM opens its destination during step. Never step it as a read or outside our transaction.
+    if (query && !sqlite3_stmt_readonly(raw)) fail();
+    if (query != (sqlite3_column_count(raw) > 0)) fail();
+    auto params = yyjson_obj_get(input, "params");
+    if (params && !yyjson_is_arr(params)) fail();
+    if (yyjson_arr_size(params) != static_cast<size_t>(sqlite3_bind_parameter_count(raw))) fail();
+    size_t index, count;
+    Json* param;
+    yyjson_arr_foreach(params, index, count, param) {
+      bind_value(raw, static_cast<int>(index + 1), param);
+    }
+    return stmt;
+  }
+
+  std::string Execute(Json* input) {
+    if (read_only) fail("permission-denied");
+    auto stmt = Prepare(input, false);
+    const auto rc = sqlite3_step(stmt.get());
+    if (rc != SQLITE_DONE) {
+      if (rc == SQLITE_ERROR && sqlite3_errmsg(db) &&
+          std::string_view(sqlite3_errmsg(db)).find("VACUUM") != std::string_view::npos) fail("permission-denied");
+      check(rc);
+    }
+    return R"({"changes":")" + std::to_string(ddl ? 0 : sqlite3_changes64(db)) +
+        R"(","lastInsertRowId":")" + std::to_string(sqlite3_last_insert_rowid(db)) + R"("})";
+  }
+
+  std::string Row(sqlite3_stmt* stmt) const {
+    std::set<std::string> names;
+    std::string row = "{";
+    for (int i = 0; i < sqlite3_column_count(stmt); ++i) {
+      auto key = sqlite3_column_name(stmt, i);
+      if (!key || !names.insert(key).second) fail();
+      if (i) row += ",";
+      row += quote(key, std::char_traits<char>::length(key)) + ":" + column_value(stmt, i, number);
+      if (row.size() + 64 > MaxBytes) fail("size-limit");
+    }
+    return row + "}";
+  }
+
+  std::string Run(const std::string& op, Json* input) {
+    if (op == "sqlite.query") {
+      auto stmt = Prepare(input, true);
+      int rc = sqlite3_step(stmt.get());
+      if (rc == SQLITE_DONE) return R"({"rows":[]})";
+      if (rc != SQLITE_ROW) check(rc);
+      return R"({"rows":[)" + Row(stmt.get()) + "]}";
+    }
+    if (op != "sqlite.execute") fail();
+    if (read_only) fail("permission-denied");
+    control("BEGIN IMMEDIATE");
+    try {
+      auto result = Execute(input);
+      control("COMMIT");
+      return result;
+    } catch (...) {
+      if (!sqlite3_get_autocommit(db)) control("ROLLBACK");
+      throw;
+    }
+  }
+};
+
+MuonSqliteOwner::MuonSqliteOwner(std::filesystem::path directory, std::string prefix, const std::string& grants)
+    : directory_(std::move(directory)), prefix_(std::move(prefix)) {
+  std::set<std::string> names;
+  try {
+    auto doc = parse(grants);
+    size_t i, count;
+    Json *key, *value;
+    yyjson_obj_foreach(yyjson_doc_get_root(doc.get()), i, count, key, value) {
+      auto name = text(key);
+      if (!names.insert(normalize(name)).second) fail();
+      auto mode = text(value);
+      if (mode != "read" && mode != "read-write") fail();
+      grants_.emplace(name, mode == "read-write");
+    }
+  } catch (const MuonServiceIoReply&) {
+    grants_.clear();
+  }
+}
+
+MuonServiceIoReply MuonSqliteOwner::Run(MuonServiceIoRequest request, std::shared_ptr<MuonSqliteSignal>) {
+  try {
+    auto doc = parse(request.parameters);
+    auto input = yyjson_doc_get_root(doc.get());
+    const auto& op = request.operation;
+    if (op == "sqlite.open") {
+      auto name = field(input, "name");
+      normalize(name);
+      auto grant = grants_.find(name);
+      if (grant == grants_.end() || !directory_.is_absolute()) fail("permission-denied");
+      auto opts = options(yyjson_obj_get(input, "options"), grant->second);
+      auto path = directory_ / (prefix_ + name + ".db");
+      if (std::filesystem::is_symlink(directory_)) fail("permission-denied");
+      for (auto suffix : {"", "-wal", "-shm", "-journal"}) {
+        auto entry = path;
+        entry += suffix;
+        if (std::filesystem::is_symlink(entry)) fail("permission-denied");
+      }
+      if (!opts.create && !std::filesystem::exists(path)) fail("not-found");
+      if (opts.create) std::filesystem::create_directories(directory_);
+      auto connection = std::make_shared<MuonSqliteConnection>();
+      connection->Open(path, opts);
+      auto id = std::to_string(next_id++);
+      std::lock_guard lock(mutex_);
+      handles_.emplace(id, std::move(connection));
+      return {R"({"db":")" + id + R"("})"};
+    }
+    auto id = field(input, "db");
+    std::shared_ptr<MuonSqliteConnection> connection;
+    {
+      std::lock_guard lock(mutex_);
+      auto it = handles_.find(id);
+      if (it == handles_.end()) fail("not-found");
+      connection = it->second;
+      if (op == "sqlite.close") handles_.erase(it);
+    }
+    std::lock_guard lock(connection->mutex);
+    if (op == "sqlite.close") return {};
+    return {connection->Run(op, input)};
+  } catch (const MuonServiceIoReply& reply) {
+    return reply;
+  } catch (const std::filesystem::filesystem_error&) {
+    return {"null", {}, "io-error", "SQLite filesystem error"};
+  } catch (const std::bad_alloc&) {
+    return {"null", {}, "resource-exhausted", "SQLite allocation failed"};
+  }
+}

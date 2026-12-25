@@ -5,10 +5,14 @@
  */
 
 #include "services/muon_native_service_host.h"
+#include "sqlite/muon_sqlite_session.h"
+#include "muon_service_io_cpp.h"
 
 #include <deque>
+#include <filesystem>
 #include <iostream>
 #include <stdexcept>
+#include <unistd.h>
 
 struct TestInstance {
   const muon_service_context* context;
@@ -48,6 +52,7 @@ static void Require(bool condition, const char* message) {
 }
 
 int main() {
+  cardio::dispatcher_host dispatcher;
   auto tasks = std::deque<std::function<void()>>{};
   const auto pump = [&] {
     while (!tasks.empty()) {
@@ -87,7 +92,13 @@ int main() {
     if (error.empty()) ++started;
     else errors.push_back(error);
   };
-  const auto a = MuonNativeServiceSpec{"alpha", "shared", "/private/alpha", {{"key", "value"}}, MUON_SERVICE_START_LOGIN_AUTOSTART};
+  auto a = MuonNativeServiceSpec{"alpha", "shared", "/private/alpha", {{"key", "value"}}, MUON_SERVICE_START_LOGIN_AUTOSTART};
+  const auto directory = std::filesystem::temp_directory_path() / ("muon-cpp-sqlite-" + std::to_string(getpid()));
+  a.io.policy = R"({"sqlite":{"notes":"read-write"}})";
+  a.io.submit = [&](auto work, auto finish) {
+    tasks.push_back([work, finish] { work(); finish(""); });
+  };
+  ConfigureMuonServiceSqlite(a.io, directory, "");
   const auto b = MuonNativeServiceSpec{"beta", "shared", "/private/beta", {}};
   host.Start(a, 1, completed);
   host.Start(b, 1, completed);
@@ -104,6 +115,32 @@ int main() {
   pump();
   Require(started == 2 && errors.size() == 1, "duplicate identities must not start a second instance");
   const auto context = instances[0]->context;
+  const auto request = [&](const muon_service_context* service, const char* operation, const std::string& json) {
+    const muon_service_io_request params = {MUON_SERVICE_ABI_VERSION, sizeof(params), operation,
+        json.c_str(), nullptr, 0, service->signal};
+    auto task = muon::request_service_io(*service->io, params);
+    pump();
+    dispatcher.park();
+    Require(task.try_result() != nullptr, "C++ service I/O should complete on the dispatcher");
+    return *task.try_result();
+  };
+  auto opened = request(context, MUON_SERVICE_SQLITE_OPEN, R"({"name":"notes"})");
+  Require(opened.code.empty() && opened.metadata.starts_with(R"({"db":")"), "C++ service should open the granted database");
+  opened.metadata.pop_back();
+  const auto select = opened.metadata + R"(,"sql":"SELECT payload FROM notes"})";
+  {
+    MuonSqliteOwner page(directory, "", R"({"notes":"read-write"})");
+    auto db = page.Run({"sqlite.open", R"({"name":"notes"})", {}}).metadata;
+    db.pop_back();
+    auto created = page.Run({"sqlite.execute", db + R"sql(,"sql":"CREATE TABLE notes AS SELECT x'00ff' AS payload"})sql", {}});
+    Require(created.code.empty(), "page should initialize the note");
+    auto read = request(context, MUON_SERVICE_SQLITE_QUERY, select);
+    Require(read.code.empty() && read.body == std::vector<uint8_t>({0,255}), "C++ service should own the page bytes after callback return");
+    auto updated = request(context, MUON_SERVICE_SQLITE_EXECUTE, opened.metadata + R"(,"sql":"UPDATE notes SET payload=x'ff00'"})");
+    Require(updated.code.empty(), "C++ service should commit the updated note");
+    auto result = page.Run({"sqlite.query", db + R"(,"sql":"SELECT payload FROM notes"})", {}});
+    Require(result.metadata == R"({"rows":[{"payload":{"blob":"ff00"}}]})", "page should see the C++ service update");
+  }
   context->host->log(context->host->user_data, MUON_LOG_LEVEL_INFO, "running");
   auto task_count = 0;
   context->host->post(context->host->user_data,
@@ -138,6 +175,8 @@ int main() {
   host.Start(a, 2, completed);
   Require(loads == 2 && instances.back()->context->generation == 2,
           "later generation must reload and create fresh state");
+  Require(request(instances.back()->context, MUON_SERVICE_SQLITE_QUERY, select).code == "not-found",
+          "restarted native service must not inherit the previous generation's SQLite handle");
   instances.back()->started(instances.back()->start_data, nullptr, "initialization failed");
   pump();
   Require(errors.back() == "initialization failed" && host.IsIdle() && unloads == 2,
@@ -148,6 +187,7 @@ int main() {
   Require(errors.size() == 4 && instances.size() == 3 && host.IsIdle(),
           "missing library and incompatible ABI must fail without executing a factory");
   instances.clear();
+  std::filesystem::remove_all(directory);
   std::cout << "native service host: passed\n";
   return 0;
 }

@@ -539,6 +539,11 @@ const createFakePackageBuildRoot = async (): Promise<string> => {
   });
   await mkdir(join(root, "builder"), { recursive: true });
   await mkdir(join(root, "core/cef"), { recursive: true });
+  await mkdir(join(root, "core/common"), { recursive: true });
+  await writeFile(
+    join(root, "core/common", "prepare-sqlite-source.mjs"),
+    "process.exit(0);\n",
+  );
   await mkdir(join(root, "ui", "scripts"), { recursive: true });
   await writeFile(join(root, "deps", "tra-ffic", "include", "tra_ffic.h"), "");
   await writeFile(join(root, "deps", "cardio", "include", "cardio.h"), "");

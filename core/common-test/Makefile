@@ -132,8 +132,10 @@ $(OUT)/service-interface: muon_service_interface_test.cpp $(COMMON)/src/services
 
 service-driver: $(OUT)/service-driver
 
-$(OUT)/native-service-host: muon_native_service_host_test.cpp $(COMMON)/src/services/muon_native_service_host.cpp $(SERVICE_VALUES) $(SERVICE_HEADERS) $(OUT)/yyjson.o | $(OUT)
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(filter %.cpp %.o,$^) -o $@
+SQLITE_SOURCES := $(COMMON)/src/sqlite/muon_sqlite_session.cpp $(COMMON)/src/sqlite/muon_sqlite_session.h \
+  $(COMMON)/src/sqlite/muon_sqlite.cpp $(COMMON)/src/sqlite/muon_sqlite.h $(OUT)/sqlite3.o
+$(OUT)/native-service-host: muon_native_service_host_test.cpp $(COMMON)/src/services/muon_native_service_host.cpp $(SERVICE_VALUES) $(SERVICE_HEADERS) ../../sdk/include/muon_service_io_cpp.h $(SQLITE_SOURCES) $(OUT)/yyjson.o | $(OUT)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -I$(SQLITE_DIR) -I../../deps/cardio/include -DCARDIO_WITH_LINUX_IO_URING=0 $(filter %.cpp %.o,$^) -o $@
 
 $(OUT)/native-service-calls: muon_native_service_calls_test.cpp $(COMMON)/src/services/muon_native_service_host.cpp $(SERVICE_VALUES) $(SERVICE_HEADERS) $(OUT)/yyjson.o | $(OUT)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(filter %.cpp %.o,$^) -o $@
@@ -167,5 +169,5 @@ sqlite-source:
 $(OUT)/sqlite3.o: $(COMMON)/prepare-sqlite-source.mjs $(COMMON)/muon_sqlite_config.h | sqlite-source $(OUT)
 	$(CC) -std=c11 -D_GNU_SOURCE -O2 -fvisibility=hidden -I$(COMMON) -include muon_sqlite_config.h -c $(SQLITE_DIR)/sqlite3.c -o $@
 
-$(OUT)/sqlite: muon_sqlite_test.cpp $(COMMON)/src/sqlite/muon_sqlite_session.cpp $(COMMON)/src/sqlite/muon_sqlite_session.h $(COMMON)/src/sqlite/muon_sqlite.cpp $(COMMON)/src/sqlite/muon_sqlite.h $(OUT)/sqlite3.o $(OUT)/yyjson.o | $(OUT)
+$(OUT)/sqlite: muon_sqlite_test.cpp $(SQLITE_SOURCES) $(OUT)/yyjson.o | $(OUT)
 	$(CXX) $(CPPFLAGS) -DMUON_SQLITE_TEST -I$(SQLITE_DIR) $(CXXFLAGS) $(filter %.cpp %.o,$^) -o $@

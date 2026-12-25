@@ -153,7 +153,7 @@ it.skipIf(
     ]);
     const sdk = join(app, "node_modules/muon-plugin-sdk");
     const sdkCli = join(sdk, "dist/cli.mjs");
-    const serviceExamples = ["echo", "state", "http", "server"];
+    const serviceExamples = ["echo", "state", "http", "server", "sqlite"];
     for (const name of serviceExamples) {
       await run(process.execPath, [
         sdkCli,
@@ -207,7 +207,7 @@ it.skipIf(
       "--no-audit",
       "--no-fund",
     ]);
-    for (const name of ["state.ts", "http.ts", "server.ts"])
+    for (const name of ["state.ts", "http.ts", "server.ts", "sqlite.ts"])
       await copyFile(join(sdk, "examples/services", name), join(project, name));
     for (const directory of [project, app])
       await writeFile(join(directory, "initial.bin"), new Uint8Array([0, 255]));
@@ -270,6 +270,22 @@ it.skipIf(
           await script.notify('event😀');const notification=await event;await subscription.close();
           if(session===2)for(const id of managed){await api.setAutostart(id,false);await api.setAutostart(id,false)}
           const io=[];
+          const db=await window.muon.sqlite!.open('notes');
+          try {
+            await db.execute('CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY,payload BLOB NOT NULL)');
+            const read=async()=>Array.from((await db.get<{payload:Uint8Array}>('SELECT payload FROM notes WHERE id=1'))!.payload).join(',');
+            if(session && await read()!=='1,255,'+(session-1)) throw new Error('Previous SQLite note missing');
+            for(const [index,name] of ['native','quick'].entries()){
+              await db.execute('INSERT OR REPLACE INTO notes VALUES(1,?)',[new Uint8Array([session,0,index])]);
+              const writer=await api.acquire(name+'Sqlite');
+              try {
+                const note=await writer.call('get',[]) as Uint8Array;
+                if(Array.from(note).join(',')!==session+',0,'+index) throw new Error(name+' did not read the page note');
+                await writer.call('set',[new Uint8Array([index,255,session])]);
+                if(await read()!==index+',255,'+session) throw new Error(name+' did not commit the note');
+              } finally { await writer.release(); }
+            }
+          } finally { await db.close(); }
           for(const [index,name] of ['native','quick'].entries()){
             const state=await api.acquire(name+'State');
             const previous=Array.from(await state.call('get',[]) as Uint8Array);
@@ -356,6 +372,7 @@ it.skipIf(
     for (const [index, name] of ["native", "quick"].entries()) {
       for (const [suffix, sample] of [
         ["State", "state"],
+        ["Sqlite", "sqlite"],
         ["Http", "http"],
         ["Listener", "server"],
       ] as const) {
@@ -368,11 +385,18 @@ it.skipIf(
             : { runtime: "quickjs", project: "quickjs", entry: sample + ".ts" };
         const port = ports[index]!;
         const io =
-          sample === "state"
-            ? { fs: { data: "read-write", assets: { initial: "initial.bin" } } }
-            : sample === "http"
-              ? { http: { origins: ["http://127.0.0.1:" + port] } }
-              : { server: { listen: true } };
+          sample === "sqlite"
+            ? { sqlite: { notes: "read-write" } }
+            : sample === "state"
+              ? {
+                  fs: {
+                    data: "read-write",
+                    assets: { initial: "initial.bin" },
+                  },
+                }
+              : sample === "http"
+                ? { http: { origins: ["http://127.0.0.1:" + port] } }
+                : { server: { listen: true } };
         services[name + suffix] = {
           ...source,
           android,
@@ -395,6 +419,7 @@ it.skipIf(
           storePasswordEnv: "MUON_CONSUMER_PASSWORD",
         },
       },
+      sqlite: { databases: { notes: { pageAccess: "read-write" } } },
       services: {
         ...services,
         native: {
@@ -433,6 +458,7 @@ it.skipIf(
             name: "internal",
             allow: [
               "muon.services.*",
+              "muon.sqlite.open",
               "muon.browser.close",
               "muon.fs.exists",
               "muon.fs.readTextFile",

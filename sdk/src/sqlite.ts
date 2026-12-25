@@ -2,6 +2,8 @@
 // Copyright (c) Kouji Matsui. (@kekyo@mi.kekyo.net)
 // Under MIT.
 
+/// <reference lib="esnext.disposable" preserve="true" />
+
 import type { ServiceCancellationSignal } from './service-connection.ts';
 
 /** A bound parameter or decoded SQLite column. */
@@ -35,15 +37,38 @@ export interface MuonSqliteExecuteResult {
   /** Rows changed directly. */ readonly changes: bigint;
   /** Most recent inserted row ID on the connection. */ readonly lastInsertRowId: bigint;
 }
+/** A handle whose release can be initiated synchronously with `using`. */
+export interface Releaseable extends Disposable {
+  /** Start releasing the handle. Repeated calls are safe. */
+  readonly release: () => void;
+}
+/** A handle whose release can be awaited with `await using`. */
+export interface AsyncReleaseable extends AsyncDisposable {
+  /** @returns Completion of resource release. */
+  readonly release: () => Promise<void>;
+}
+/** A SQLite connection or cursor with a single, shared cleanup operation. */
+export interface MuonSqliteResource extends Releaseable, AsyncReleaseable {
+  /**
+   * Release this handle. Use `await using` to wait for native cleanup on scope exit.
+   * @param options An optional signal cancels only this wait.
+   * @returns Completion of cleanup, even when called again after a cancelled wait.
+   */
+  readonly release: (options?: MuonSqliteOptions) => Promise<void>;
+}
+/** A lazy result stream. Releasing it leaves the connection open.
+ * @typeParam T The row type supplied to query. */
+export interface MuonSqliteCursor<T = MuonSqliteRow>
+  extends AsyncIterableIterator<T>, MuonSqliteResource {}
 /** A connection owned by this page or service generation. */
-export interface MuonSqliteDatabase {
+export interface MuonSqliteDatabase extends MuonSqliteResource {
   /** @param sql Read statement. @param params Bindings. @param options Cancellation.
-   * @returns A lazy, bounded iterator. Use return() when abandoning manual iteration. */
+   * @returns A lazy, bounded iterator. Release it when abandoning manual iteration. */
   readonly query: <T = MuonSqliteRow>(
     sql: string,
     params?: readonly MuonSqliteValue[],
     options?: MuonSqliteOptions
-  ) => AsyncIterableIterator<T>;
+  ) => MuonSqliteCursor<T>;
   /** @param sql Read statement. @param params Bindings. @param options Cancellation. @returns First row or undefined. */
   readonly get: <T = MuonSqliteRow>(
     sql: string,
@@ -67,8 +92,6 @@ export interface MuonSqliteDatabase {
     statements: readonly MuonSqliteStatement[],
     options?: MuonSqliteOptions
   ) => Promise<readonly MuonSqliteExecuteResult[]>;
-  /** @param options Cancellation of the wait only. @returns Completion of idempotent cleanup. */
-  readonly close: (options?: MuonSqliteOptions) => Promise<void>;
 }
 /** Named databases available under the current policy. */
 export interface MuonSqliteApi {
@@ -205,6 +228,43 @@ export const createMuonSqlite = (
       invalid();
     return signal;
   };
+  const withRelease = <T extends object>(
+    target: T,
+    cleanup: () => Promise<void>
+  ) => {
+    let pending: Promise<void> | undefined;
+    const start = () => (pending ??= cleanup());
+    const wait = async (signal: Signal) => {
+      operationSignal(signal);
+      const completion = start();
+      let cancel!: () => void;
+      const interruption = new Promise<never>((_, reject) => {
+        cancel = () => reject(aborted(signal));
+        if (signal.aborted) cancel();
+        else signal.addEventListener('abort', cancel, { once: true });
+      });
+      try {
+        await Promise.race([interruption, completion]);
+      } finally {
+        signal.removeEventListener('abort', cancel);
+      }
+    };
+    const release = (options?: MuonSqliteOptions) =>
+      options?.signal === undefined ? start() : wait(options.signal);
+    // Bundled services can run on engines without native disposal symbols.
+    return Object.defineProperties(target, {
+      release: { value: release, enumerable: true },
+      [Symbol.asyncDispose ?? Symbol.for('Symbol.asyncDispose')]: {
+        value: release,
+      },
+      [Symbol.dispose ?? Symbol.for('Symbol.dispose')]: {
+        value: () => {
+          // Synchronous scope exit cannot await errors. release() still observes them.
+          void Promise.allSettled([start()]);
+        },
+      },
+    }) as T & MuonSqliteResource;
+  };
   return {
     open: async (name, options = {}) => {
       if (
@@ -237,16 +297,17 @@ export const createMuonSqlite = (
         { name, options: settings },
         signal
       )) as { db: string };
-      let closing: Promise<void> | undefined;
+      let released = false;
       const verify = (s: Signal | undefined) => {
         check(s);
-        if (closing) throw error('not-found');
+        if (released) throw error('not-found');
       };
-      const closeNative = async (s: Signal | undefined) => {
-        await send('close', { db }, s);
+      const closeNative = async () => {
+        released = true;
+        await send('close', { db }, undefined);
       };
       if (signal?.aborted) {
-        await closeNative(undefined);
+        await closeNative();
         throw aborted(signal);
       }
       const query = async function* <T>(
@@ -260,7 +321,7 @@ export const createMuonSqlite = (
         let batch: Batch | undefined;
         let releasing: Promise<unknown> | undefined;
         const release = () => {
-          if (batch?.cursor && !closing)
+          if (batch?.cursor && !released)
             releasing ??= send(
               'release',
               { db, cursor: batch.cursor },
@@ -302,12 +363,17 @@ export const createMuonSqlite = (
           await release();
         }
       };
-      return {
+      const methods: Omit<MuonSqliteDatabase, keyof MuonSqliteResource> = {
         query: <T>(
           sql: string,
           params?: readonly MuonSqliteValue[],
           opts?: MuonSqliteOptions
-        ) => query<T>(sql, params, opts, false),
+        ) => {
+          const rows = query<T>(sql, params, opts, false);
+          return withRelease(rows, async () => {
+            await rows.return(undefined);
+          });
+        },
         get: async <T>(
           sql: string,
           params?: readonly MuonSqliteValue[],
@@ -353,23 +419,8 @@ export const createMuonSqlite = (
             )) as Result[]
           ).map(result);
         },
-        close: async (opts) => {
-          const s = operationSignal(opts?.signal);
-          closing ??= closeNative(s?.aborted ? undefined : s);
-          if (!s) return await closing;
-          let cancel!: () => void;
-          const interruption = new Promise<never>((_, reject) => {
-            cancel = () => reject(aborted(s));
-            if (s.aborted) cancel();
-            else s.addEventListener('abort', cancel, { once: true });
-          });
-          try {
-            await Promise.race([closing, interruption]);
-          } finally {
-            s.removeEventListener('abort', cancel);
-          }
-        },
       };
+      return withRelease(methods, closeNative);
     },
   };
 };

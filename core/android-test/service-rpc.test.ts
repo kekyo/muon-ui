@@ -205,7 +205,7 @@ it.skipIf(!enabled).each(['alpha.v1-test', 'quickjs'])(
           const value=Array.from((await db.get('SELECT payload FROM notes WHERE id=1')).payload);
           await again.release();
           return [original,value,native.generation!==again.generation];
-        } finally {await db.close();}
+        } finally {await db.release();}
       `)
       ).toEqual([[255, 0], [0, 255], true]);
       const listenerId =
@@ -277,7 +277,7 @@ it.skipIf(!enabled).each(['alpha.v1-test', 'quickjs'])(
         await evaluate(`
         const db=await muon.sqlite.open('notes',{readOnly:true});
         try {return Array.from((await db.get('SELECT payload FROM notes WHERE id=1')).payload);}
-        finally {await db.close();}
+        finally {await db.release();}
       `)
       ).toEqual([0, 255]);
       const disconnected = once(ws, 'close');

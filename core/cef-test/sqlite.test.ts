@@ -162,7 +162,7 @@ it.each(["simple", "validate"] as const)(
               await evaluate(`async () => {
           const db = await sqliteApi.open("notes",{readOnly:true});
           try {return (await db.get("SELECT title FROM notes")).title;}
-          finally {await db.close();}
+          finally {await db.release();}
         }`),
             ).toContain("こんにちは");
             continue;
@@ -190,6 +190,10 @@ it.each(["simple", "validate"] as const)(
           catch(e) { if(e.code !== "cursor-active") throw e; }
           break;
         }
+        const manual = db.query(sql);
+        await manual.next();
+        await manual.release();
+        if (!(await manual.next()).done) throw Error("cursor still open");
         const rows = await db.all("SELECT title FROM notes");
         window.abandoned = db.query(sql);
         await abandoned.next();
@@ -208,8 +212,10 @@ it.each(["simple", "validate"] as const)(
             await evaluate(`async () => {
         const db = await sqliteApi.open("notes",{readOnly:true,create:false});
         const row = await db.get("SELECT title FROM notes");
-        await db.close();
-        await db.close();
+        await db[Symbol.asyncDispose]();
+        await db.release();
+        try { await db.get("SELECT 1"); throw Error("connection still open"); }
+        catch(e) { if(e.code !== "not-found") throw e; }
         return row.title;
       }`),
           ).toContain("こんにちは");

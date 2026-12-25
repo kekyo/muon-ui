@@ -20,7 +20,7 @@ export const exerciseConsumerSqlite = `
       } finally { await service.release(); }
     }
     return true;
-  } finally {await db.close();}
+  } finally {await db.release();}
 `;
 
 /** Read the timestamp committed by the resident service while the UI was closed. */
@@ -28,5 +28,5 @@ export const readResidentCommit = `
   const db=await window.muon.sqlite.open('notes',{readOnly:true,integerMode:'number'});
   try {
     return (await db.get('SELECT at FROM progress WHERE id=1')).at;
-  } finally {await db.close();}
+  } finally {await db.release();}
 `;

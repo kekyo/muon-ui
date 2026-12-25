@@ -780,7 +780,7 @@ export default defineService({
         timer=setTimeout(tick,100);
         return {...running,stop:async reason=>{
           clearTimeout(timer);
-          await db.close({signal:reason.signal});
+          await db.release({signal:reason.signal});
           await running.stop(reason);
         }};
       }});`,

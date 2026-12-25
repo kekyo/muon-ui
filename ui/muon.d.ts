@@ -72,15 +72,28 @@ declare global {
     /** Rows changed directly. */ readonly changes: bigint;
     /** Most recent inserted row ID on the connection. */ readonly lastInsertRowId: bigint;
   }
+  /** A SQLite connection or cursor with a single, shared cleanup operation. */
+  interface MuonSqliteResource extends Releaseable, AsyncReleaseable {
+    /**
+     * Release this handle. Use `await using` to wait for native cleanup on scope exit.
+     * @param options An optional signal cancels only this wait.
+     * @returns Completion of cleanup, even when called again after a cancelled wait.
+     */
+    readonly release: (options?: MuonSqliteOptions) => Promise<void>;
+  }
+  /** A lazy result stream. Releasing it leaves the connection open.
+   * @typeParam T The row type supplied to query. */
+  interface MuonSqliteCursor<T = MuonSqliteRow>
+    extends AsyncIterableIterator<T>, MuonSqliteResource {}
   /** A connection owned by this page or service generation. */
-  interface MuonSqliteDatabase {
+  interface MuonSqliteDatabase extends MuonSqliteResource {
     /** @param sql Read statement. @param params Bindings. @param options Cancellation.
-     * @returns A lazy, bounded iterator. Use return() when abandoning manual iteration. */
+     * @returns A lazy, bounded iterator. Release it when abandoning manual iteration. */
     readonly query: <T = MuonSqliteRow>(
       sql: string,
       params?: readonly MuonSqliteValue[],
       options?: MuonSqliteOptions,
-    ) => AsyncIterableIterator<T>;
+    ) => MuonSqliteCursor<T>;
     /** @param sql Read statement. @param params Bindings. @param options Cancellation. @returns First row or undefined. */
     readonly get: <T = MuonSqliteRow>(
       sql: string,
@@ -104,8 +117,6 @@ declare global {
       statements: readonly MuonSqliteStatement[],
       options?: MuonSqliteOptions,
     ) => Promise<readonly MuonSqliteExecuteResult[]>;
-    /** @param options Cancellation of the wait only. @returns Completion of idempotent cleanup. */
-    readonly close: (options?: MuonSqliteOptions) => Promise<void>;
   }
   /** Named databases available under the current policy. */
   interface MuonSqliteApi {

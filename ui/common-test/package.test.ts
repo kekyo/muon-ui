@@ -1586,6 +1586,24 @@ void existsResult;
     ).resolves.toBeUndefined();
   });
 
+  it("provides releasable SQLite handles in both page modes", async () => {
+    await expect(
+      runTypeScriptConsumer(`import type {} from "muon-ui";
+import { open } from "muon:sqlite";
+
+await using db = await open("notes");
+await using cursor = db.query<{ id: bigint }>("SELECT id FROM notes");
+const handles: Releaseable[] = [db, cursor];
+const asyncHandles: AsyncReleaseable[] = [db, cursor];
+const released: Promise<void> = db.release({ signal: new AbortController().signal });
+using other = await window.muon.sqlite!.open("notes");
+using rows = other.query("SELECT 1");
+await rows.release();
+await released;
+`),
+    ).resolves.toBeUndefined();
+  });
+
   it("provides disposable plugin function proxy types", async () => {
     await expect(
       runTypeScriptConsumer(`import type {} from "muon-ui";

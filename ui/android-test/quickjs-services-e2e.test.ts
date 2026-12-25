@@ -78,7 +78,7 @@ export default defineService({
         if(persist) {
           const db=await context.sqlite.open('notes');
           try {await db.execute('UPDATE notes SET written=?',[at]);}
-          finally {await db.close();}
+          finally {await db.release();}
         }
         console.log('work:'+context.config.nonce+':'+JSON.stringify({count:++count,at}));
         timer=setTimeout(tick,100);
@@ -95,7 +95,7 @@ export default defineService({
           await db.execute('UPDATE notes SET title=?',['from service'],{signal:call.signal});
           persist=true;
           return row!.title;
-        } finally {await db.close();}
+        } finally {await db.release();}
       },
       foreground:async(_call,types)=>await context.android.setForegroundServiceTypes(types as ('specialUse'|'microphone')[]),
       info:()=>JSON.stringify({id:context.id,generation:context.generation,label:context.config.label,count})
@@ -366,7 +366,7 @@ export default defineService({
             const before=await service.call('note',[]);
             const after=await db.get('SELECT title FROM notes');
             try{await muon.sqlite.open('private');}catch(e){return [before,after.title,e.code];}
-          }finally{await db.close();}
+          }finally{await db.release();}
         `),
         ).toEqual(["from page", "from service", "permission-denied"]);
         const foreground = async () =>
@@ -476,7 +476,7 @@ export default defineService({
         const written =
           await evaluate<number>(`const db=await muon.sqlite.open('notes',{readOnly:true,integerMode:'number'});
           try{return (await db.get('SELECT written FROM notes')).written;}
-          finally{await db.close();}`);
+          finally{await db.release();}`);
         expect(written).toBeGreaterThan(diedAt);
       }
       expect(after.generation).toBe(before.generation);

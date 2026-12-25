@@ -36,7 +36,7 @@ export default defineService({
           );
         },
       },
-      stop: async (info) => await db.close({ signal: info.signal }),
+      stop: async (info) => await db.release({ signal: info.signal }),
     };
   },
 });

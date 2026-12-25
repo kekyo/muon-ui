@@ -285,7 +285,7 @@ it.skipIf(
                 if(await read()!==index+',255,'+session) throw new Error(name+' did not commit the note');
               } finally { await writer.release(); }
             }
-          } finally { await db.close(); }
+          } finally { await db.release(); }
           for(const [index,name] of ['native','quick'].entries()){
             const state=await api.acquire(name+'State');
             const previous=Array.from(await state.call('get',[]) as Uint8Array);

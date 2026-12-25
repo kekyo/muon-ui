@@ -27,31 +27,27 @@ const refresh = async (source?: string) => {
   fields.disabled = true;
   status.textContent = '';
   try {
-    const db = await open('notes', { busyTimeoutMs: 2000, signal });
-    try {
-      if (source === 'service') {
-        const writer = await acquire('writer');
-        try {
-          await writer.call('append', [input.value], { signal });
-        } finally {
-          await writer.release();
-        }
-      } else if (source === 'page') {
-        await db.execute(
-          'INSERT INTO notes(source, text) VALUES(?, ?)',
-          ['page', input.value],
-          { signal }
-        );
-      } else {
-        await db.execute(
-          'CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, source TEXT, text TEXT)'
-        );
+    await using db = await open('notes', { busyTimeoutMs: 2000, signal });
+    if (source === 'service') {
+      const writer = await acquire('writer');
+      try {
+        await writer.call('append', [input.value], { signal });
+      } finally {
+        await writer.release();
       }
-      input.value = '';
-      await showNotes(db);
-    } finally {
-      await db.close();
+    } else if (source === 'page') {
+      await db.execute(
+        'INSERT INTO notes(source, text) VALUES(?, ?)',
+        ['page', input.value],
+        { signal }
+      );
+    } else {
+      await db.execute(
+        'CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, source TEXT, text TEXT)'
+      );
     }
+    input.value = '';
+    await showNotes(db);
   } catch (error) {
     status.textContent = String(error);
   } finally {

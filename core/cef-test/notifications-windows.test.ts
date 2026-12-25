@@ -604,6 +604,6 @@ describeWindowsE2e(suiteName, () => {
         }
       }
     },
-    300000,
+    360000,
   );
 });

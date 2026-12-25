@@ -542,8 +542,9 @@ MuonServiceIoReply MuonSqliteOwner::Run(MuonServiceIoRequest request, std::share
         signal->Check();
         if (opts.create) std::filesystem::create_directories(directory_);
         connection->binary = binary_;
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(__APPLE__)
         // Android may alias /data/user/0 to /data/data in the app mount namespace.
+        // Apple's container and temporary paths can start with /var or /tmp.
         // Resolve the trusted application root only. NOFOLLOW still checks the
         // database directory and the logical file name.
         path = std::filesystem::canonical(directory_.parent_path()) / directory_.filename() / path.filename();

@@ -27,9 +27,13 @@ mkdir -p "$out"
 # These two inputs are intentionally produced by the host tool.
 "$host/muon-quickjs-compiler" fixture.mjs muon:fixture < quickjs-bytecode.mjs > "$out/quickjs-bytecode.qbc"
 printf '\n\nthrow new Error("startup failed");\n' | "$host/muon-quickjs-compiler" error.mjs > "$out/quickjs-error.qbc"
+drivers=(native-service-calls quickjs-service quickjs-service-sdk)
+# The SQLite driver forks a second writer. The Simulator exercises separate
+# in-process connections in the WKWebView consumer instead.
+if [[ "$sdk" != iphonesimulator ]]; then drivers+=(sqlite); fi
 "$make_tool" -j3 OUT="$out" ${args[@]+"${args[@]}"} -o "$out/quickjs-bytecode.qbc" -o "$out/quickjs-error.qbc" \
-  "$out"/{native-service-calls,quickjs-service,quickjs-service-sdk}
-for driver in native-service-calls quickjs-service quickjs-service-sdk; do
+  "${drivers[@]/#/$out/}"
+for driver in "${drivers[@]}"; do
   if [[ "$sdk" == iphonesimulator ]]; then
     codesign --force --sign - "$out/$driver"
     xcrun simctl spawn "${MUON_SIMULATOR:?}" "$PWD/$out/$driver"

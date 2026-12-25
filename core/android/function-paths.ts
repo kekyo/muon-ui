@@ -108,6 +108,7 @@ export const muonAndroidBuiltinFunctionPaths = [
     (name) => `muon.notifications.${name}` as const
   ),
   ...serviceFunctionNames.map((name) => `muon.services.${name}` as const),
+  'muon.sqlite.open',
 ] as const;
 
 /**

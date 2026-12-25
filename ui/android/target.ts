@@ -3,6 +3,7 @@
 // Under MIT.
 // https://github.com/kekyo/muon-ui
 
+import { resolveSqliteDatabases } from "../common/service-io.ts";
 import { resolveAndroidWebDeployment } from "./web.ts";
 import { developmentApk } from "./development-cache.ts";
 import { readFile, readdir, realpath, stat } from "node:fs/promises";
@@ -569,6 +570,7 @@ export const buildMuonAndroidTarget = async (input: {
       abis.map((abi) => `android-${abi}` as const),
       {
         root,
+        sqlite: config.sqlite,
         environment: input.environment,
         packageDirectory: input.packageDirectory,
         ...(options.quickjsBytecode === false
@@ -621,6 +623,7 @@ export const buildMuonAndroidTarget = async (input: {
     androidNotifications,
     notificationIcons,
     values,
+    sqliteGrants: resolveSqliteDatabases(config.sqlite).pageGrants,
     pluginAccess: pluginConfiguration.pluginAccess,
     plugins,
     services,

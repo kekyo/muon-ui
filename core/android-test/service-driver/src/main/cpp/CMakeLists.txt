@@ -50,3 +50,9 @@ target_compile_options(muon_service_source_fixture PRIVATE -Wall -Wextra -Wpedan
 target_include_directories(muon_service_source_fixture PRIVATE "${MUON_REPOSITORY_ROOT}/core/android/runtime/src/main/cpp")
 target_link_libraries(muon_service_source_fixture PRIVATE muon_android_services android)
 target_link_options(muon_service_source_fixture PRIVATE -Wl,-z,max-page-size=16384)
+
+add_library(muon_native_sqlite SHARED "${MUON_REPOSITORY_ROOT}/sdk/examples/services/native-sqlite.c")
+target_compile_features(muon_native_sqlite PRIVATE c_std_99)
+target_compile_options(muon_native_sqlite PRIVATE -Wall -Wextra -Wpedantic -Werror)
+target_include_directories(muon_native_sqlite PRIVATE "${MUON_REPOSITORY_ROOT}/sdk/include")
+target_link_options(muon_native_sqlite PRIVATE -Wl,-z,max-page-size=16384)

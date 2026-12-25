@@ -64,20 +64,39 @@ export default defineService({
   interface: defineServiceInterface({schemaVersion:1, methods:{
     echo:{parameters:['string'],returns:'string',errors:[]},
     echoBytes:{parameters:['bytes'],returns:'bytes',errors:[]},
+    note:{parameters:[],returns:'string',errors:[]},
     foreground:{parameters:[{array:'string'}],returns:'void',errors:[]},
     info:{parameters:[],returns:'string',errors:[]}
   },events:{}}),
   start: context => {
     let count=0;
     let timer: ReturnType<typeof setTimeout>;
-    const tick=()=>{
-      console.log('work:'+context.config.nonce+':'+JSON.stringify({count:++count,at:Date.now()}));
-      timer=setTimeout(tick,100);
+    let persist=false;
+    const tick=async()=>{
+      const at=Date.now();
+      try {
+        if(persist) {
+          const db=await context.sqlite.open('notes');
+          try {await db.execute('UPDATE notes SET written=?',[at]);}
+          finally {await db.close();}
+        }
+        console.log('work:'+context.config.nonce+':'+JSON.stringify({count:++count,at}));
+        timer=setTimeout(tick,100);
+      } catch(error) {if(!context.signal.aborted) throw error;}
     };
     timer=setTimeout(tick,100);
     return {methods:{
       echo:(_call,value)=>value,
       echoBytes:(_call,value)=>value,
+      note:async call=>{
+        const db=await context.sqlite.open('notes',{signal:call.signal});
+        try{
+          const row=await db.get<{title:string}>('SELECT title FROM notes',[],{signal:call.signal});
+          await db.execute('UPDATE notes SET title=?',['from service'],{signal:call.signal});
+          persist=true;
+          return row!.title;
+        } finally {await db.close();}
+      },
       foreground:async(_call,types)=>await context.android.setForegroundServiceTypes(types as ('specialUse'|'microphone')[]),
       info:()=>JSON.stringify({id:context.id,generation:context.generation,label:context.config.label,count})
     },stop:async()=>{clearTimeout(timer);await new Promise<void>(done=>setTimeout(done,1));}};
@@ -151,9 +170,17 @@ export default defineService({
           label: "QuickJS service",
           abis: ["arm64-v8a", "x86_64"],
         },
+        sqlite: {
+          databases: { notes: { pageAccess: "read-write" }, private: {} },
+        },
         plugin: {
           mode: "simple",
-          plugins: [{ name: "internal", allow: ["muon.services.*"] }],
+          plugins: [
+            {
+              name: "internal",
+              allow: ["muon.services.*", "muon.sqlite.open"],
+            },
+          ],
         },
         services: {
           ...(native
@@ -177,6 +204,7 @@ export default defineService({
             : {}),
           "worker.v1": {
             runtime: "quickjs",
+            io: { sqlite: { notes: "read-write" } },
             ...(native ? { bytecode: true } : {}),
             entry: "service.ts",
             ...(plugins ? { plugins } : {}),
@@ -329,6 +357,18 @@ export default defineService({
         ),
       ).toBe(native ? "APK日本語😀" : "APK\0日本語😀");
       if (!native) {
+        expect(
+          await evaluate(`
+          const db=await muon.sqlite.open('notes');
+          try{
+            await db.execute('CREATE TABLE notes(title TEXT,written INTEGER)');
+            await db.execute('INSERT INTO notes(title) VALUES(?)',['from page']);
+            const before=await service.call('note',[]);
+            const after=await db.get('SELECT title FROM notes');
+            try{await muon.sqlite.open('private');}catch(e){return [before,after.title,e.code];}
+          }finally{await db.close();}
+        `),
+        ).toEqual(["from page", "from service", "permission-denied"]);
         const foreground = async () =>
           (await adb("shell", "dumpsys", "activity", "services", app)).includes(
             "isForeground=true",
@@ -432,6 +472,13 @@ export default defineService({
       }>(
         `globalThis.service=await muon.services.acquire('worker.v1');return await muon.services.getState('worker.v1');`,
       );
+      if (!native) {
+        const written =
+          await evaluate<number>(`const db=await muon.sqlite.open('notes',{readOnly:true,integerMode:'number'});
+          try{return (await db.get('SELECT written FROM notes')).written;}
+          finally{await db.close();}`);
+        expect(written).toBeGreaterThan(diedAt);
+      }
       expect(after.generation).toBe(before.generation);
       expect(after.clientReferences).toBe(1);
       expect(

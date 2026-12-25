@@ -7,7 +7,7 @@
 missingReturn:core/android-test/service-driver/src/main/cpp/muon_service_fixture.cpp:73
 missingReturn:core/android/runtime/src/main/cpp/muon_android_file_watch.cpp:130
 missingReturn:core/android/runtime/src/main/cpp/muon_android_page_watches.cpp:137
-missingReturn:core/android/runtime/src/main/cpp/muon_android_rpc_jni.cpp:240
+missingReturn:core/android/runtime/src/main/cpp/muon_android_rpc_jni.cpp:263
 missingReturn:core/cef-test/native/muon_server_socket_test.cpp:348
 missingReturn:core/cef/src/notifications/muon_notification_portal.cpp:173
 missingReturn:core/cef/src/notifications/muon_notification_portal.cpp:292

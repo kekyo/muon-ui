@@ -48,10 +48,11 @@ const access = (value: unknown, label: string) => {
     throw new Error(label + " requires read or read-write");
   return value;
 };
-/** @param input Application SQLite declaration. @returns Exact logical names recognized by all hosts. */
-export const resolveSqliteDatabases = (input: unknown): ReadonlySet<string> => {
+/** @param input Application SQLite declaration. @returns Logical database names and independent page permissions for packaging. */
+export const resolveSqliteDatabases = (input: unknown) => {
   const names = new Set<string>();
-  if (input === undefined) return names;
+  const pageGrants: Record<string, "read" | "read-write"> = Object.create(null);
+  if (input === undefined) return { names, pageGrants };
   const databases = object(
     object(input, "sqlite", ["databases"]).databases,
     "sqlite.databases",
@@ -69,9 +70,10 @@ export const resolveSqliteDatabases = (input: unknown): ReadonlySet<string> => {
     normalized.add(name.toLowerCase());
     const label = "sqlite.databases." + name;
     const { pageAccess } = object(definition, label, ["pageAccess"]);
-    if (pageAccess !== undefined) access(pageAccess, label + ".pageAccess");
+    if (pageAccess !== undefined)
+      pageGrants[name] = access(pageAccess, label + ".pageAccess");
   }
-  return names;
+  return { names, pageGrants };
 };
 
 const safeName = (name: string) =>

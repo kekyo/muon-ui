@@ -86,7 +86,8 @@ final class MuonRpcBridge implements WebViewCompat.WebMessageListener, AutoClose
             config.permissionTargets.keys().forEachRemaining(targets::add);
             nativeHandle = nativeCreateHost(this, MuonPackagedPlugin.load(activity), config.internalAllow,
                     config.validateMode, config.capabilityIds, config.capabilityAllows, config.notificationsEnabled,
-                    targets.toArray(new String[0]), config.values.toString(), activity.getFilesDir().getAbsolutePath());
+                    targets.toArray(new String[0]), config.values.toString(), activity.getFilesDir().getAbsolutePath(),
+                    activity.getDatabasePath("muon-sqlite-notes.db").getParent(), config.sqliteGrants.toString());
         } catch (RuntimeException error) {
             platformService.close();
             throw error;
@@ -481,7 +482,8 @@ final class MuonRpcBridge implements WebViewCompat.WebMessageListener, AutoClose
             @NonNull MuonRpcBridge bridge, @NonNull MuonPackagedPlugin[] plugins,
             @NonNull String[] internalAllow, boolean validateMode,
             @NonNull String[] capabilityIds, @NonNull String[][] capabilityAllows, boolean notificationsEnabled,
-            @NonNull String[] permissionTargets, @NonNull String configValuesJson, @NonNull String filesDirectory);
+            @NonNull String[] permissionTargets, @NonNull String configValuesJson, @NonNull String filesDirectory,
+            @NonNull String databaseDirectory, @NonNull String sqliteGrants);
 
     private static native boolean nativeIsHostReady(long handle);
 

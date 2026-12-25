@@ -29,6 +29,7 @@ const createCapabilityClient = (
   call: async (id, path, args, options) => {
     if (
       path.startsWith('muon.services.') ||
+      path === 'muon.sqlite.open' ||
       !(muonAndroidBuiltinFunctionPaths as readonly string[]).includes(path)
     ) {
       return await client.call(id, path, args, options);
@@ -38,6 +39,7 @@ const createCapabilityClient = (
       'muon.environments': id,
       'muon.fs': id,
       'muon.services': id,
+      'muon.sqlite': id,
       'muon.android.systemBars': id,
       'muon.android.settings': id,
       'muon.android.notifications': id,
@@ -95,6 +97,7 @@ export const bootstrapMuonAndroid = (
     'muon.environments': 'environment-capability',
     'muon.fs': 'fs-capability',
     'muon.services': 'services-capability',
+    'muon.sqlite': 'sqlite-capability',
     'muon.android.systemBars': 'system-bars-capability',
     'muon.android.settings': 'settings-capability',
     'muon.android.notifications': 'android-notifications-capability',

@@ -191,6 +191,23 @@ it.skipIf(!enabled).each(['alpha.v1-test', 'quickjs'])(
         await select(label);
       };
       await connectPage(first);
+      expect(
+        await evaluate(`
+        const db=await muon.sqlite.open('notes');
+        try {
+          await db.execute('CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, payload BLOB NOT NULL)');
+          await db.execute('INSERT OR REPLACE INTO notes VALUES(?,?)',[1,new Uint8Array([255,0])]);
+          const native=await muon.services.acquire('sqliteNative');
+          const original=Array.from(await native.call('get',[]));
+          await native.call('set',[new Uint8Array([0,255])]);
+          await native.release();
+          const again=await muon.services.acquire('sqliteNative');
+          const value=Array.from((await db.get('SELECT payload FROM notes WHERE id=1')).payload);
+          await again.release();
+          return [original,value,native.generation!==again.generation];
+        } finally {await db.close();}
+      `)
+      ).toEqual([[255, 0], [0, 255], true]);
       const listenerId =
         serviceId === 'quickjs' ? 'listenQuick' : 'listenNative';
       const otherId =
@@ -256,6 +273,13 @@ it.skipIf(!enabled).each(['alpha.v1-test', 'quickjs'])(
       );
       first = await start();
       await connectPage(first);
+      expect(
+        await evaluate(`
+        const db=await muon.sqlite.open('notes',{readOnly:true});
+        try {return Array.from((await db.get('SELECT payload FROM notes WHERE id=1')).payload);}
+        finally {await db.close();}
+      `)
+      ).toEqual([0, 255]);
       const disconnected = once(ws, 'close');
       expect(
         await evaluate(`const last=await muon.services.acquire('${listenerId}');

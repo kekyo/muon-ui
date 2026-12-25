@@ -3,6 +3,7 @@
 // Under MIT.
 // https://github.com/kekyo/muon-ui
 
+import { createMuonPageSqlite } from '../../common/renderer/sqlite.js';
 import {
   createMuonNotificationsApi,
   type MuonNotificationsApi,
@@ -44,6 +45,8 @@ export {
 export interface MuonAndroidCapabilityIds {
   /** Capability for document-owned service references. */
   readonly 'muon.services': string;
+  /** Capability for connections owned by this document. */
+  readonly 'muon.sqlite': string;
   /** Capability for browser operations. */
   readonly 'muon.browser': string;
 
@@ -389,6 +392,8 @@ export interface MuonAndroidFsApi {
 export interface MuonAndroidSimpleApi {
   /** Services with lifetimes independent of the current document. */
   readonly services: MuonServicesApi;
+  /** Application database connections. */
+  readonly sqlite: ReturnType<typeof createMuonPageSqlite>;
   /** Shared notification operations, filtered when disabled by application settings. */
   readonly notifications: MuonNotificationsApi;
   /** Android-specific operations available in this runtime. */
@@ -1001,6 +1006,12 @@ export const createMuonAndroidSimpleApi = (
           `muon.services.${name}`,
           [json]
         )
+    ),
+    sqlite: createMuonPageSqlite(
+      async (json) =>
+        await client.call(capabilityIds['muon.sqlite'], 'muon.sqlite.open', [
+          json,
+        ])
     ),
     notifications: createMuonNotificationsApi(
       async (name, args, options) =>

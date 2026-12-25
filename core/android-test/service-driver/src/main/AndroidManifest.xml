@@ -51,6 +51,9 @@
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Testing service persistence" />
         </service>
 
+        <service android:name="dev.muon.runtime.MuonFixtureSqliteService" android:exported="false" android:process=":muon_services" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Testing SQLite persistence" />
+        </service>
         <service android:name="dev.muon.runtime.MuonFixtureNativeStateService" android:exported="false" android:process=":muon_services" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Testing service persistence" />
         </service>

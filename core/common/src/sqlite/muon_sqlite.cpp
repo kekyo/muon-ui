@@ -529,6 +529,12 @@ MuonServiceIoReply MuonSqliteOwner::Run(MuonServiceIoRequest request, std::share
       auto connection = std::make_shared<MuonSqliteConnection>();
       try {
         connection->binary = binary_;
+#if defined(__ANDROID__)
+        // Android may alias /data/user/0 to /data/data in the app mount namespace.
+        // Resolve the trusted application root only. NOFOLLOW still checks the
+        // database directory and the logical file name.
+        path = std::filesystem::canonical(directory_.parent_path()) / directory_.filename() / path.filename();
+#endif
         connection->Open(path, opts, *signal);
       } catch (...) {
         if (connection->detach()) fail("cancelled");

@@ -97,7 +97,13 @@ endif()
 include("${MUON_COMMON_ROOT}/cmake/MuonPluginRuntimeCore.cmake")
 muon_add_plugin_runtime_core(muon_plugin_runtime_core)
 
+include("${MUON_COMMON_ROOT}/cmake/MuonSqlite.cmake")
+muon_add_sqlite(muon_sqlite)
+set(MUON_SQLITE_SOURCES "${MUON_COMMON_ROOT}/src/sqlite/muon_sqlite.cpp"
+  "${MUON_COMMON_ROOT}/src/sqlite/muon_sqlite_session.cpp")
+
 add_library(muon_android_rpc SHARED
+  ${MUON_SQLITE_SOURCES}
   muon_android_service_client_jni.cpp
   muon_android_service_transport.cpp
   "${MUON_COMMON_ROOT}/src/services/muon_service_client.cpp"
@@ -127,6 +133,7 @@ if(MUON_ANDROID_TEST_HOST)
   target_compile_definitions(muon_android_rpc PRIVATE MUON_ANDROID_TEST_HOST)
 endif()
 target_link_libraries(muon_android_rpc PRIVATE
+  muon_sqlite
   "$<LINK_LIBRARY:WHOLE_ARCHIVE,muon_plugin_runtime_core>"
   android
   dl
@@ -144,6 +151,7 @@ add_library(muon_sha1 STATIC "${MUON_REPOSITORY_ROOT}/builder/src/sha1.c")
 target_include_directories(muon_sha1 PUBLIC "${MUON_REPOSITORY_ROOT}/builder/src")
 
 add_library(muon_android_services SHARED
+  ${MUON_SQLITE_SOURCES}
   ${MUON_SERVER_SOURCES}
   "${MUON_COMMON_ROOT}/src/muon_json_helpers.cpp"
   "${MUON_COMMON_ROOT}/src/services/muon_service_server.cpp"
@@ -178,5 +186,5 @@ target_compile_options(muon_android_services PRIVATE -Wall -Wextra -Wpedantic -W
 target_include_directories(muon_android_services PRIVATE
   "${MUON_COMMON_ROOT}/src" "${MUON_COMMON_ROOT}/include"
   "${MUON_REPOSITORY_ROOT}/sdk/include")
-target_link_libraries(muon_android_services PRIVATE muon_sha1 muon_wslay muon_llhttp muon_plugin_runtime_core muon_cardio muon_service_json muon_service_quickjs android dl log)
+target_link_libraries(muon_android_services PRIVATE muon_sqlite muon_sha1 muon_wslay muon_llhttp muon_plugin_runtime_core muon_cardio muon_service_json muon_service_quickjs android dl log)
 target_link_options(muon_android_services PRIVATE -Wl,-z,max-page-size=16384)

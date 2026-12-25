@@ -53,6 +53,7 @@ if (bridge === undefined) {
     'muon.environments': 'environment-capability',
     'muon.fs': 'fs-capability',
     'muon.services': 'services-capability',
+    'muon.sqlite': 'sqlite-capability',
     'muon.android.systemBars': 'system-bars-capability',
     'muon.android.settings': 'settings-capability',
     'muon.android.notifications': 'android-notifications-capability',

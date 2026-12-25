@@ -69,6 +69,7 @@ const expectedFunctionPaths = [
   'muon.services.setAutostart',
   'muon.services.watchState',
   'muon.services.rpc',
+  'muon.sqlite.open',
 ] as const;
 
 describe('muon Android API metadata', () => {
@@ -112,6 +113,7 @@ describe('muon Android API metadata', () => {
       'muon.environments': 'environment-capability',
       'muon.fs': 'fs-capability',
       'muon.services': 'services-capability',
+      'muon.sqlite': 'sqlite-capability',
       'muon.android.systemBars': 'system-bars-capability',
       'muon.android.settings': 'settings-capability',
       'muon.android.notifications': 'android-notifications-capability',
@@ -123,6 +125,7 @@ describe('muon Android API metadata', () => {
       'environments',
       'fs',
       'services',
+      'sqlite',
       'notifications',
       'android',
     ]);
@@ -183,6 +186,7 @@ describe('muon Android API metadata', () => {
       'muon.environments': 'environment-capability',
       'muon.fs': 'fs-capability',
       'muon.services': 'services-capability',
+      'muon.sqlite': 'sqlite-capability',
       'muon.android.systemBars': 'system-bars-capability',
       'muon.android.settings': 'settings-capability',
       'muon.android.notifications': 'android-notifications-capability',
@@ -242,6 +246,7 @@ describe('muon Android API metadata', () => {
       'muon.environments': 'environment-capability',
       'muon.fs': 'fs-capability',
       'muon.services': 'services-capability',
+      'muon.sqlite': 'sqlite-capability',
       'muon.android.systemBars': 'system-bars-capability',
       'muon.android.settings': 'settings-capability',
       'muon.android.notifications': 'android-notifications-capability',
@@ -288,6 +293,7 @@ describe('muon Android API metadata', () => {
       'muon.environments': '',
       'muon.fs': 'fs-capability',
       'muon.services': '',
+      'muon.sqlite': '',
       'muon.android.systemBars': '',
       'muon.android.settings': '',
       'muon.android.notifications': '',
@@ -351,6 +357,7 @@ describe('muon Android API metadata', () => {
         'muon.environments': 'environment-capability',
         'muon.fs': 'fs-capability',
         'muon.services': 'services-capability',
+        'muon.sqlite': 'sqlite-capability',
         'muon.android.systemBars': 'system-bars-capability',
         'muon.android.settings': 'settings-capability',
         'muon.android.notifications': 'android-notifications-capability',

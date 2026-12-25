@@ -107,6 +107,8 @@ export interface MuonAndroidApplicationInput {
   >;
   /** Explicit prebuilt plugins; an empty array builds a standard app. */ plugins: readonly MuonAndroidPackagedPlugin[];
   /** Runtime inputs with one Android component per logical identity. */ services: readonly MuonAndroidPackagedService[];
+  /** Registered database names accessible to the WebView. */
+  readonly sqliteGrants?: Readonly<Record<string, "read" | "read-write">>;
   /** Validated common plugin access settings. */ pluginAccess: MuonAndroidPluginAccess;
   /** Optional PNG icon already converted by the public build boundary. */ icon:
     string | undefined;
@@ -287,6 +289,7 @@ export const buildAndroidApplication = async (
           : {}),
       },
       plugin: input.pluginAccess,
+      sqliteGrants: input.sqliteGrants,
       servicePlugins: servicePlugins.map(
         ({ name, soname, allow, config, expectedFunctions }) => ({
           name,

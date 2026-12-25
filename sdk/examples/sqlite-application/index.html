@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>SQLite notes</title>
+    <style>
+      body {
+        margin: 2rem auto;
+        padding: 0 1rem;
+        max-width: 40rem;
+        font: 1rem/1.5 system-ui;
+      }
+      input,
+      button {
+        padding: 0.5rem;
+        margin: 0.25rem 0;
+        font: inherit;
+      }
+      input {
+        width: 100%;
+        box-sizing: border-box;
+      }
+      li {
+        overflow-wrap: anywhere;
+        margin-bottom: 0.5rem;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>SQLite notes</h1>
+    <form>
+      <fieldset disabled>
+        <label>New note <input required maxlength="1024" /></label>
+        <button value="page">Save from page</button>
+        <button value="service">Save from service</button>
+      </fieldset>
+    </form>
+    <output></output>
+    <h2>Latest notes</h2>
+    <ul></ul>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

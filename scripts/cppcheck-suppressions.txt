@@ -34,7 +34,7 @@ missingReturn:core/service-host/windows_process_driver.cpp:92
 missingReturn:node/native/node_process.cpp:582
 
 // The start callback appends both instances. The test checks their count.
-arrayIndexOutOfBounds:core/common-test/muon_native_service_host_test.cpp:132
+arrayIndexOutOfBounds:core/common-test/muon_native_service_host_test.cpp:169
 // The scheduled callback populated the timer map and its size was asserted.
 containerOutOfBounds:core/common-test/muon_service_plugin_pool_test.cpp:206
 // Both array members now refer to the live large buffer, replacing the old views.

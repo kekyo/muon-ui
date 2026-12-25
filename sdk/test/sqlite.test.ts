@@ -21,7 +21,9 @@ it('rejects invalid signals before opening and discards buffered rows on idle ab
   expect(calls).toEqual([]);
   const db = await api.open('notes');
   const controller = new AbortController();
-  const rows = db.query('SELECT n FROM notes', [], { signal: controller.signal });
+  const rows = db.query('SELECT n FROM notes', [], {
+    signal: controller.signal,
+  });
   expect((await rows.next()).value).toEqual({ n: 1 });
   controller.abort();
   expect(batch.rows).toHaveLength(0);

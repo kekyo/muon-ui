@@ -795,9 +795,10 @@ endif()
 if(APPLE)
   # The POSIX host and transport are shared. macOS launches with posix_spawn
   # and intentionally has no Node, login policy or session monitor backends.
+  set(MUON_SERVICE_POLICY_SOURCES ../service-host/muon_service_policy_macos.mm)
   set(MUON_SERVICE_PROCESS_SOURCES ../service-host/muon_service_process_macos.cpp)
 else()
-  set(MUON_SERVICE_LOGIN_SOURCES
+  set(MUON_SERVICE_POLICY_SOURCES
     ../service-host/muon_service_policy_${MUON_SERVICE_PLATFORM}.cpp
     ../service-host/muon_service_login.cpp
     ../service-host/muon_service_startup.cpp)
@@ -810,7 +811,7 @@ else()
     src/config/muon_autostart.cpp)
 endif()
 add_library(muon_service_desktop STATIC
-  ${MUON_SERVICE_LOGIN_SOURCES}
+  ${MUON_SERVICE_POLICY_SOURCES}
   ${MUON_COMMON_ROOT}/src/services/muon_service_client.cpp
   ${MUON_COMMON_ROOT}/src/services/muon_service_session.cpp
   ../service-host/muon_service_transport_${MUON_SERVICE_PLATFORM}.cpp
@@ -829,7 +830,7 @@ muon_add_quickjs(muon_service_quickjs
 add_executable(muon_service_host
   ${MUON_SERVICE_HOST_SOURCES}
   ../service-host/muon_service_host_${MUON_SERVICE_PLATFORM}.cpp
-  ${MUON_SERVICE_LOGIN_SOURCES}
+  ${MUON_SERVICE_POLICY_SOURCES}
   ../service-host/muon_service_protocol.cpp
   ../service-host/muon_service_plugins.cpp
   src/config/muon_paths.cpp
@@ -1364,15 +1365,15 @@ add_dependencies(${APP_NAME} muon_service_renderer)
 target_include_directories(${APP_NAME} PRIVATE "${MUON_SERVICE_RENDERER_DIR}")
 add_dependencies(${APP_NAME} muon_server_renderer)
 target_include_directories(${APP_NAME} PRIVATE "${MUON_SERVER_RENDERER_DIR}")
-if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  include("${MUON_COMMON_ROOT}/cmake/MuonSqlite.cmake")
-  muon_add_sqlite(muon_sqlite)
-  target_sources(${APP_NAME} PRIVATE src/plugins/builtin/muon_builtin_sqlite.cpp
+include("${MUON_COMMON_ROOT}/cmake/MuonSqlite.cmake")
+muon_add_sqlite(muon_sqlite)
+target_sources(${APP_NAME} PRIVATE src/plugins/builtin/muon_builtin_sqlite.cpp)
+foreach(target IN ITEMS ${APP_NAME} muon_service_host)
+  target_sources(${target} PRIVATE
     "${MUON_COMMON_ROOT}/src/sqlite/muon_sqlite.cpp" "${MUON_COMMON_ROOT}/src/sqlite/muon_sqlite_session.cpp")
-  target_link_libraries(${APP_NAME} PRIVATE muon_sqlite)
-  target_sources(muon_service_host PRIVATE "${MUON_COMMON_ROOT}/src/sqlite/muon_sqlite.cpp"
-    "${MUON_COMMON_ROOT}/src/sqlite/muon_sqlite_session.cpp")
-  target_link_libraries(muon_service_host PRIVATE muon_sqlite)
+  target_link_libraries(${target} PRIVATE muon_sqlite)
+endforeach()
+if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_dependencies(${APP_NAME} muon_notification_renderer)
   target_include_directories(${APP_NAME} PRIVATE "${MUON_NOTIFICATION_RENDERER_DIR}")
 endif()

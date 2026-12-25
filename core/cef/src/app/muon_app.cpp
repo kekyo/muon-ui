@@ -730,9 +730,7 @@ void MuonApp::OnContextInitialized() {
   InitializeMuonBuiltinEnvironments(config_.config);
   InitializeMuonBuiltinNotifications(config_);
   InitializeMuonBuiltinServices(config_, config_paths_);
-#if !defined(__APPLE__)
   InitializeMuonBuiltinSqlite(config_);
-#endif
   const auto rpc_bridge = CreateMuonCefRpcBridge();
   const auto plugin_runtime =
       CreateMuonPluginRuntime(config_.plugin.path, std::move(plugins),

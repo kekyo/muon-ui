@@ -69,6 +69,10 @@ static void basic(const std::filesystem::path& path) {
   run(owner,"execute",db + R"(,"sql":"DELETE FROM t"})","permission-denied");
   auto row = run(owner,"query",db + R"(,"sql":"SELECT id,s,b,n,f FROM t","first":true})");
   assert(row == R"({"rows":[{"id":{"integer":"1"},"s":"日本語\u0000","b":{"blob":"00ff"},"n":null,"f":1.25}]})");
+  // The JSON consumed by native services must keep REAL values numeric,
+  // including values with a zero fractional part.
+  assert(run(owner,"query",db + R"(,"sql":"SELECT 1.0 AS x, 0.125 AS y"})") ==
+      R"({"rows":[{"x":1.0,"y":0.125}]})");
   db = open_db(owner, R"({"integerMode":"number","foreignKeys":false,"create":false})");
   run(owner,"execute",db + R"(,"sql":"UPDATE t SET p=9"})");
   assert(run(owner,"query",db + R"(,"sql":"SELECT id FROM t"})") == R"({"rows":[{"id":1}]})");

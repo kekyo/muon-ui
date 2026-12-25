@@ -179,10 +179,14 @@ static std::string column_value(sqlite3_stmt* stmt, int index, bool number, std:
     case SQLITE_FLOAT: {
       auto n = sqlite3_column_double(stmt, index);
       if (!std::isfinite(n)) fail();
-      char buffer[64];
-      auto result = std::to_chars(buffer, buffer + sizeof(buffer), n);
-      if (result.ec != std::errc{}) fail();
-      return {buffer, result.ptr};
+      // Floating-point std::to_chars is unavailable on the minimum Apple
+      // deployment targets. Use the JSON writer's round-trip format everywhere.
+      yyjson_mut_val number_value{};
+      yyjson_mut_set_real(&number_value, n);
+      char buffer[40];
+      auto end = yyjson_mut_write_number(&number_value, buffer);
+      if (!end) fail();
+      return {buffer, end};
     }
     case SQLITE_TEXT: {
       auto s = sqlite3_column_text(stmt, index);

@@ -1350,6 +1350,7 @@ else()
     COMMAND npm run build:service-renderer --workspace muon-core
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../.."
     DEPENDS renderer/services.ts renderer/launcher.ts service-renderer.vite.config.ts
+      ../../sdk/src/sqlite.ts ../common/renderer/sqlite.ts
       ../common/renderer/services.ts ../common/build-service-renderer.mts
       ../../sdk/src/service-connection.ts ../../sdk/src/service-interface.ts
       ../../sdk/src/service-values.ts
@@ -1364,6 +1365,11 @@ target_include_directories(${APP_NAME} PRIVATE "${MUON_SERVICE_RENDERER_DIR}")
 add_dependencies(${APP_NAME} muon_server_renderer)
 target_include_directories(${APP_NAME} PRIVATE "${MUON_SERVER_RENDERER_DIR}")
 if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  include("${MUON_COMMON_ROOT}/cmake/MuonSqlite.cmake")
+  muon_add_sqlite(muon_sqlite)
+  target_sources(${APP_NAME} PRIVATE src/plugins/builtin/muon_builtin_sqlite.cpp
+    "${MUON_COMMON_ROOT}/src/sqlite/muon_sqlite.cpp" "${MUON_COMMON_ROOT}/src/sqlite/muon_sqlite_session.cpp")
+  target_link_libraries(${APP_NAME} PRIVATE muon_sqlite)
   add_dependencies(${APP_NAME} muon_notification_renderer)
   target_include_directories(${APP_NAME} PRIVATE "${MUON_NOTIFICATION_RENDERER_DIR}")
 endif()

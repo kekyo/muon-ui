@@ -35,8 +35,85 @@ declare global {
     readonly notifications?: MuonNotificationsApi;
     /** Configured background services, present when permitted by the plugin policy. */
     readonly services?: MuonServicesApi;
+    /** Application databases enabled for this document. */
+    readonly sqlite?: MuonSqliteApi;
     /** CEF-only page-owned loopback HTTP servers, present when permitted. */
     readonly server?: MuonServerApi;
+  }
+
+  /** A bound parameter or decoded SQLite column. */
+  type MuonSqliteValue = null | number | bigint | string | Uint8Array;
+  /** Columns indexed by their SQL result names. */
+  type MuonSqliteRow = Readonly<Record<string, MuonSqliteValue>>;
+  /** Per-operation cancellation. */
+  interface MuonSqliteOptions {
+    /** Cancels only this operation. */
+    readonly signal?: AbortSignal;
+  }
+  /** Connection options validated by the native host before accessing the file. */
+  interface MuonSqliteOpenOptions extends MuonSqliteOptions {
+    /** Defaults to true for read grants. */ readonly readOnly?: boolean;
+    /** Defaults to true on writable connections. */ readonly create?: boolean;
+    /** Lock wait budget in milliseconds. Defaults to 5000. */ readonly busyTimeoutMs?: number;
+    /** Enforce foreign keys. Defaults to true. */ readonly foreignKeys?: boolean;
+    /** WAL durability. Defaults to full. */ readonly synchronous?:
+      "normal" | "full";
+    /** Positive page cache target in KiB. */ readonly cacheSizeKiB?: number;
+    /** Reject unsafe results in number mode. Defaults to bigint. */ readonly integerMode?:
+      "bigint" | "number";
+  }
+  /** One non-returning statement in a transaction. */
+  interface MuonSqliteStatement {
+    /** A single SQL statement. */ readonly sql: string;
+    /** Positional values for anonymous ? parameters. */ readonly params?: readonly MuonSqliteValue[];
+  }
+  /** Counts observed on this connection after each successful statement. */
+  interface MuonSqliteExecuteResult {
+    /** Rows changed directly. */ readonly changes: bigint;
+    /** Most recent inserted row ID on the connection. */ readonly lastInsertRowId: bigint;
+  }
+  /** A connection owned by this page or service generation. */
+  interface MuonSqliteDatabase {
+    /** @param sql Read statement. @param params Bindings. @param options Cancellation.
+     * @returns A lazy, bounded iterator. Use return() when abandoning manual iteration. */
+    readonly query: <T = MuonSqliteRow>(
+      sql: string,
+      params?: readonly MuonSqliteValue[],
+      options?: MuonSqliteOptions,
+    ) => AsyncIterableIterator<T>;
+    /** @param sql Read statement. @param params Bindings. @param options Cancellation. @returns First row or undefined. */
+    readonly get: <T = MuonSqliteRow>(
+      sql: string,
+      params?: readonly MuonSqliteValue[],
+      options?: MuonSqliteOptions,
+    ) => Promise<T | undefined>;
+    /** @param sql Read statement. @param params Bindings. @param options Cancellation. @returns All rows in memory. */
+    readonly all: <T = MuonSqliteRow>(
+      sql: string,
+      params?: readonly MuonSqliteValue[],
+      options?: MuonSqliteOptions,
+    ) => Promise<readonly T[]>;
+    /** @param sql One write. @param params Bindings. @param options Cancellation. @returns Committed result. */
+    readonly execute: (
+      sql: string,
+      params?: readonly MuonSqliteValue[],
+      options?: MuonSqliteOptions,
+    ) => Promise<MuonSqliteExecuteResult>;
+    /** @param statements Writes in order. @param options Cancellation. @returns Results after atomic commit. */
+    readonly transaction: (
+      statements: readonly MuonSqliteStatement[],
+      options?: MuonSqliteOptions,
+    ) => Promise<readonly MuonSqliteExecuteResult[]>;
+    /** @param options Cancellation of the wait only. @returns Completion of idempotent cleanup. */
+    readonly close: (options?: MuonSqliteOptions) => Promise<void>;
+  }
+  /** Named databases available under the current policy. */
+  interface MuonSqliteApi {
+    /** @param name Registered logical name. @param options Connection options. @returns An independent WAL connection. */
+    readonly open: (
+      name: string,
+      options?: MuonSqliteOpenOptions,
+    ) => Promise<MuonSqliteDatabase>;
   }
 
   /** An OS-retained exit of the shared host, not a failure of the current service. */

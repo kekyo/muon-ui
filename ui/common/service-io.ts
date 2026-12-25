@@ -46,6 +46,32 @@ const access = (value: unknown, label: string) => {
     throw new Error(label + " requires read or read-write");
   return value;
 };
+/** @param input Application SQLite declaration. @returns Exact logical names recognized by all hosts. */
+export const resolveSqliteDatabases = (input: unknown): ReadonlySet<string> => {
+  const names = new Set<string>();
+  if (input === undefined) return names;
+  const databases = object(
+    object(input, "sqlite", ["databases"]).databases,
+    "sqlite.databases",
+    undefined,
+  );
+  const normalized = new Set<string>();
+  for (const [name, definition] of Object.entries(databases)) {
+    if (
+      !/^[a-zA-Z0-9_-]{1,64}$/u.test(name) ||
+      /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/iu.test(name) ||
+      normalized.has(name.toLowerCase())
+    )
+      throw new Error("Invalid or duplicate sqlite database name: " + name);
+    names.add(name);
+    normalized.add(name.toLowerCase());
+    const label = "sqlite.databases." + name;
+    const { pageAccess } = object(definition, label, ["pageAccess"]);
+    if (pageAccess !== undefined) access(pageAccess, label + ".pageAccess");
+  }
+  return names;
+};
+
 const safeName = (name: string) =>
   /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/u.test(name) &&
   !/[ .]$/u.test(name) &&

@@ -57,3 +57,20 @@ export const installMuonCefServicesApi = (
     if (isAllowed(name))
       Object.defineProperty(namespace, name, { value, enumerable: true });
 };
+
+import { createMuonPageSqlite } from '../../common/renderer/sqlite.ts';
+export { createMuonPageSqlite };
+
+/** @param namespace Native SQLite functions. @param isAllowed Document permission check. */
+export const installMuonCefSqliteApi = (
+  namespace: Record<string, unknown>,
+  isAllowed: (name: string) => boolean
+): void => {
+  const invoke = namespace.__open;
+  if (typeof invoke !== 'function' || !isAllowed('open')) return;
+  const api = createMuonPageSqlite(async (json) => await invoke(json, ''));
+  Object.defineProperty(namespace, 'open', {
+    value: api.open,
+    enumerable: true,
+  });
+};

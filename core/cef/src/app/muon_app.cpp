@@ -26,6 +26,7 @@
 #include "plugins/builtin/muon_builtin_environments.h"
 #include "plugins/builtin/muon_builtin_notifications.h"
 #include "plugins/builtin/muon_builtin_services.h"
+#include "plugins/builtin/muon_builtin_sqlite.h"
 #include "plugins/muon_plugin_policy.h"
 #include "plugins/muon_plugin_runtime.h"
 #include "plugins/muon_cef_plugin_metadata.h"
@@ -729,6 +730,9 @@ void MuonApp::OnContextInitialized() {
   InitializeMuonBuiltinEnvironments(config_.config);
   InitializeMuonBuiltinNotifications(config_);
   InitializeMuonBuiltinServices(config_, config_paths_);
+#if !defined(__APPLE__)
+  InitializeMuonBuiltinSqlite(config_);
+#endif
   const auto rpc_bridge = CreateMuonCefRpcBridge();
   const auto plugin_runtime =
       CreateMuonPluginRuntime(config_.plugin.path, std::move(plugins),

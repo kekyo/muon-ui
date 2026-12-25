@@ -3,7 +3,11 @@
 // Under MIT.
 // https://github.com/kekyo/muon-ui
 
-import { resolveServiceIo, type MuonServiceIoPolicy } from "./service-io.ts";
+import {
+  resolveSqliteDatabases,
+  resolveServiceIo,
+  type MuonServiceIoPolicy,
+} from "./service-io.ts";
 import { readFile, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { observeMuonServiceArtifact } from "./service-inputs.ts";
@@ -210,6 +214,7 @@ export const resolveMuonServices = async (
   targets: readonly MuonPluginTarget[],
   options?: MuonServiceBuildOptions,
 ): Promise<readonly MuonResolvedService[]> => {
+  resolveSqliteDatabases(options?.sqlite);
   if (input === undefined) return [];
   const services = record(input, "services");
   for (const id of Object.keys(services)) {

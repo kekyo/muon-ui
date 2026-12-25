@@ -1,0 +1,311 @@
+// muon - Multi-platform GUI application framework that uses CEF as its backend
+// Copyright (c) Kouji Matsui. (@kekyo@mi.kekyo.net)
+// Under MIT.
+
+import type { ServiceCancellationSignal } from './service-connection.ts';
+
+/** A bound parameter or decoded SQLite column. */
+export type MuonSqliteValue = null | number | bigint | string | Uint8Array;
+/** Columns indexed by their SQL result names. */
+export type MuonSqliteRow = Readonly<Record<string, MuonSqliteValue>>;
+/** Per-operation cancellation. */
+export interface MuonSqliteOptions {
+  /** Defaults to the generation signal in services. */
+  readonly signal?: ServiceCancellationSignal;
+}
+/** Connection options validated by the native host before accessing the file. */
+export interface MuonSqliteOpenOptions extends MuonSqliteOptions {
+  /** Defaults to true for read grants. */ readonly readOnly?: boolean;
+  /** Defaults to true on writable connections. */ readonly create?: boolean;
+  /** Lock wait budget in milliseconds. Defaults to 5000. */ readonly busyTimeoutMs?: number;
+  /** Enforce foreign keys. Defaults to true. */ readonly foreignKeys?: boolean;
+  /** WAL durability. Defaults to full. */ readonly synchronous?:
+    'normal' | 'full';
+  /** Positive page cache target in KiB. */ readonly cacheSizeKiB?: number;
+  /** Reject unsafe results in number mode. Defaults to bigint. */ readonly integerMode?:
+    'bigint' | 'number';
+}
+/** One non-returning statement in a transaction. */
+export interface MuonSqliteStatement {
+  /** A single SQL statement. */ readonly sql: string;
+  /** Positional values for anonymous ? parameters. */ readonly params?: readonly MuonSqliteValue[];
+}
+/** Counts observed on this connection after each successful statement. */
+export interface MuonSqliteExecuteResult {
+  /** Rows changed directly. */ readonly changes: bigint;
+  /** Most recent inserted row ID on the connection. */ readonly lastInsertRowId: bigint;
+}
+/** A connection owned by this page or service generation. */
+export interface MuonSqliteDatabase {
+  /** @param sql Read statement. @param params Bindings. @param options Cancellation.
+   * @returns A lazy, bounded iterator. Use return() when abandoning manual iteration. */
+  readonly query: <T = MuonSqliteRow>(
+    sql: string,
+    params?: readonly MuonSqliteValue[],
+    options?: MuonSqliteOptions
+  ) => AsyncIterableIterator<T>;
+  /** @param sql Read statement. @param params Bindings. @param options Cancellation. @returns First row or undefined. */
+  readonly get: <T = MuonSqliteRow>(
+    sql: string,
+    params?: readonly MuonSqliteValue[],
+    options?: MuonSqliteOptions
+  ) => Promise<T | undefined>;
+  /** @param sql Read statement. @param params Bindings. @param options Cancellation. @returns All rows in memory. */
+  readonly all: <T = MuonSqliteRow>(
+    sql: string,
+    params?: readonly MuonSqliteValue[],
+    options?: MuonSqliteOptions
+  ) => Promise<readonly T[]>;
+  /** @param sql One write. @param params Bindings. @param options Cancellation. @returns Committed result. */
+  readonly execute: (
+    sql: string,
+    params?: readonly MuonSqliteValue[],
+    options?: MuonSqliteOptions
+  ) => Promise<MuonSqliteExecuteResult>;
+  /** @param statements Writes in order. @param options Cancellation. @returns Results after atomic commit. */
+  readonly transaction: (
+    statements: readonly MuonSqliteStatement[],
+    options?: MuonSqliteOptions
+  ) => Promise<readonly MuonSqliteExecuteResult[]>;
+  /** @param options Cancellation of the wait only. @returns Completion of idempotent cleanup. */
+  readonly close: (options?: MuonSqliteOptions) => Promise<void>;
+}
+/** Named databases available under the current policy. */
+export interface MuonSqliteApi {
+  /** @param name Registered logical name. @param options Connection options. @returns An independent WAL connection. */
+  readonly open: (
+    name: string,
+    options?: MuonSqliteOpenOptions
+  ) => Promise<MuonSqliteDatabase>;
+}
+
+type Signal = ServiceCancellationSignal;
+type Transport = (
+  operation: string,
+  parameters: Record<string, unknown>,
+  signal: Signal | undefined
+) => Promise<unknown>;
+type Result = { changes: string; lastInsertRowId: string };
+type Batch = {
+  rows: Record<
+    string,
+    null | string | number | { integer: string } | { blob: string }
+  >[];
+  cursor?: string;
+};
+const error = (code: string) =>
+  Object.assign(new Error('SQLite: ' + code), { code });
+const invalid = (): never => {
+  throw error('invalid-input');
+};
+const encode = (value: MuonSqliteValue) => {
+  if (value === null || typeof value === 'string') return value;
+  if (typeof value === 'bigint') {
+    if (BigInt.asIntN(64, value) !== value) invalid();
+    return { integer: String(value) };
+  }
+  if (
+    typeof value === 'number' &&
+    Number.isFinite(value) &&
+    (!Number.isInteger(value) || Number.isSafeInteger(value))
+  )
+    return value;
+  if (value instanceof Uint8Array) {
+    if (value.length > 524288) throw error('size-limit');
+    let blob = '';
+    for (const byte of value) blob += byte.toString(16).padStart(2, '0');
+    return { blob };
+  }
+  return invalid();
+};
+const statement = (sql: string, params: readonly MuonSqliteValue[] = []) => {
+  if (typeof sql !== 'string' || !Array.isArray(params)) invalid();
+  return { sql, params: Array.from(params, encode) };
+};
+const result = (r: Result): MuonSqliteExecuteResult => ({
+  changes: BigInt(r.changes),
+  lastInsertRowId: BigInt(r.lastInsertRowId),
+});
+const row = <T>(values: Batch['rows'][number]): T =>
+  Object.fromEntries(
+    Object.entries(values).map(([key, value]) => {
+      if (value === null || typeof value !== 'object') return [key, value];
+      if ('integer' in value) return [key, BigInt(value.integer)];
+      const bytes = new Uint8Array(value.blob.length / 2);
+      for (let i = 0; i < bytes.length; i++)
+        bytes[i] = parseInt(value.blob.slice(i * 2, i * 2 + 2), 16);
+      return [key, bytes];
+    })
+  ) as T;
+
+/** @internal Shared page and service implementation. Native completions decide the outcome of committing writes. */
+export const createMuonSqlite = (
+  send: Transport,
+  defaultSignal: Signal | undefined,
+  aborted: (signal: Signal) => unknown
+): MuonSqliteApi => {
+  const check = (signal: Signal | undefined) => {
+    if (signal?.aborted) throw aborted(signal);
+  };
+  return {
+    open: async (name, options = {}) => {
+      if (
+        !options ||
+        typeof options !== 'object' ||
+        Array.isArray(options) ||
+        typeof name !== 'string'
+      )
+        invalid();
+      const { signal = defaultSignal, ...settings } = options;
+      check(signal);
+      for (const [key, value] of Object.entries(settings)) {
+        if (
+          ![
+            'readOnly',
+            'create',
+            'foreignKeys',
+            'busyTimeoutMs',
+            'synchronous',
+            'cacheSizeKiB',
+            'integerMode',
+          ].includes(key) ||
+          !['number', 'boolean', 'string'].includes(typeof value)
+        )
+          invalid();
+      }
+      const { db } = (await send(
+        'open',
+        { name, options: settings },
+        signal
+      )) as { db: string };
+      let closing: Promise<void> | undefined;
+      const verify = (s: Signal | undefined) => {
+        check(s);
+        if (closing) throw error('not-found');
+      };
+      const closeNative = async (s: Signal | undefined) => {
+        await send('close', { db }, s);
+      };
+      if (signal?.aborted) {
+        await closeNative(undefined);
+        throw aborted(signal);
+      }
+      const query = async function* <T>(
+        sql: string,
+        params: readonly MuonSqliteValue[] | undefined,
+        opts: MuonSqliteOptions | undefined,
+        first: boolean
+      ) {
+        const s = opts?.signal ?? defaultSignal;
+        verify(s);
+        let batch: Batch | undefined;
+        let releasing: Promise<unknown> | undefined;
+        const release = () => {
+          if (batch?.cursor && !closing)
+            releasing ??= send(
+              'release',
+              { db, cursor: batch.cursor },
+              undefined
+            );
+          return releasing;
+        };
+        const cancel = () => {
+          void Promise.allSettled([release()]);
+        };
+        s?.addEventListener('abort', cancel, { once: true });
+        try {
+          batch = (await send(
+            'query',
+            { db, ...statement(sql, params), first },
+            s
+          )) as Batch;
+          for (;;) {
+            verify(s);
+            for (const values of batch.rows) {
+              verify(s);
+              yield row<T>(values);
+            }
+            verify(s);
+            if (!batch.cursor) break;
+            batch = (await send(
+              'next',
+              { db, cursor: batch.cursor },
+              s
+            )) as Batch;
+          }
+        } finally {
+          s?.removeEventListener('abort', cancel);
+          await release();
+        }
+      };
+      return {
+        query: <T>(
+          sql: string,
+          params?: readonly MuonSqliteValue[],
+          opts?: MuonSqliteOptions
+        ) => query<T>(sql, params, opts, false),
+        get: async <T>(
+          sql: string,
+          params?: readonly MuonSqliteValue[],
+          opts?: MuonSqliteOptions
+        ) => {
+          for await (const item of query<T>(sql, params, opts, true))
+            return item;
+          return undefined;
+        },
+        all: async <T>(
+          sql: string,
+          params?: readonly MuonSqliteValue[],
+          opts?: MuonSqliteOptions
+        ) => {
+          const rows: T[] = [];
+          for await (const item of query<T>(sql, params, opts, false))
+            rows.push(item);
+          return rows;
+        },
+        execute: async (sql, params, opts) => {
+          const s = opts?.signal ?? defaultSignal;
+          verify(s);
+          return result(
+            (await send(
+              'execute',
+              { db, ...statement(sql, params) },
+              s
+            )) as Result
+          );
+        },
+        transaction: async (statements, opts) => {
+          const s = opts?.signal ?? defaultSignal;
+          verify(s);
+          if (!Array.isArray(statements)) invalid();
+          const writes = statements.map((item) =>
+            item ? statement(item.sql, item.params) : invalid()
+          );
+          return (
+            (await send(
+              'transaction',
+              { db, statements: writes },
+              s
+            )) as Result[]
+          ).map(result);
+        },
+        close: async (opts) => {
+          const s = opts?.signal ?? defaultSignal;
+          closing ??= closeNative(s?.aborted ? undefined : s);
+          if (!s) return await closing;
+          let cancel!: () => void;
+          const interruption = new Promise<never>((_, reject) => {
+            cancel = () => reject(aborted(s));
+            if (s.aborted) cancel();
+            else s.addEventListener('abort', cancel, { once: true });
+          });
+          try {
+            await Promise.race([closing, interruption]);
+          } finally {
+            s.removeEventListener('abort', cancel);
+          }
+        },
+      };
+    },
+  };
+};

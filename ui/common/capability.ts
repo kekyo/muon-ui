@@ -214,6 +214,7 @@ const moduleNamePattern =
   /^[A-Za-z_$][A-Za-z0-9_$]*:[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*$/u;
 const jsIdentifierPattern = /^[A-Za-z_$][A-Za-z0-9_$]*$/u;
 const defaultMuonCapabilityFunctionPaths = [
+  "muon.sqlite.open",
   "muon.services.acquire",
   "muon.services.getState",
   "muon.services.setAutostart",
@@ -1404,6 +1405,8 @@ const createModuleSource = (rule: ResolvedRule): string => {
   const exports = exportedFunctions.map(([exportName, functionPath]) => {
     if (rule.backend === "cef" && rule.namespace === "muon.launcher")
       return `export const ${exportName} = __muonLauncher[${JSON.stringify(exportName)}];`;
+    if (rule.namespace === "muon.sqlite")
+      return "export const open = __muonSqlite.open;";
     if (rule.namespace === "muon.services") {
       return (
         "export const " +
@@ -1479,6 +1482,7 @@ if (typeof __muonCall !== "function") {
 
 ${rule.backend === "cef" && rule.namespace === "muon.notifications" ? `${__MUON_NOTIFICATION_RENDERER_SOURCE__}\nconst __muonNotifications = MuonNotificationRenderer.createMuonCefNotificationsApi(async (name, args) => await __muonCall(${JSON.stringify(rule.id)}, 'muon.notifications.' + name, args));\n` : ""}
 ${rule.backend === "cef" && rule.namespace === "muon.server" ? `${__MUON_SERVER_RENDERER_SOURCE__}\nconst __muonServer = MuonServerRenderer.createMuonCefServerApi(async (json, body, owner) => await __muonCall(${JSON.stringify(rule.id)}, 'muon.server.createServer', [json, body, owner]));\n` : ""}
+${rule.namespace === "muon.sqlite" ? __MUON_SERVICE_RENDERER_SOURCE__ + "\nconst __muonSqlite = MuonServiceRenderer.createMuonPageSqlite(async json => await __muonCall(" + JSON.stringify(rule.id) + ', "muon.sqlite.open", ' + (rule.backend === "cef" ? '[json, ""]' : "[json]") + "));\n" : ""}
 ${rule.namespace === "muon.services" ? __MUON_SERVICE_RENDERER_SOURCE__ + "\nconst __muonServices = MuonServiceRenderer.createMuonServicesApi(async (name, json) => await __muonCall(" + JSON.stringify(rule.id) + ', "muon.services." + name, ' + (rule.backend === "cef" ? '[json, ""]' : "[json]") + "));\n" : ""}
 ${rule.backend === "cef" && rule.namespace === "muon.launcher" ? `${__MUON_SERVICE_RENDERER_SOURCE__}\nconst __muonLauncher = MuonServiceRenderer.createMuonLauncherApi(async (name, args) => await __muonCall(${JSON.stringify(rule.id)}, 'muon.launcher.' + name, args));\n` : ""}
 ${usesBrowserContextMenuHelpers ? `${createBrowserContextMenuHelpers()}\n\n` : ""}

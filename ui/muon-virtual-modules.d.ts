@@ -280,3 +280,8 @@ declare module "muon:executor" {
     options: MuonExecutorSpawnOptions,
   ) => Promise<MuonExecutorProcess>;
 }
+
+declare module "muon:sqlite" {
+  /** Open a named database granted to the current page. */
+  export const open: MuonSqliteApi["open"];
+}

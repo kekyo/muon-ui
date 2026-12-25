@@ -1,0 +1,11 @@
+# All native hosts use the same verified amalgamation and configuration.
+function(muon_add_sqlite target)
+  set(common "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/..")
+  execute_process(COMMAND node "${common}/prepare-sqlite-source.mjs" COMMAND_ERROR_IS_FATAL ANY)
+  set(source "${common}/.deps/sqlite/3550000")
+  add_library(${target} STATIC "${source}/sqlite3.c")
+  set_target_properties(${target} PROPERTIES POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
+  target_include_directories(${target} PUBLIC "${source}")
+  target_compile_options(${target} PRIVATE -O2 -include "${common}/muon_sqlite_config.h")
+  target_compile_definitions(${target} PRIVATE _GNU_SOURCE)
+endfunction()

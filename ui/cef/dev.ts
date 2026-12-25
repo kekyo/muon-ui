@@ -783,7 +783,7 @@ const runMuonDevOnce = async (
       ? root
       : dirname(projectConfig.configPath),
     [target],
-    { root, environment },
+    { root, environment, sqlite: projectConfig.config?.sqlite },
   );
   const asset =
     preparedViteAssets === undefined

@@ -224,8 +224,43 @@ static void generations(const std::filesystem::path& path) {
   assert(completions == 6);
 }
 
-int main() {
+// Measure a complete scan in a separate process so peak RSS is independent of other cases.
+static void measure(const std::filesystem::path& path, size_t count) {
+  assert(count > 0);
+  MuonSqliteOwner owner(path, "", Grants);
+  auto db = open_db(owner);
+  auto page = run(owner, "query", db +
+      R"sql(,"sql":"WITH RECURSIVE c(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM c WHERE i<?) SELECT '0123456789abcdef' AS payload FROM c","params":[)sql" +
+      std::to_string(count) + "]}");
+  size_t rows = 0, batches = 0, bytes = 0, peak = 0;
+  for (;;) {
+    ++batches;
+    bytes += page.size();
+    peak = std::max(peak, page.size());
+    size_t offset = 0, batchRows = 0;
+    while ((offset = page.find(R"({"payload":"0123456789abcdef"})", offset)) != std::string::npos) {
+      ++batchRows;
+      ++offset;
+    }
+    assert(batchRows <= 64 && page.size() <= 256 * 1024);
+    rows += batchRows;
+    auto cursor = page.find(R"(,"cursor")");
+    if (cursor == std::string::npos) break;
+    page = run(owner, "next", db + page.substr(cursor));
+  }
+  assert(rows == count);
+  run(owner, "close", db + "}");
+  std::cout << "rows=" << rows << " replies=" << batches << " totalBytes=" << bytes
+            << " maxReplyBytes=" << peak << "\n";
+}
+
+int main(int argc, char** argv) {
   const auto path = std::filesystem::temp_directory_path() / ("muon-sqlite-" + std::to_string(getpid()));
+  if (argc == 2) {
+    measure(path, std::stoull(argv[1]));
+    std::filesystem::remove_all(path);
+    return 0;
+  }
   basic(path);
   streams(path);
   concurrency(path);

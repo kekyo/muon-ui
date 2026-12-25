@@ -22,6 +22,7 @@ const diagnostics = resolve(".run/apple");
 const root = mkdtempSync(join(tmpdir(), "muon-consumer-"));
 cpSync(new URL("sample", import.meta.url), root, { recursive: true });
 process.chdir(root);
+process.env.VITE_MUON_DB_RUN = basename(root);
 console.log(root, target);
 const run = (command, args) =>
   execFileSync(command, args, { stdio: "inherit" });
@@ -47,13 +48,19 @@ if (packages.length) {
       native: { package: "muon-sample-" + name },
     });
   config.plugin.plugins[0].allow.push("muon.services.*");
+  const io = { sqlite: { notes: "read-write" } };
   config.services = {
     worker: {
       runtime: "native",
       artifact: "node_modules/muon-sample-worker/muon-service.json",
     },
-    source: { runtime: "quickjs", entry: "worker.js" },
-    compiled: { runtime: "quickjs", entry: "worker.js", bytecode: true },
+    notes: {
+      runtime: "native",
+      artifact: "node_modules/muon-sample-notes/muon-service.json",
+      io,
+    },
+    source: { runtime: "quickjs", entry: "worker.js", io },
+    compiled: { runtime: "quickjs", entry: "worker.js", bytecode: true, io },
   };
   writeFileSync("muon.json", JSON.stringify(config));
   writeFileSync(".env", "VITE_MUON_PLUGINS=true");
@@ -215,32 +222,38 @@ if (ios) {
   assert.ok(existsSync(join(relocated, "MuonResources/muon.json")));
   assert.ok(!existsSync(join(relocated, "Resources")));
   sim("install", relocated);
-  sim("launch", id);
-} else {
-  child = spawn(join(relocated, "Contents/MacOS/muon-apple-sample"), macArgs, {
-    stdio: "inherit",
-  });
 }
-try {
-  await result(1);
-  if (!ios) {
-    await evaluate(9132, "setTimeout(() => window.close(), 50); true");
-    await until(
-      () => child.exitCode !== null || child.signalCode !== null,
-      30,
-    ).catch(async (error) => {
-      await capture().catch((e) => console.error(e.message));
-      throw error;
-    });
-    assert.equal(child.exitCode, 0, "The application must close normally");
+for (const version of ["1", "1 reopened"]) {
+  if (ios) sim("launch", id);
+  else
+    child = spawn(
+      join(relocated, "Contents/MacOS/muon-apple-sample"),
+      macArgs,
+      {
+        stdio: "inherit",
+      },
+    );
+  try {
+    await result(version);
+    if (!ios) {
+      await evaluate(9132, "setTimeout(() => window.close(), 50); true");
+      await until(
+        () => child.exitCode !== null || child.signalCode !== null,
+        30,
+      ).catch(async (error) => {
+        await capture().catch((e) => console.error(e.message));
+        throw error;
+      });
+      assert.equal(child.exitCode, 0, "The application must close normally");
+    }
+  } finally {
+    if (ios) sim("terminate", id);
+    else if (child.exitCode === null && !child.signalCode) child.kill();
   }
-} finally {
-  if (ios) sim("terminate", id);
-  else if (child.exitCode === null && !child.signalCode) child.kill();
-}
-if (!ios) {
-  await stopped();
-  run("codesign", ["--verify", "--deep", "--strict", relocated]);
+  if (!ios) {
+    await stopped();
+    run("codesign", ["--verify", "--deep", "--strict", relocated]);
+  }
 }
 let files;
 const startDevelopment = () =>

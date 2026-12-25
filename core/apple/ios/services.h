@@ -3,7 +3,8 @@
 #import <Foundation/Foundation.h>
 
 @interface MuonServices : NSObject
-- (instancetype)initWithResources:(NSString*)resources;
+/** @param resources Application resources. @param databases Validated SQLite declarations from muon.json. */
+- (instancetype)initWithResources:(NSString*)resources databases:(NSDictionary*)databases;
 - (void)invoke:(NSString*)method json:(NSString*)json completion:(void (^)(id, NSString*))reply;
 - (void)releasePage;
 @end

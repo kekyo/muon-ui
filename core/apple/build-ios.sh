@@ -6,6 +6,8 @@ mkdir -p "$output/renderer" "$output/licenses"
 node --test core/apple/ios/renderer.test.mjs
 node_modules/.bin/rolldown core/apple/ios/renderer.mts --format iife --file "$output/renderer/bridge.js"
 bash core/cef/build_yyjson.sh
+node core/common/prepare-sqlite-source.mjs
+sqlite=core/common/.deps/sqlite/3550000
 node core/common/prepare-quickjs-source.mjs
 quick_version=$(node -p 'require("./core/common/quickjs-source.json").version')
 quick="core/common/.deps/quickjs/quickjs-$quick_version"
@@ -33,16 +35,21 @@ build_runtime_slice() {
       PLATFORM="$sdk" ARCH="$arch" "$ffi/.libs/libffi.a"
   fi
   xcrun --sdk "$sdk" clang -target "$triple" -Ideps/sha2 -c deps/sha2/sha2.c -o "$dest/sha2.o"
+  # Embed one private SQLite implementation for all documents and services.
+  # The iOS SDK does not provide the desktop proxy lock's host UUID facility.
+  xcrun --sdk "$sdk" clang -target "$triple" -std=gnu11 -O2 -fvisibility=hidden \
+    -DHAVE_GETHOSTUUID=0 -include core/common/muon_sqlite_config.h -c "$sqlite/sqlite3.c" -o "$dest/sqlite3.o"
   compiler+=(-Isdk/include -Ideps/sha2 -Ideps/cardio/include -Ideps/tra-ffic/include
     -isystem "$ffi/include" -DCARDIO_WITH_CFRUNLOOP=1
-    -I"$yyjson" -isystem .run/apple/headers "-DMUON_QUICKJS_VERSION=\"$quick_version\"")
-  objects=("$dest/sha2.o" "$ffi/.libs/libffi.a")
+    -I"$yyjson" -I"$sqlite" -isystem .run/apple/headers "-DMUON_QUICKJS_VERSION=\"$quick_version\"")
+  objects=("$dest/sha2.o" "$dest/sqlite3.o" "$ffi/.libs/libffi.a")
   for file in "$quick"/{quickjs,dtoa,libregexp,libunicode,cutils}.c "$yyjson"/yyjson.c; do
     obj="$dest/$(basename "$file").o"
     xcrun --sdk "$sdk" clang -target "$triple" -std=gnu11 -O2 -fwrapv "-DCONFIG_VERSION=\"$quick_version\"" -c "$file" -o "$obj"
     objects+=("$obj")
   done
   for file in core/common/src/quickjs/muon_quickjs_engine.cpp \
+    core/common/src/sqlite/muon_sqlite{,_session}.cpp \
     core/common/src/services/muon_{service_broker,service_controller,service_lifecycle,service_http,service_io,service_files,service_value,service_interface,service_execution_router,native_service_library,native_service_host,quickjs_service_host}.cpp \
     core/apple/ios/*.mm core/common/src/{config/muon_glob,muon_filesystem,muon_sha256,rpc/muon_rpc,rpc/muon_rpc_host}.cpp core/common/src/plugins/*.cpp; do
     flags=()

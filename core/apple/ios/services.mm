@@ -1,10 +1,12 @@
 // muon - In-process foreground services share the portable broker and lifecycle.
 #import "services.h"
+#include "../muon_file_work.h"
 #include "services/muon_native_service_host.h"
 #include "services/muon_native_service_library.h"
 #include "services/muon_quickjs_service_host.h"
 #include "services/muon_service_execution_router.h"
 #include "services/muon_service_broker.h"
+#include "sqlite/muon_sqlite_session.h"
 #include <map>
 #include <stdexcept>
 
@@ -15,6 +17,20 @@ using namespace std::chrono_literals;
 
 void Post(Task task) {
   dispatch_async(dispatch_get_main_queue(), ^{ task(); });
+}
+
+// WebKit and both service runtimes own their connection queues on the main
+// thread. Only blocking SQLite work leaves that thread.
+static void Submit(Task work, std::function<void(std::string)> complete) {
+  SubmitMuonAppleFileWork(std::move(work), [complete = std::move(complete)](std::exception_ptr error) {
+    Post([complete, error] { complete(error ? "SQLite worker failed" : ""); });
+  });
+}
+
+static std::string Json(NSDictionary* value) {
+  NSData* data = [NSJSONSerialization dataWithJSONObject:value options:0 error:nil];
+  if (!data) throw std::invalid_argument("Invalid SQLite permissions");
+  return {static_cast<const char*>(data.bytes), data.length};
 }
 
 Task Delay(std::chrono::milliseconds delay, Task task) {
@@ -47,6 +63,7 @@ struct Host {
   std::map<uint64_t,Reply> waiting;
   std::map<std::string,MuonServiceReference> references;
   uint64_t page = 1;
+  std::unique_ptr<MuonSqlitePages> sqlite;
   MuonNativeServiceHost library{{LoadMuonNativeServiceFactory,Post,Log,Delay}};
   MuonQuickJsServiceHost quick{{Post,Delay,Log,
     [this](const std::string& id,uint64_t generation,const std::string& error) {
@@ -55,7 +72,16 @@ struct Host {
   std::unique_ptr<MuonServiceController> controller;
   std::unique_ptr<MuonServiceBroker> broker;
 
-  explicit Host(NSString* resources) {
+  Host(NSString* resources, NSDictionary* databases) {
+    NSURL* support = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
+                                                         inDomains:NSUserDomainMask].firstObject;
+    const auto directory = std::filesystem::path(String(support.path)) / "muon-sqlite";
+    NSMutableDictionary* grants = [NSMutableDictionary dictionary];
+    for (NSString* name in databases) {
+      NSString* mode = databases[name][@"pageAccess"];
+      if (mode) grants[name] = mode;
+    }
+    sqlite = std::make_unique<MuonSqlitePages>(directory, "", Json(grants), Submit);
     NSData* bytes = [NSData dataWithContentsOfFile:[resources stringByAppendingString:@"/muon-services.json"]];
     NSDictionary* registry = bytes ? [NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil] : nil;
     std::vector<MuonServiceDefinition> definitions;
@@ -63,22 +89,30 @@ struct Host {
       NSDictionary* entry = registry[@"services"][name];
       auto identity = String(name);
       definitions.push_back({identity,false,std::nullopt});
-      NSURL* data = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
-      data = [[data URLByAppendingPathComponent:@"muon-services"] URLByAppendingPathComponent:name];
+      NSURL* data = [[support URLByAppendingPathComponent:@"muon-services"] URLByAppendingPathComponent:name];
       if (![NSFileManager.defaultManager createDirectoryAtURL:data withIntermediateDirectories:YES attributes:nil error:nil])
         throw std::runtime_error("Cannot create service data directory");
       std::vector<std::pair<std::string,std::string>> settings;
       for (NSString* key in entry[@"config"]) settings.emplace_back(String(key),String(entry[@"config"][key]));
+      MuonServiceIoSettings io;
+      NSDictionary* permissions = entry[@"io"][@"sqlite"];
+      if (permissions) {
+        io.policy = Json(@{@"sqlite":permissions});
+        io.submit = Submit;
+        ConfigureMuonServiceSqlite(io, directory, "");
+      }
       if ([entry[@"runtime"] isEqual:@"native"]) {
         NSString* file = entry[@"library"];
         NSString* path = [NSString stringWithFormat:@"%@/%@.framework/%@",NSBundle.mainBundle.privateFrameworksPath,file,file];
         native[identity] = {identity,String(path),String(data.path),settings};
+        native[identity].io = std::move(io);
       } else {
         NSString* path = [resources stringByAppendingPathComponent:entry[@"script"]];
         NSData* source = [NSData dataWithContentsOfFile:path];
         if (!source.length) throw std::runtime_error("Missing QuickJS module");
         scripts[identity] = {identity,String(path.lastPathComponent),
             std::string(static_cast<const char*>(source.bytes),source.length),String(data.path),settings};
+        scripts[identity].io = std::move(io);
       }
     }
     MuonServiceBackend backend;
@@ -123,6 +157,7 @@ struct Host {
 
   void Close() {
     const auto owner = std::to_string(page++);
+    sqlite->Release(owner);
     broker->CloseOwner(owner);
     controller->ReleaseOwner(owner);
     for (const auto& entry:waiting) entry.second(nil,@"Service owner closed");
@@ -162,16 +197,28 @@ struct Host {
 @implementation MuonServices {
   std::shared_ptr<Host> _host;
 }
-- (instancetype)initWithResources:(NSString*)resources {
+- (instancetype)initWithResources:(NSString*)resources databases:(NSDictionary*)databases {
   self = [super init];
   if (self) {
-    try { _host = std::make_shared<Host>(resources); }
+    try { _host = std::make_shared<Host>(resources, databases); }
     catch (const std::exception& error) { NSLog(@"Service startup: %s",error.what()); return nil; }
   }
   return self;
 }
 - (void)invoke:(NSString*)method json:(NSString*)json completion:(Reply)reply {
   if (![json isKindOfClass:NSString.class]) {reply(nil,@"Expected service JSON"); return;}
+  if ([method isEqual:@"muon.sqlite.open"]) {
+    // Only the native document lifecycle can supply or advance the owner ID.
+    const auto page = _host->page;
+    NSData* data = [json dataUsingEncoding:NSUTF8StringEncoding];
+    if (!data.length) { reply(nil,@"Invalid SQLite request"); return; }
+    _host->sqlite->Run(std::to_string(page), {static_cast<const char*>(data.bytes),data.length},
+        [host = std::weak_ptr<Host>(_host), page, reply](std::string value) {
+          if (auto current = host.lock(); current && current->page == page) reply(Text(value),nil);
+          else reply(nil,@"Expired document");
+        });
+    return;
+  }
   NSDictionary* request = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
   if (![request isKindOfClass:NSDictionary.class]) {reply(nil,@"Invalid service request");return;}
   try { _host->Invoke(method,request,reply); }

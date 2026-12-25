@@ -4,9 +4,9 @@
 
 画面とmuonサービスの双方から、同じアプリの同じSQLiteファイルを読み書きできるようにします。例えば、サービスがサーバーからメモを取り込んでいる間も、画面では保存済みのメモを読み、編集できます。検索結果は1行ずつ取り出せるので、全件分の配列を作る必要はありません。サービスを登録していないアプリでも画面から使えます。
 
-この計画は `develop` の `3b913588` を基にしています。対象はLinux・WindowsのCEF版とAndroidのWebView版です。macOS・iOSは別ブランチのplan31をマージした後に検討します。
+この計画は `develop` の `3b913588` を基にしています。plan31のマージ後にmacOSとiOSを対象に加えました。対象はLinux、Windows、macOSのCEF版とAndroidのWebView版、iOSのWKWebView版です。今回はGitHub ActionsでmacOSとiOS Simulatorの動作を確認します。実機での確認は `feature/plan31-2` の完了後に行います。
 
-| 呼び出し元 | Linux・Windows | Android | 接続方法 |
+| 呼び出し元 | Linux・Windows | macOS・Android・iOS | 接続方法 |
 | --- | --- | --- | --- |
 | 画面のsimpleモード | 対応 | 対応 | `window.muon.sqlite.open("notes", options)` |
 | 画面のvalidateモード | 対応 | 対応 | `import { open } from "muon:sqlite"` |
@@ -14,7 +14,7 @@
 | Node.jsサービス | 対応 | 対応なし | QuickJSと同じAPI |
 | C/C++サービス | 対応 | 対応 | Service I/OのC ABI v3とC++20のラッパー |
 
-以降のAPI、設定例、既定値は実装案です。既存のコードにはアプリ向けのSQLite APIはありません。Androidの[通知ストア](../../../core/android/runtime/src/main/java/dev/muon/runtime/MuonNotificationStore.java)は引き続き通知機能だけが使います。
+計画当初のコードにはアプリ向けのSQLite APIがありませんでした。Androidの[通知ストア](../../../core/android/runtime/src/main/java/dev/muon/runtime/MuonNotificationStore.java)は引き続き通知機能だけが使います。
 
 ## 2. ファイルの共有とアクセス権
 
@@ -79,9 +79,10 @@
 
 ### 保存先
 
-| 対象 | `notes` の保存先案 |
+| 対象 | `notes` の保存先 |
 | --- | --- |
-| Linux・Windows | `<browser.profile>/muon-sqlite/notes.db` |
+| Linux・Windows・macOS | `<browser.profile>/muon-sqlite/notes.db` |
+| iOS | アプリの `Library/Application Support/muon-sqlite/notes.db` |
 | Android | [`Context.getDatabasePath("muon-sqlite-notes.db")`](https://developer.android.com/reference/android/content/Context#getDatabasePath(java.lang.String)) で取得したアプリ専用のパス |
 
 デスクトップでの基準は[CEFのサービス起動処理](../../../core/cef/src/plugins/builtin/muon_builtin_services.cpp)と[開発時の起動処理](../../../ui/cef/development-services.ts)が使うプロファイルです。Androidでは[サービスごとのファイル保存先](../../../core/android/runtime/src/main/java/dev/muon/runtime/MuonServiceProcess.java)から独立したアプリのデータベース領域を使います。
@@ -326,6 +327,7 @@ LinuxでSQLite 3.55.0のコマンドライン版を2プロセスから起動し�
 | [設定の解決](../../../ui/common/service-io.ts)と[サービス定義](../../../ui/common/service-config.ts) | `sqlite.databases` とサービスごとの許可を照合し、[デスクトップ](../../../ui/cef/services.ts)と[Android](../../../ui/android/services.ts)の配布物、開発起動、常駐起動に同じ設定を渡します。 |
 | [画面の関数許可と仮想モジュール](../../../ui/common/capability.ts) | `muon.sqlite.open` を追加します。[画面の型](../../../ui/muon.d.ts)と[仮想モジュールの型](../../../ui/muon-virtual-modules.d.ts)をそろえ、ハンドル操作の内部関数は公開しません。 |
 | [CEFの内蔵プラグイン](../../../core/cef/src/plugins/builtin)と[AndroidのRPC](../../../core/android/runtime/src/main/cpp/muon_android_rpc_jni.cpp) | ページごとにハンドルを所有させます。[Androidの関数一覧](../../../core/android/function-paths.ts)と[画面側の呼び出し](../../../core/android/renderer/android-api.ts)にも同じAPIを追加します。 |
+| [Apple向けの設定](../../../ui/apple/services.ts)と[iOSのサービスホスト](../../../core/apple/ios/services.mm) | 画面と各サービスの権限は別々です。macOSでは別プロセスで動く画面とサービスが同じプロファイルを使います。iOSでは同一プロセス内で接続を分け、アプリがバックグラウンドに移ると画面の接続を解放します。 |
 | [サービスSDK](../../../sdk/src/service-runtime.ts)と[Service I/O](../../../core/common/src/services/muon_service_io.cpp) | `context.sqlite` と `sqlite.*` の処理を追加します。[QuickJS](../../../core/common/src/services/muon_quickjs_service_host.cpp)、[Node.js](../../../node/src/service-bridge.ts)、[native](../../../core/common/src/services/muon_native_service_host.cpp)から共通の処理を呼びます。 |
 | [C ABI v3](../../../sdk/include/muon_service_io.h)と[C++20](../../../sdk/include/muon_service_io_cpp.h) | 操作名、JSONの引数、バイナリー本体、シグナルを使います。Cではコールバック中に必要なデータをコピーし、C++では `muon::request_service_io` の結果を使います。 |
 
@@ -345,6 +347,7 @@ SQLの実行とロック待ちには既存のcardioによる非同期処理を�
 4. [SDK](../../../sdk/test/service-runtime.test.ts)と[デスクトップのサービス試験](../../../core/cef-test/service-consumer.test.ts)に同じメモの例を追加します。QuickJS、Node.js、C/C++の各サービスが画面と相互に更新を読めること、画面を閉じても常駐サービスが保存できること、停止後に旧世代の接続を使えないことを確認します。Windowsでも開発起動と配布アプリで同じ結果が得られれば完了です。
 5. AndroidのWebViewとサービスホストに組み込みます。[QuickJSサービスの試験](../../../ui/android-test/quickjs-services-e2e.test.ts)と[nativeサービスの試験](../../../core/android-test/package.json)で、別プロセスから同じファイルを扱い、画面の再作成、サービスの停止と再起動、権限拒否を確認します。通知ストアとアプリのDBが互いに影響せず、配布APKでもメモを読み戻せれば完了です。
 6. SDKとアプリのサンプル、[内蔵プラグイン](../muon-built-in-plugin-reference.md)、[設定](../muon-json-reference.md)、[サービス](../services.md)の利用者向け資料を更新します。配布するnpmパッケージからサンプルをビルドし、対象OSで実行します。`npm test` 全体と各環境の統合試験を行い、結果と実測した転送量、メモリ使用量を記録します。
+7. macOSとiOSに組み込み、[試験アプリ](../../../core/apple/sample/sqlite.js)をApple SiliconとIntelのMac、iOS Simulatorで実行します。画面が行を逐次取得している間にQuickJSとCのサービスが同じファイルを更新し、再検索とアプリの再起動で更新内容を読めれば完了です。権限のない接続の拒否とクエリの中断後の再利用も確認します。iPhone向けにはビルドとリンクまで行います。
 
 ### 統合試験で確認する条件
 

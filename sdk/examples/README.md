@@ -4,7 +4,9 @@ English · [العربية](./README_ar.md) · [Español](./README_es.md) · [Fr
 
 Copy this directory outside the muon-ui repository. Run `npm install` in `application`, then `npx muon-plugin doctor --target linux-amd64` to check prerequisites. Before publication, install the SDK and muon-ui tarballs with `npm install -D /path/to/muon-plugin-sdk.tgz /path/to/muon-ui.tgz`.
 
-To share SQLite between the UI and a QuickJS service, run `npm install` and `npm run dev` in `sqlite-application`. Save one note with `Save from page` and another with `Save from service`. Both appear in the same list. Restart the app to see the latest 20 notes. Build a distribution with `npm run build -- --target linux-amd64`, substituting `windows-amd64`, `windows-i686` or `android` for other targets.
+To share SQLite between the UI and a QuickJS service, run `npm install` and `npm run dev` in `sqlite-application`. Save one note with `Save from page` and another with `Save from service`. Both appear in the same list. Restart the app to see the latest 20 notes.
+
+Build a Linux distribution with `npm run build -- --target linux-amd64`. Use `windows-amd64` or `windows-i686` for Windows and `android` for Android. On a Mac, choose `macos-arm64` or `macos-amd64` for the target processor. Run `npm run build -- --target ios` on a Mac to build for the iOS Simulator.
 
 | Directory       | Workflow                                                                                               |
 | --------------- | ------------------------------------------------------------------------------------------------------ |

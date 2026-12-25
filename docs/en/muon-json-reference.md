@@ -140,7 +140,9 @@ Also grant `muon.sqlite.open` in `plugins[].allow` for `simple` mode or the call
 
 Grant each service its own `services.<ID>.io.sqlite` permissions. UI and `io.fs.data` permissions do not grant SQLite access. Use the exact registered name, consisting of 1–64 ASCII letters, digits, underscores or hyphens. Names must be unique ignoring case. Reserved names include `CON`, `NUL`, `PRN`, `AUX`, `COM0` through `COM9` and `LPT0` through `LPT9`.
 
-On Linux and Windows, pages and services share `muon-sqlite/notes.db` within one browser profile. A different profile uses a separate file. Android stores `muon-sqlite-notes.db` in the [app's database directory](https://developer.android.com/reference/android/content/Context#getDatabasePath(java.lang.String)), separately from notification history. Paths, URIs and `:memory:` are unsupported.
+On Linux, Windows and macOS, pages and services share `muon-sqlite/notes.db` within one browser profile. A different profile uses a separate file.
+
+On iOS the file lives at `Library/Application Support/muon-sqlite/notes.db` in the app container. Android stores `muon-sqlite-notes.db` in the [app's database directory](https://developer.android.com/reference/android/content/Context#getDatabasePath(java.lang.String)). Notification history uses a separate file. Paths, URIs and `:memory:` are unsupported.
 
 See [opening a database from the UI](./muon-built-in-plugin-reference.md#muonsqlite-namespace) and [sharing SQLite with a service](./services.md#sharing-sqlite-with-the-ui).
 

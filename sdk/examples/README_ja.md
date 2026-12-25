@@ -6,7 +6,7 @@
 
 画面とQuickJSサービスでSQLiteを共有する例は `sqlite-application` にあります。このディレクトリで `npm install` を実行し、`npm run dev` で起動してください。`Save from page` と `Save from service` でメモを1件ずつ保存すると、同じ一覧に表示されます。再起動すると直近の20件を読み戻せます。
 
-Linuxの配布用ビルドには `npm run build -- --target linux-amd64` を使います。Windowsでは `windows-amd64` または `windows-i686`、Androidでは `android` を指定してください。
+Linuxの配布用ビルドには `npm run build -- --target linux-amd64` を使います。Windowsでは `windows-amd64` または `windows-i686`、Androidでは `android` を指定してください。MacではCPUに合わせて `macos-arm64` または `macos-amd64` を指定します。iOS Simulator向けにはMacで `npm run build -- --target ios` を実行してください。
 
 | ディレクトリ    | 示す使い方                                                                                                              |
 | --------------- | ----------------------------------------------------------------------------------------------------------------------- |

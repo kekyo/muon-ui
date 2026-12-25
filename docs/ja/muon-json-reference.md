@@ -138,7 +138,9 @@ muon Viteプラグインから起動する場合 (`vite dev`) に設定ファイ
 
 サービスの権限は `services.<ID>.io.sqlite` で個別に指定します。画面の権限や `io.fs.data` は引き継ぎません。登録した名前を正確に指定してください。名前には半角英数字、`_`、`-` を1〜64文字使えます。大文字と小文字だけが異なる名前の併用や、`CON`、`NUL`、`PRN`、`AUX`、`COM0`〜`COM9`、`LPT0`〜`LPT9` は使えません。
 
-LinuxとWindowsでは同じプロファイルの画面とサービスが `muon-sqlite/notes.db` を共有します。プロファイルが異なれば同名でも別のファイルです。Androidでは[アプリ専用のデータベース領域](https://developer.android.com/reference/android/content/Context#getDatabasePath(java.lang.String))に `muon-sqlite-notes.db` を保存します。通知の履歴は別のファイルに保存します。任意のパス、URI、`:memory:` は指定できません。
+Linux、Windows、macOSでは同じプロファイルの画面とサービスが `muon-sqlite/notes.db` を共有します。プロファイルが異なれば同名でも別のファイルです。
+
+iOSでの保存先はアプリの `Library/Application Support/muon-sqlite/notes.db` です。Androidでは[アプリ専用のデータベース領域](https://developer.android.com/reference/android/content/Context#getDatabasePath(java.lang.String))に `muon-sqlite-notes.db` を保存します。通知の履歴は別のファイルに保存します。任意のパス、URI、`:memory:` は指定できません。
 
 [画面での開き方](./muon-built-in-plugin-reference.md#muonsqlite名前空間)と[サービスからの操作](./services.md#画面とsqliteを共有する)も参照してください。
 

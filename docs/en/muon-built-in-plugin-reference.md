@@ -141,7 +141,7 @@ Targets are `"app-details"`, `"notifications"`, and `{ type: "notification-chann
 
 ## muon.sqlite namespace
 
-On Linux, Windows and Android, [register a database in muon.json](./muon-json-reference.md#sqlite-key) and grant the page both `pageAccess` and `muon.sqlite.open`. Use `window.muon.sqlite.open()` in `simple` mode. In `validate` mode, import `open` as shown below.
+Pages can open SQLite databases on Linux, Windows, macOS, Android and iOS. [Register a database in muon.json](./muon-json-reference.md#sqlite-key) and grant the page both `pageAccess` and `muon.sqlite.open`. Use `window.muon.sqlite.open()` in `simple` mode. In `validate` mode, import `open` as shown below.
 
 ```ts
 import { open } from "muon:sqlite";

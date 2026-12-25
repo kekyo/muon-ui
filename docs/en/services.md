@@ -1,12 +1,12 @@
 # Background services
 
-Muon services run work that can continue after a window closes. The CEF backend on Linux and Windows supports native, QuickJS, and Node.js implementations. Android supports native and QuickJS implementations.
+Muon services run application tasks independently of the page. Linux and Windows support native, QuickJS and Node.js services. macOS, Android and iOS support native and QuickJS services. On iOS services run in the foreground.
 
 | `runtime` | Implementation and available features | Backends |
 | --- | --- | --- |
-| `native` | C/C++ with the public service SDK | CEF, Android |
-| `quickjs` | JS/TS and explicitly allowed native plugins | CEF, Android |
-| `node` | JS/TS, Node.js builtins, and npm dependencies | CEF |
+| `native` | C/C++ with the public service SDK | CEF, Android, iOS |
+| `quickjs` | JS/TS with optional native plugins on Linux, Windows and Android | CEF, Android, iOS |
+| `node` | JS/TS, Node.js builtins, and npm dependencies | Linux, Windows |
 
 Declare named services in `muon.json`. An application can have several services, and pages acquire them by name before calling methods. Ending a service does not close an open UI.
 
@@ -196,7 +196,9 @@ On Windows and Linux the service keeps running when a session-end query is cance
 
 [Register the database in muon.json](./muon-json-reference.md#sqlite-key) and grant the service access in `services.<ID>.io.sqlite`. The page needs both `pageAccess` and `muon.sqlite.open` to open the same database. `muon.services.acquire` alone grants no database access.
 
-QuickJS and Node.js provide `context.sqlite.open()` with the [same operations as the page](./muon-built-in-plugin-reference.md#muonsqlite-namespace). This fragment of `start(context)` opens a connection and reads the latest note on each call. The UI must have created the `notes` table first.
+On macOS and iOS, both QuickJS and native services can use SQLite. The page host and services run in separate processes on macOS and in the same process on iOS. They use independent connections on both platforms. iOS releases page connections when the app enters the background. Reopen them when the app returns to the foreground.
+
+QuickJS and Node.js provide `context.sqlite.open()` with the [same operations as the page](./muon-built-in-plugin-reference.md#muonsqlite-namespace). Node.js services are available on Linux and Windows. This fragment of `start(context)` opens a connection and reads the latest note on each call. The UI must have created the `notes` table first.
 
 ```ts
 const db = await context.sqlite.open("notes", { readOnly: true });

@@ -1,12 +1,12 @@
 # バックグラウンドサービス
 
-muonのサービスは画面を閉じた後も必要な処理を続けるための実行単位です。Linux・WindowsのCEF版ではnative、QuickJS、Node.jsから実装方式を選べます。Android版ではnativeとQuickJSを利用できます。
+muonのサービスは画面から独立して処理を実行する仕組みです。LinuxとWindowsではnative、QuickJS、Node.jsから実装方式を選べます。macOS、Android、iOSではnativeとQuickJSを利用できます。iOSでサービスが動作するのはアプリがフォアグラウンドにある間です。
 
 | `runtime` | 実装と利用できる機能 | 対応バックエンド |
 | --- | --- | --- |
-| `native` | C/C++と公開サービスSDK | CEF・Android |
-| `quickjs` | JS/TSと、アプリが明示的に許可したnativeプラグイン | CEF・Android |
-| `node` | JS/TS、Node.jsの組み込みAPI、npm依存 | CEF |
+| `native` | C/C++と公開サービスSDK | CEF・Android・iOS |
+| `quickjs` | JS/TS。Linux・Windows・Androidではアプリが明示的に許可したnativeプラグインも利用可能 | CEF・Android・iOS |
+| `node` | JS/TS、Node.jsの組み込みAPI、npm依存 | Linux・Windows |
 
 サービスは`muon.json`に名前を付けて登録します。同じアプリに複数登録でき、画面から名前で取得してメソッドを呼び出します。サービスを起動してから停止するまでを一つの実行世代と呼びます。常駐設定（`autostart`）が有効なサービスは、画面が参照を解放した後も実行を続けます。サービスの終了だけで画面が閉じることはありません。
 
@@ -260,7 +260,9 @@ WindowsとLinuxではセッション終了の照会が取り消されるとサ�
 
 [muon.json](./muon-json-reference.md#sqliteキー)でデータベースを登録し、`services.<ID>.io.sqlite` にそのサービスの権限を指定します。画面が同じデータベースを開くには `pageAccess` と `muon.sqlite.open` の許可が必要です。`muon.services.acquire` の許可だけでは開けません。
 
-QuickJSとNode.jsでは `context.sqlite.open()` で接続し、[画面と同じ操作](./muon-built-in-plugin-reference.md#muonsqlite名前空間)を使えます。次は画面が作成した `notes` テーブルから、呼び出しごとに最新のメモを読む例です。サービスの `start(context)` に記述してください。
+macOSとiOSではQuickJSとネイティブサービスからSQLiteを使えます。macOSでは画面とサービスが別々のプロセスで、iOSでは同じプロセスで動作します。どちらも接続は別です。iOSではアプリがバックグラウンドに移ると画面の接続を解放するため、復帰後にもう一度開いてください。
+
+QuickJSとNode.jsでは `context.sqlite.open()` で接続し、[画面と同じ操作](./muon-built-in-plugin-reference.md#muonsqlite名前空間)を使えます。Node.jsサービスを利用できるのはLinuxとWindowsです。次は画面が作成した `notes` テーブルから、呼び出しごとに最新のメモを読む例です。サービスの `start(context)` に記述してください。
 
 ```ts
 const db = await context.sqlite.open("notes", { readOnly: true });

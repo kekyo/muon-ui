@@ -141,7 +141,7 @@ Insetsは画面の端からの距離で、`top`、`right`、`bottom`、`left`を
 
 ## muon.sqlite名前空間
 
-Linux、Windows、AndroidでアプリのSQLiteデータベースを開けます。[muon.jsonの設定](./muon-json-reference.md#sqliteキー)でデータベースを登録し、画面に `pageAccess` と `muon.sqlite.open` を許可してください。`simple` モードでは `window.muon.sqlite.open()` を使います。`validate` モードでは次のように書きます。
+Linux、Windows、macOS、Android、iOSでアプリのSQLiteデータベースを開けます。[muon.jsonの設定](./muon-json-reference.md#sqliteキー)でデータベースを登録し、画面に `pageAccess` と `muon.sqlite.open` を許可してください。`simple` モードでは `window.muon.sqlite.open()` を使います。`validate` モードでは次のように書きます。
 
 ```ts
 import { open } from "muon:sqlite";

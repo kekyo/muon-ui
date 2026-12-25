@@ -89,13 +89,19 @@ export default defineService({
       echo:(_call,value)=>value,
       echoBytes:(_call,value)=>value,
       note:async call=>{
-        const db=await context.sqlite.open('notes',{signal:call.signal});
-        try{
-          const row=await db.get<{title:string}>('SELECT title FROM notes',[],{signal:call.signal});
-          await db.execute('UPDATE notes SET title=?',['from service'],{signal:call.signal});
-          persist=true;
-          return row!.title;
-        } finally {await db.release();}
+        await using db=await context.sqlite.open('notes',{signal:call.signal});
+        let title:string;
+        {
+          // Leave unread rows on the native cursor before writing on this connection.
+          const sql='WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<1000) SELECT title FROM notes,seq';
+          await using rows=db.query<{title:string}>(sql,[],{signal:call.signal});
+          const row=await rows.next();
+          if(row.done) throw Error('missing page note');
+          title=row.value.title;
+        }
+        await db.execute('UPDATE notes SET title=?',['from service'],{signal:call.signal});
+        persist=true;
+        return title;
       },
       foreground:async(_call,types)=>await context.android.setForegroundServiceTypes(types as ('specialUse'|'microphone')[]),
       info:()=>JSON.stringify({id:context.id,generation:context.generation,label:context.config.label,count})

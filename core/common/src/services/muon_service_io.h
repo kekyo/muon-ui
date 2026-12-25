@@ -24,19 +24,23 @@ using MuonServiceIoDelay = std::function<std::function<void()>(std::chrono::mill
 
 struct MuonServiceIoRequest;
 struct MuonServiceIoReply;
-/** A listener backend belonging to one service generation and its dispatcher. */
-struct MuonServiceServer {
+/** Stateful I/O backend owned by one service generation and its dispatcher. */
+struct MuonServiceIoBackend {
   /** Runs a command and returns its operation-scoped interrupter. */
   std::function<std::function<void()>(MuonServiceIoRequest, std::function<void(MuonServiceIoReply)>)> run;
-  /** Closes every socket and completes after all accepts and connections return. */
+  /** Stops admission and completes after all resources and pending requests drain. */
   std::function<void(std::function<void()>)> close;
 };
+
+/** Local listener implementation of stateful I/O. */
+using MuonServiceServer = MuonServiceIoBackend;
 
 /** Immutable policy and platform adapter shared across a service's generations. */
 struct MuonServiceIoSettings {
   std::string policy = "{}"; /**< Normalized per-service permissions from the application registry. */
   MuonServiceIoSubmit submit{}; /**< Platform asynchronous file executor. */
   std::function<std::shared_ptr<MuonServiceServer>(const std::string&)> server{}; /**< Opens a generation backend only when granted. */
+  std::function<std::shared_ptr<MuonServiceIoBackend>()> sqlite{}; /**< Opens the generation's independent SQLite connection table. */
   MuonServiceHttpTransport http{}; /**< OS HTTP/TLS transport. */
   std::function<MuonServiceIoReply(const std::string&)> set_foreground_types{}; /**< Android generation callback, run on the owner dispatcher. */
 };

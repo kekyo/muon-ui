@@ -1,3 +1,4 @@
+import { createMuonSqlite, type MuonSqliteApi } from './sqlite.ts';
 import { createServiceServer, type ServiceServer } from './service-server.ts';
 import { createServiceHttp, type ServiceHttpClient } from './service-http.ts';
 import { parseServiceInterface } from './service-interface.ts';
@@ -126,6 +127,7 @@ export interface ServiceStartContext<
    * when the job finishes. The grant applies only to this generation.
    */
   readonly retainWork?: () => () => void;
+  /** Named WAL databases owned by this service generation. */ readonly sqlite: MuonSqliteApi;
   /** Local listeners and connections owned by this generation. */ readonly server: ServiceServer;
   /** Outbound HTTP and HTTPS with per-origin permissions. */ readonly http: ServiceHttpClient;
   /** Permission-checked files, private to the service unless explicitly shared. */ readonly fs: ServiceFileSystem;
@@ -286,6 +288,10 @@ const commonErrors = new Set([
   'tls-error',
   'network-error',
   'redirect-limit',
+  'busy',
+  'constraint',
+  'sql-error',
+  'cursor-active',
 ]);
 const diagnostic = (
   error: unknown,
@@ -422,7 +428,11 @@ export const createServiceRuntime = <const Definition extends ServiceInterface>(
       throw failure('permission-denied', 'Service I/O is unavailable');
     if (body.byteLength > 1024 * 1024)
       throw failure('size-limit', 'Service I/O body exceeds 1 MiB');
-    if (operations.size >= 64)
+    if (
+      operations.size >= 64 &&
+      name !== 'sqlite.close' &&
+      name !== 'sqlite.release'
+    )
       throw failure('resource-exhausted', 'Too many service I/O operations');
     const operation = cancellation();
     const drained = deferred<void>();
@@ -498,6 +508,21 @@ export const createServiceRuntime = <const Definition extends ServiceInterface>(
               );
             },
           }),
+          sqlite: createMuonSqlite(
+            async (op, parameters, signal, body) => {
+              const reply = await io(
+                'sqlite.' + op,
+                parameters,
+                body,
+                signal ?? cleanupSignal ?? source.signal
+              );
+              if (op === 'query' || op === 'next')
+                return { ...(reply.metadata as object), body: reply.body };
+              return reply.metadata;
+            },
+            source.signal,
+            () => failure('cancelled', 'SQLite operation cancelled')
+          ),
           server: createServiceServer(io, source.signal),
           http: createServiceHttp(io, source.signal),
           fs: createServiceFiles(io, source.signal),

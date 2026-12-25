@@ -9,6 +9,8 @@ import type { MuonServiceInputObserver } from "./service-inputs.ts";
 
 /** Normalized per-service grants and the contents of explicitly packaged files. */
 export interface MuonServiceIoPolicy {
+  /** Application databases explicitly granted to this service. */
+  readonly sqlite?: Readonly<Record<string, "read" | "read-write">>;
   /** Permission to bind a loopback listener. */ readonly server?: {
     readonly listen: boolean;
   };
@@ -79,15 +81,27 @@ const safeName = (name: string) =>
 
 /** @param input Service I/O declaration. @param directory Service project root.
  * @param observe Development input observer. @param label Configuration key for diagnostics.
+ * @param databases Registered logical names in this application.
  * @returns Validated host grants without source-project paths for bundled assets. */
 export const resolveServiceIo = async (
   input: unknown,
   directory: string,
   observe: MuonServiceInputObserver | undefined,
   label: string,
+  databases: ReadonlySet<string> = new Set(),
 ): Promise<MuonServiceIoPolicy | undefined> => {
   if (input === undefined) return undefined;
-  const io = object(input, label, ["fs", "http", "server"]);
+  const io = object(input, label, ["fs", "http", "server", "sqlite"]);
+  const sqlite: Record<string, "read" | "read-write"> = Object.create(null);
+  if (io.sqlite !== undefined) {
+    for (const [name, mode] of Object.entries(
+      object(io.sqlite, label + ".sqlite", undefined),
+    )) {
+      if (!databases.has(name))
+        throw new Error(label + ".sqlite: unknown database " + name);
+      sqlite[name] = access(mode, label + ".sqlite." + name);
+    }
+  }
   let http: MuonServiceIoPolicy["http"];
   if (io.http !== undefined) {
     const { origins } = object(io.http, label + ".http", ["origins"]);
@@ -111,8 +125,12 @@ export const resolveServiceIo = async (
       throw new Error(label + ".server.listen must be boolean");
     server = { listen: grant.listen };
   }
-  const network = { ...(http ? { http } : {}), ...(server ? { server } : {}) };
-  if (io.fs === undefined) return network;
+  const grants = {
+    ...(io.sqlite !== undefined ? { sqlite } : {}),
+    ...(http ? { http } : {}),
+    ...(server ? { server } : {}),
+  };
+  if (io.fs === undefined) return grants;
   const fs = object(io.fs, label + ".fs", ["data", "assets", "directories"]);
   const directories: Record<
     string,
@@ -170,7 +188,7 @@ export const resolveServiceIo = async (
     assets[name] = bytes.toString("base64");
   }
   return {
-    ...network,
+    ...grants,
     fs: {
       ...(fs.data === undefined ? {} : { data: access(fs.data, label) }),
       ...(fs.assets === undefined ? {} : { assets }),

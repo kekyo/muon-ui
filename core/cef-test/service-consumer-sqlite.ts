@@ -1,0 +1,23 @@
+// muon - Multi-platform GUI application framework that uses CEF as its backend
+// Copyright (c) Kouji Matsui. (@kekyo@mi.kekyo.net)
+// Under MIT.
+
+/** Verify committed bytes in both directions, including the native C callback path. */
+export const exerciseConsumerSqlite = `
+  const db=await window.muon.sqlite.open('notes');
+  try {
+    await db.execute('CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, payload BLOB NOT NULL)');
+    for (const [index,name] of ['native','quick','node'].entries()) {
+      await db.execute('INSERT OR REPLACE INTO notes VALUES(?,?)',[1,new Uint8Array([0,index,255])]);
+      const service=await api.acquire(name+'Sqlite');
+      try {
+        const value=await service.call('get',[]);
+        if(Array.from(value).join(',')!=='0,'+index+',255') throw Error(name+' could not read page note');
+        await service.call('set',[new Uint8Array([index,255,0])]);
+        const row=await db.get('SELECT payload FROM notes WHERE id=?',[1]);
+        if(Array.from(row.payload).join(',')!==index+',255,0') throw Error(name+' did not commit note');
+      } finally { await service.release(); }
+    }
+    return true;
+  } finally {await db.close();}
+`;

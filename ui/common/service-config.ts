@@ -214,7 +214,7 @@ export const resolveMuonServices = async (
   targets: readonly MuonPluginTarget[],
   options?: MuonServiceBuildOptions,
 ): Promise<readonly MuonResolvedService[]> => {
-  resolveSqliteDatabases(options?.sqlite);
+  const databases = resolveSqliteDatabases(options?.sqlite);
   if (input === undefined) return [];
   const services = record(input, "services");
   for (const id of Object.keys(services)) {
@@ -320,6 +320,7 @@ export const resolveMuonServices = async (
       serviceDirectory,
       options?.onInput,
       label + ".io",
+      databases,
     );
     const settings = {
       ...(io ? { io } : {}),

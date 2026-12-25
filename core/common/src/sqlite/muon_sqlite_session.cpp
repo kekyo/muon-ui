@@ -176,3 +176,23 @@ void MuonSqlitePages::Stop(std::function<void()> done) {
   state->stop = std::move(done);
   if (!state->draining) state->stop();
 }
+
+void ConfigureMuonServiceSqlite(MuonServiceIoSettings& settings, std::filesystem::path directory, std::string prefix) {
+  std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)> doc(
+      yyjson_read(settings.policy.data(), settings.policy.size(), 0), yyjson_doc_free);
+  auto value = yyjson_obj_get(yyjson_doc_get_root(doc.get()), "sqlite");
+  if (!yyjson_is_obj(value)) return;
+  std::unique_ptr<char, decltype(&free)> grants(yyjson_val_write(value, 0, nullptr), free);
+  if (!grants) throw std::bad_alloc();
+  settings.sqlite = [directory = std::move(directory), prefix = std::move(prefix),
+                     permissions = std::string(grants.get()), submit = settings.submit] {
+    auto session = std::make_shared<MuonSqliteSession>(
+        std::make_shared<MuonSqliteOwner>(directory, prefix, permissions, true), submit);
+    auto backend = std::make_shared<MuonServiceIoBackend>();
+    backend->run = [session](MuonServiceIoRequest request, std::function<void(MuonServiceIoReply)> complete) {
+      return session->Run(std::move(request), std::move(complete));
+    };
+    backend->close = [session](std::function<void()> complete) { session->Close(std::move(complete)); };
+    return backend;
+  };
+}

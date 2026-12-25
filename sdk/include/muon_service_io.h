@@ -6,6 +6,22 @@
 #include "muon_service_lifecycle_types.h"
 #include <stddef.h>
 
+/** SQLite I/O operation names. Use request_service_io in C++ or io->request in C.
+ * sqlite.open takes {name,options?} and returns {db}. Commands use this generation-local string.
+ * sqlite.query takes {db,sql,params?,first?}. sqlite.next and sqlite.release take {db,cursor}.
+ * Read replies contain {rows,cursor?}. Missing cursor means end of input.
+ * sqlite.execute takes {db,sql,params?}. sqlite.transaction takes {db,statements:[{sql,params?}]}.
+ * Write replies have decimal strings changes and lastInsertRowId, in an array for a transaction.
+ * sqlite.close takes {db}. Integer cells use {integer:"decimal"} and binary cells use
+ * {bytes:[offset,length]} into the request or reply body. Copy borrowed results during completion. */
+#define MUON_SERVICE_SQLITE_OPEN "sqlite.open"
+#define MUON_SERVICE_SQLITE_QUERY "sqlite.query"
+#define MUON_SERVICE_SQLITE_NEXT "sqlite.next"
+#define MUON_SERVICE_SQLITE_RELEASE "sqlite.release"
+#define MUON_SERVICE_SQLITE_EXECUTE "sqlite.execute"
+#define MUON_SERVICE_SQLITE_TRANSACTION "sqlite.transaction"
+#define MUON_SERVICE_SQLITE_CLOSE "sqlite.close"
+
 /** One I/O request. The host copies the strings and bytes before returning. */
 typedef struct muon_service_io_request {
   uint32_t abi_version; /**< MUON_SERVICE_ABI_VERSION. */

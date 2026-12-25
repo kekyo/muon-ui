@@ -14,7 +14,8 @@ struct MuonServiceIoState {
   MuonServiceIoDelay delay;
   size_t active_http = 0;
   std::shared_ptr<MuonServiceServer> server;
-  bool closing_server = false;
+  std::shared_ptr<MuonServiceIoBackend> sqlite;
+  bool closing_server = false, closing_sqlite = false;
   std::set<std::shared_ptr<MuonServiceIoCancellation>> pending;
   bool closed = false;
   std::vector<std::function<void()>> waiters;
@@ -29,7 +30,7 @@ MuonServiceIo::MuonServiceIo(std::string directory, MuonServiceIoSettings settin
 }
 
 static void Drained(const std::shared_ptr<MuonServiceIoState>& state) {
-  if (!state->closed || !state->pending.empty() || state->closing_server) return;
+  if (!state->closed || !state->pending.empty() || state->closing_server || state->closing_sqlite) return;
   auto waiters = std::move(state->waiters);
   for (auto& waiter : waiters) waiter();
 }
@@ -40,7 +41,9 @@ std::function<void()> MuonServiceIo::Run(MuonServiceIoRequest request, std::func
   const bool foreground = request.operation == "android.setForegroundServiceTypes";
   const auto cancel = std::make_shared<MuonServiceIoCancellation>();
   const auto reply = std::make_shared<MuonServiceIoReply>();
-  const bool full = state->pending.size() >= 64 || (http && state->active_http >= 8);
+  const bool sqlite = request.operation.starts_with("sqlite.");
+  const bool cleanup = request.operation == "sqlite.close" || request.operation == "sqlite.release";
+  const bool full = (!cleanup && state->pending.size() >= 64) || (http && state->active_http >= 8);
   if (state->closed || full || (foreground ? !state->settings.set_foreground_types : !state->settings.submit)) {
     reply->code = state->closed ? "cancelled" : full ? "resource-exhausted" : "permission-denied";
     reply->message = "Service I/O admission is closed";
@@ -63,23 +66,26 @@ std::function<void()> MuonServiceIo::Run(MuonServiceIoRequest request, std::func
     });
     return [cancel] { cancel->Cancel(); };
   }
-  if (request.operation.starts_with("server.")) {
-    if (!state->server && state->settings.server) state->server = state->settings.server(state->settings.policy);
-    if (!state->server) {
-      state->post([complete = std::move(complete)] { complete({"null", {}, "permission-denied", "Service listener is not allowed"}); });
+  if (sqlite || request.operation.starts_with("server.")) {
+    auto& backend = sqlite ? state->sqlite : state->server;
+    if (!backend && sqlite && state->settings.sqlite) backend = state->settings.sqlite();
+    if (!backend && !sqlite && state->settings.server) backend = state->settings.server(state->settings.policy);
+    if (!backend) {
+      state->post([complete = std::move(complete)] { complete({"null", {}, "permission-denied", "Service I/O is not allowed"}); });
       return [] {};
     }
     state->pending.insert(cancel);
-    auto finish = [state, cancel, complete = std::move(complete)](MuonServiceIoReply result) {
-      state->post([state, cancel, complete, result = std::move(result)]() mutable {
+    auto finish = [state, cancel, sqlite, complete = std::move(complete)](MuonServiceIoReply result) {
+      state->post([state, cancel, sqlite, complete, result = std::move(result)]() mutable {
         if (!state->pending.erase(cancel)) return;
         cancel->Bind({});
-        if (cancel->cancelled.load()) result = {"null", {}, "cancelled", "Listener operation cancelled"};
+        // A completed SQLite commit wins over a subsequent cancellation.
+        if (!sqlite && cancel->cancelled.load()) result = {"null", {}, "cancelled", "Listener operation cancelled"};
         complete(std::move(result));
         Drained(state);
       });
     };
-    try { cancel->Bind(state->server->run(std::move(request), finish)); }
+    try { cancel->Bind(backend->run(std::move(request), finish)); }
     catch (const std::exception& error) { finish({"null", {}, "io-error", error.what()}); }
     return [cancel] { cancel->Cancel(); };
   }
@@ -128,6 +134,10 @@ std::function<void()> MuonServiceIo::Run(MuonServiceIoRequest request, std::func
 void MuonServiceIo::Close(std::function<void()> drained) {
   state_->closed = true;
   state_->waiters.push_back(std::move(drained));
+  if (state_->sqlite && !state_->closing_sqlite) {
+    state_->closing_sqlite = true;
+    state_->sqlite->close([state = state_] { state->sqlite.reset(); state->closing_sqlite = false; Drained(state); });
+  }
   if (state_->server && !state_->closing_server) {
     state_->closing_server = true;
     state_->server->close([state = state_] { state->server.reset(); state->closing_server = false; Drained(state); });

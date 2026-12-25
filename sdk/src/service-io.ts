@@ -12,9 +12,13 @@ const ioErrorCodes = [
   'network-error',
   'tls-error',
   'redirect-limit',
+  'busy',
+  'constraint',
+  'sql-error',
+  'cursor-active',
 ] as const;
 
-/** A stable error code from the portable file, HTTP or local listener API. */
+/** A stable error code from the portable file, SQLite, HTTP or local listener API. */
 export type ServiceIoErrorCode = (typeof ioErrorCodes)[number];
 
 /** @param error A caught value. @returns Whether it carries a portable I/O error code and diagnostic. */

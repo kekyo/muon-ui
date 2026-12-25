@@ -44,3 +44,8 @@ class MuonSqlitePages final {
   struct State;
   std::shared_ptr<State> state_;
 };
+
+/** Installs a new connection table factory when sqlite permissions are present.
+ * @param settings Generation-independent grants and file pool adapter.
+ * @param directory Absolute application database directory. @param prefix Platform file prefix. */
+void ConfigureMuonServiceSqlite(MuonServiceIoSettings& settings, std::filesystem::path directory, std::string prefix);

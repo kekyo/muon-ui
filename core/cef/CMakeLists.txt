@@ -1370,6 +1370,9 @@ if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_sources(${APP_NAME} PRIVATE src/plugins/builtin/muon_builtin_sqlite.cpp
     "${MUON_COMMON_ROOT}/src/sqlite/muon_sqlite.cpp" "${MUON_COMMON_ROOT}/src/sqlite/muon_sqlite_session.cpp")
   target_link_libraries(${APP_NAME} PRIVATE muon_sqlite)
+  target_sources(muon_service_host PRIVATE "${MUON_COMMON_ROOT}/src/sqlite/muon_sqlite.cpp"
+    "${MUON_COMMON_ROOT}/src/sqlite/muon_sqlite_session.cpp")
+  target_link_libraries(muon_service_host PRIVATE muon_sqlite)
   add_dependencies(${APP_NAME} muon_notification_renderer)
   target_include_directories(${APP_NAME} PRIVATE "${MUON_NOTIFICATION_RENDERER_DIR}")
 endif()

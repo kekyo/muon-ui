@@ -34,6 +34,7 @@ import {
 } from "./plugin-e2e/windows-agent.ts";
 import { discoverWindowsTestNetwork } from "./plugin-e2e/windows-network.ts";
 import { exerciseConsumerNetwork } from "./service-consumer-network.ts";
+import { exerciseConsumerSqlite } from "./service-consumer-sqlite.ts";
 import { runServiceConsumerDevelopment } from "./service-consumer-development.ts";
 
 const target = process.env.MUON_SERVICE_CONSUMER_TARGET ?? "linux-amd64";
@@ -272,6 +273,7 @@ const runWindowsConsumer = async (
     expect(first.text).toBe("日本\0🙂");
     expect(first.next).toBe(42);
     expect(first.base64).toBe("/wA=");
+    expect(await evaluate(exerciseConsumerSqlite)).toBe(true);
     expect(await evaluate(exerciseConsumerNetwork(servicePorts))).toBe(true);
     expect(await evaluate(savedServiceValues([5, 128, 1]))).toEqual(
       Array(3).fill([0, 255]),
@@ -592,7 +594,7 @@ it.skipIf(
       "--language",
       "c",
     ]);
-    for (const name of ["state", "http", "server"]) {
+    for (const name of ["state", "http", "server", "sqlite"]) {
       await run(process.execPath, [
         sdkCli,
         "init",
@@ -609,7 +611,14 @@ it.skipIf(
         join(app, "producer", name, "service.c"),
       );
     }
-    for (const name of ["echo", "counter", "state", "http", "server"]) {
+    for (const name of [
+      "echo",
+      "counter",
+      "state",
+      "http",
+      "server",
+      "sqlite",
+    ]) {
       await run(process.execPath, [
         sdkCli,
         "build",
@@ -621,7 +630,7 @@ it.skipIf(
       ]);
     }
     await rm(join(app, "producer"), { recursive: true });
-    for (const name of ["echo", "counter", "state", "http", "server"])
+    for (const name of ["echo", "counter", "state", "http", "server", "sqlite"])
       await rm(join(app, "artifacts", name, ".build"), {
         recursive: true,
         force: true,
@@ -658,7 +667,7 @@ it.skipIf(
     for (const directory of [app, quickjs, join(app, "worker")])
       await writeFile(join(directory, "initial.bin"), new Uint8Array([0, 255]));
     for (const directory of [quickjs, join(app, "worker")])
-      for (const name of ["state", "http", "server"])
+      for (const name of ["state", "http", "server", "sqlite"])
         await copyFile(
           join(sdk, "examples/services", name + ".ts"),
           join(directory, name + ".ts"),
@@ -667,7 +676,7 @@ it.skipIf(
     const compiler = JSON.parse(
       await readFile(join(quickjs, "tsconfig.json"), "utf8"),
     );
-    compiler.include.push("http.ts", "state.ts", "server.ts");
+    compiler.include.push("http.ts", "state.ts", "server.ts", "sqlite.ts");
     await writeFile(join(quickjs, "tsconfig.json"), JSON.stringify(compiler));
     await run("npm", [
       "run",
@@ -806,6 +815,7 @@ export default defineService({
       for (const [suffix, example] of [
         ["Http", "http"],
         ["Listener", "server"],
+        ["Sqlite", "sqlite"],
       ] as const) {
         const source =
           name === "native"
@@ -823,9 +833,11 @@ export default defineService({
           ...source,
           config: { port: String(port), bearerToken: "local-service" },
           io:
-            suffix === "Http"
-              ? { http: { origins: ["http://127.0.0.1:" + port] } }
-              : { server: { listen: true } },
+            suffix === "Sqlite"
+              ? { sqlite: { notes: "read-write" } }
+              : suffix === "Http"
+                ? { http: { origins: ["http://127.0.0.1:" + port] } }
+                : { server: { listen: true } },
         };
       }
     }
@@ -839,6 +851,7 @@ export default defineService({
     await writeFile(
       join(app, "muon.json"),
       JSON.stringify({
+        sqlite: { databases: { notes: { pageAccess: "read-write" } } },
         services: {
           ...networkServices,
           nativeState: {
@@ -902,6 +915,7 @@ export default defineService({
               name: "internal",
               allow: [
                 "muon.services.*",
+                "muon.sqlite.open",
                 "muon.browser.close",
                 "muon.browser.shutdown",
                 "muon.environments.getAutostart",
@@ -1113,6 +1127,7 @@ export default defineService({
       expect(first.text).toBe("日本\0🙂");
       expect(first.next).toBe(42);
       expect(first.base64).toBe("/wA=");
+      expect(await evaluate(exerciseConsumerSqlite)).toBe(true);
       expect(await evaluate(exerciseConsumerNetwork(servicePorts))).toBe(true);
       expect(await evaluate(savedServiceValues([5, 128, 1]))).toEqual(
         Array(3).fill([0, 255]),

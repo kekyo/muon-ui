@@ -3,6 +3,7 @@
  * Under MIT.
  */
 #include "sqlite/muon_sqlite.h"
+#include "sqlite/muon_sqlite_session.h"
 #include <cassert>
 #include <future>
 #include <sys/wait.h>
@@ -166,11 +167,69 @@ static void concurrency(const std::filesystem::path& path) {
   run(owner,"execute",waiting + update);
   assert(run(owner,"query",select) == R"({"rows":[{"s":"parent"}]})");
 }
+static void generations(const std::filesystem::path& path) {
+  // Drain the simulated platform executor explicitly so admission, cancellation
+  // and shutdown boundaries do not depend on elapsed time.
+  std::deque<std::function<void()>> pending;
+  auto drain = [&] {
+    while (!pending.empty()) {
+      auto work = std::move(pending.front());
+      pending.pop_front();
+      work();
+    }
+  };
+  MuonServiceIoSettings settings;
+  settings.policy = R"({"sqlite":{"notes":"read-write"}})";
+  settings.submit = [&](std::function<void()> work, std::function<void(std::string)> done) {
+    pending.push_back([work = std::move(work), done = std::move(done)] { work(); done(""); });
+  };
+  ConfigureMuonServiceSqlite(settings, path, "");
+  auto first = settings.sqlite();
+  auto second = settings.sqlite();
+  std::string db;
+  first->run({"sqlite.open", R"({"name":"notes"})", {}}, [&](auto reply) {
+    assert(reply.code.empty());
+    db = reply.metadata.substr(0,reply.metadata.size()-1);
+  });
+  drain();
+  assert(!db.empty());
+  int completions = 0;
+  auto select = db + R"(,"sql":"SELECT ? AS payload","params":[{"bytes":[0,3]}],"first":true})";
+  first->run({"sqlite.query", select, {0,1,255}}, [&](auto reply) {
+    assert(reply.code.empty() && reply.body == std::vector<uint8_t>({0,1,255}));
+    assert(reply.metadata == R"({"rows":[{"payload":{"bytes":[0,3]}}]})");
+    ++completions;
+  });
+  auto cancel = first->run({"sqlite.execute", db + R"(,"sql":"DELETE FROM t"})", {}}, [&](auto reply) {
+    assert(reply.code == "cancelled");
+    ++completions;
+  });
+  cancel();
+  assert(completions == 1);
+  drain();
+  assert(completions == 2);
+  first->close([&] { ++completions; });
+  second->run({"sqlite.query",select,{}},[&](auto reply) {
+    assert(reply.code == "not-found");
+    ++completions;
+  });
+  drain();
+  assert(completions == 4);
+  first->run({"sqlite.open",R"({"name":"notes"})",{}},[&](auto reply) {
+    assert(reply.code == "cancelled");
+    ++completions;
+  });
+  second->close([&] { ++completions; });
+  drain();
+  assert(completions == 6);
+}
+
 int main() {
   const auto path = std::filesystem::temp_directory_path() / ("muon-sqlite-" + std::to_string(getpid()));
   basic(path);
   streams(path);
   concurrency(path);
+  generations(path);
   std::filesystem::remove_all(path);
   std::cout << "SQLite driver passed\n";
 }

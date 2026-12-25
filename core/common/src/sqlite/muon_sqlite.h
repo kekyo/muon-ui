@@ -35,8 +35,8 @@ class MuonSqliteSignal final {
 class MuonSqliteOwner final {
  public:
   /** @param directory Private absolute database directory. @param prefix Platform filename prefix.
-   * @param grants JSON map of logical names to host-validated access modes. */
-  MuonSqliteOwner(std::filesystem::path directory, std::string prefix, const std::string& grants);
+   * @param grants JSON map of logical names to host-validated access modes. @param binary Use the service binary body for blobs. */
+  MuonSqliteOwner(std::filesystem::path directory, std::string prefix, const std::string& grants, bool binary = false);
   /** Runs on the platform I/O executor.
    * @param request Owned sqlite.* command. @param signal Operation cancellation.
    * @return Reply containing only public values and redacted diagnostics. */
@@ -44,6 +44,7 @@ class MuonSqliteOwner final {
  private:
   std::filesystem::path directory_;
   std::string prefix_;
+  bool binary_;
   std::map<std::string, bool> grants_;
   std::mutex mutex_;
   std::map<std::string, std::shared_ptr<MuonSqliteConnection>> handles_;

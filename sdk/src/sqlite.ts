@@ -83,15 +83,22 @@ type Signal = ServiceCancellationSignal;
 type Transport = (
   operation: string,
   parameters: Record<string, unknown>,
-  signal: Signal | undefined
+  signal: Signal | undefined,
+  body: Uint8Array
 ) => Promise<unknown>;
 type Result = { changes: string; lastInsertRowId: string };
 type Batch = {
   rows: Record<
     string,
-    null | string | number | { integer: string } | { blob: string }
+    | null
+    | string
+    | number
+    | { integer: string }
+    | { blob: string }
+    | { bytes: [number, number] }
   >[];
   cursor?: string;
+  body?: Uint8Array;
 };
 const error = (code: string) =>
   Object.assign(new Error('SQLite: ' + code), { code });
@@ -110,12 +117,7 @@ const encode = (value: MuonSqliteValue) => {
     (!Number.isInteger(value) || Number.isSafeInteger(value))
   )
     return value;
-  if (value instanceof Uint8Array) {
-    if (value.length > 524288) throw error('size-limit');
-    let blob = '';
-    for (const byte of value) blob += byte.toString(16).padStart(2, '0');
-    return { blob };
-  }
+  if (value instanceof Uint8Array) return value;
   return invalid();
 };
 const statement = (sql: string, params: readonly MuonSqliteValue[] = []) => {
@@ -126,11 +128,19 @@ const result = (r: Result): MuonSqliteExecuteResult => ({
   changes: BigInt(r.changes),
   lastInsertRowId: BigInt(r.lastInsertRowId),
 });
-const row = <T>(values: Batch['rows'][number]): T =>
+const row = <T>(
+  values: Batch['rows'][number],
+  body: Uint8Array | undefined
+): T =>
   Object.fromEntries(
     Object.entries(values).map(([key, value]) => {
       if (value === null || typeof value !== 'object') return [key, value];
       if ('integer' in value) return [key, BigInt(value.integer)];
+      if ('bytes' in value) {
+        const [start, size] = value.bytes;
+        if (!body || start + size > body.length) return invalid();
+        return [key, body.slice(start, start + size)];
+      }
       const bytes = new Uint8Array(value.blob.length / 2);
       for (let i = 0; i < bytes.length; i++)
         bytes[i] = parseInt(value.blob.slice(i * 2, i * 2 + 2), 16);
@@ -140,10 +150,48 @@ const row = <T>(values: Batch['rows'][number]): T =>
 
 /** @internal Shared page and service implementation. Native completions decide the outcome of committing writes. */
 export const createMuonSqlite = (
-  send: Transport,
+  transport: Transport,
   defaultSignal: Signal | undefined,
   aborted: (signal: Signal) => unknown
 ): MuonSqliteApi => {
+  const send = async (
+    operation: string,
+    parameters: Record<string, unknown>,
+    signal: Signal | undefined
+  ) => {
+    let total = 0;
+    const chunks: Uint8Array[] = [];
+    const pack = (item: ReturnType<typeof statement>) => {
+      return {
+        ...item,
+        params: item.params.map((value) => {
+          if (!(value instanceof Uint8Array)) return value;
+          const offset = total;
+          total += value.byteLength;
+          if (total > 1024 * 1024) throw error('size-limit');
+          if (defaultSignal) {
+            chunks.push(value);
+            return { bytes: [offset, value.byteLength] };
+          }
+          if (total > 524288) throw error('size-limit');
+          let blob = '';
+          for (const byte of value) blob += byte.toString(16).padStart(2, '0');
+          return { blob };
+        }),
+      };
+    };
+    if (parameters.params)
+      parameters = pack(parameters as ReturnType<typeof statement>);
+    if (Array.isArray(parameters.statements))
+      parameters.statements = parameters.statements.map(pack);
+    const body = new Uint8Array(defaultSignal ? total : 0);
+    let offset = 0;
+    for (const chunk of chunks) {
+      body.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return await transport(operation, parameters, signal, body);
+  };
   const check = (signal: Signal | undefined) => {
     if (signal?.aborted) throw aborted(signal);
   };
@@ -223,7 +271,7 @@ export const createMuonSqlite = (
             verify(s);
             for (const values of batch.rows) {
               verify(s);
-              yield row<T>(values);
+              yield row<T>(values, batch.body);
             }
             verify(s);
             if (!batch.cursor) break;

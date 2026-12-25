@@ -25,3 +25,21 @@ it.each([
     ).rejects.toThrow(/sqlite/);
   },
 );
+
+it("admits only registered exact service database names independently of pageAccess", async () => {
+  const { resolveServiceIo } = await import("../common/service-io.ts");
+  const names = new Set(["notes", "private"]);
+  const io = { sqlite: { notes: "read", private: "read-write" } };
+  expect(await resolveServiceIo(io, ".", undefined, "sync.io", names)).toEqual(
+    io,
+  );
+  await expect(
+    resolveServiceIo(
+      { sqlite: { other: "read" } },
+      ".",
+      undefined,
+      "sync.io",
+      names,
+    ),
+  ).rejects.toThrow(/sqlite/);
+});

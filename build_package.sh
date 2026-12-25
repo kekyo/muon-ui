@@ -461,6 +461,7 @@ build_dist() {
   bash core/cef/build_llhttp.sh
   bash core/cef/build_wslay.sh
   bash core/cef/build_miniz.sh
+  node core/common/prepare-sqlite-source.mjs
 
   npm run build:linux-dependencies --workspace muon-ui
 

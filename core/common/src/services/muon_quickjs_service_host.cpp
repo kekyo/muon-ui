@@ -460,7 +460,8 @@ static JSValue RequestIo(JSContext* context, JSValueConst, int count, JSValueCon
     if (!bytes && JS_HasException(context)) return JS_EXCEPTION;
     if (size > 1024 * 1024) return BridgeError(context, "size-limit", "Service I/O payload exceeds 1 MiB");
     if (size) request.body.assign(bytes, bytes + size);
-    if (entry->operations.contains(id) || entry->operations.size() >= 64)
+    const bool cleanup = request.operation == "sqlite.release" || request.operation == "sqlite.close";
+    if (entry->operations.contains(id) || (entry->operations.size() >= 64 && !cleanup))
       return BridgeError(context, "resource-exhausted", "Service I/O capacity exceeded");
     JSValue functions[2];
     const auto promise = JS_NewPromiseCapability(context, functions);

@@ -8,6 +8,7 @@
 #include "muon_service_policy.h"
 #include "muon_runtime_lease.h"
 #include "muon_service_io_desktop.h"
+#include "sqlite/muon_sqlite_session.h"
 #include "muon_service_session_monitor.h"
 #include "muon_service_startup.h"
 #include "muon_service_plugins.h"
@@ -243,6 +244,9 @@ class ServiceProcess final {
         definitions.push_back({id, yyjson_get_bool(autostart), preference});
         if (yyjson_arr_size(yyjson_obj_get(value, "plugins"))) plugin_services_.insert(id);
         spec.io = CreateDesktopMuonServiceIo(yyjson_obj_get(value, "io"));
+#if !defined(MUON_SERVICE_MACOS)
+        ConfigureMuonServiceSqlite(spec.io, std::filesystem::path(data_root_).parent_path() / "muon-sqlite", "");
+#endif
 #if !defined(MUON_SERVICE_MACOS)
         const auto resolve_node_path = [&](const char* name) { return (std::filesystem::path(config).parent_path() / StringValue(yyjson_obj_get(value, name))).lexically_normal().string(); };
         if (runtime == "node") nodes_.emplace(id, MuonNodeServiceSpec{

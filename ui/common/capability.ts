@@ -518,6 +518,7 @@ const createFunctionPathCatalog = (
             "muon.fs.writeTextFile",
             "muon.environments.getRuntimeInfo",
             "muon.services.acquire",
+            "muon.sqlite.open",
           ]
         : defaultMuonCapabilityFunctionPaths),
     ...(functionPaths ?? []),

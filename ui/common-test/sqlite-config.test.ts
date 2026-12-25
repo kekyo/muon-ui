@@ -5,6 +5,18 @@
 
 import { expect, it } from "vitest";
 import { resolveMuonServices } from "../common/service-config.ts";
+import { createMuonCapabilityModuleResolver } from "../common/capability.ts";
+
+it("authorizes only the SQLite capability requested by an iOS import", () => {
+  const resolver = createMuonCapabilityModuleResolver("/app", {
+    backend: "ios",
+    imports: [{ sources: ["src/**"], allow: ["muon.sqlite.open"] }],
+  });
+  expect(resolver.resolveId("muon:sqlite", "/app/src/main.ts")).toBeDefined();
+  expect(resolver.getRuntimePluginConfig().capabilities[0]!.allow).toEqual([
+    "muon.sqlite.open",
+  ]);
+});
 
 it.each([
   { databases: { "file:external": {} } },

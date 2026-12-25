@@ -63,6 +63,16 @@ test("exposes only the selected plugin calls and rejects messages from disposed 
               calls.push(message);
               if (message.functionPath === "muon.environments.getRuntimeInfo")
                 throw Error("Muon access denied");
+              if (message.functionPath === "muon.sqlite.open") {
+                const { operation, parameters } = JSON.parse(
+                  message.arguments[0],
+                );
+                if (operation === "open" && parameters.name === "notes")
+                  return '{"value":{"db":"7"}}';
+                if (operation === "close" && parameters.db === "7")
+                  return '{"value":null}';
+                throw Error("Unexpected SQLite operation");
+              }
               return message.arguments[0];
             },
           },
@@ -78,6 +88,13 @@ test("exposes only the selected plugin calls and rejects messages from disposed 
     );
     assert.equal(calls[0].capabilityId, "probe");
     if (simple) {
+      const db = await context.muon.sqlite.open("notes");
+      await db.release();
+      await db.release();
+      assert.equal(
+        calls.filter((call) => call.functionPath === "muon.sqlite.open").length,
+        2,
+      );
       assert.equal(await context.muon.echo.echo(42), 42);
       assert.equal(context.muon.echo.unknown, undefined);
       await assert.rejects(

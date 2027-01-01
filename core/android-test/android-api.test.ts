@@ -39,6 +39,8 @@ const expectedFunctionPaths = [
   'muon.fs.unlink',
   'muon.fs.rmdir',
   'muon.fs.rename',
+  'muon.fs.getCapabilities',
+  'muon.fs.getSpace',
   'muon.fs.copyFile',
   'muon.fs.appendFile',
   'muon.fs.appendTextFile',
@@ -232,6 +234,11 @@ describe('muon Android API metadata', () => {
     expect(stats.isFile()).toBe(true);
     expect(stats.isDirectory()).toBe(false);
     expect(stats.isSymbolicLink()).toBe(false);
+    call.mockResolvedValueOnce('{"total":"9007199254740993","available":"0"}');
+    expect(await api.fs.getSpace('/data')).toEqual({
+      total: 9007199254740993n,
+      available: 0n,
+    });
   });
 
   it('rejects Android-inapplicable symbolic link types before RPC', async () => {

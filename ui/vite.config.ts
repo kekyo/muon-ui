@@ -4,6 +4,7 @@
 // https://github.com/kekyo/muon-ui
 
 import { fileURLToPath } from "node:url";
+import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
 import prettierMax from "prettier-max";
@@ -51,6 +52,12 @@ export default defineConfig(async ({ mode }): Promise<UserConfig> => {
 
   return {
     define: {
+      __MUON_FS_SETUP_SOURCE__: JSON.stringify(
+        await readFile(
+          new URL("../core/cef/renderer/fs-setup.js", import.meta.url),
+          "utf8",
+        ),
+      ),
       __MUON_PERMISSION_RENDERER_SOURCE__: JSON.stringify(
         await buildMuonRendererSource({
           target: "es2022",

@@ -12,6 +12,7 @@ declare const __MUON_NOTIFICATION_RENDERER_SOURCE__: string;
 declare const __MUON_SERVER_RENDERER_SOURCE__: string;
 declare const __MUON_PERMISSION_RENDERER_SOURCE__: string;
 declare const __MUON_SERVICE_RENDERER_SOURCE__: string;
+declare const __MUON_FS_SETUP_SOURCE__: string;
 
 /**
  * Import-side capability rule for muon plugin virtual modules.
@@ -273,6 +274,8 @@ const defaultMuonCapabilityFunctionPaths = [
   "muon.fs.rmdir",
   "muon.fs.rename",
   "muon.fs.copyFile",
+  "muon.fs.getSpace",
+  "muon.fs.getCapabilities",
   "muon.fs.appendFile",
   "muon.fs.appendTextFile",
   "muon.fs.truncate",
@@ -1388,6 +1391,26 @@ const createModuleSource = (rule: ResolvedRule): string => {
     );
   }
 
+  // Reuse the native namespace setup so validated imports have exactly the
+  // same option normalization, abort leases and result types as simple mode.
+  if (rule.backend === "cef" && rule.namespace === "muon.fs") {
+    const methods = exportedFunctions.map(([name, path]) => {
+      const native = name === "watch" ? "__watchRpc" : "__" + name;
+      return `${native}: (...args) => call(${JSON.stringify(rule.id)}, ${JSON.stringify(path)}, args)`;
+    });
+    return [
+      "const call = globalThis.__muon_plugin_call;",
+      "const fs = {" + methods.join(",\n") + "};",
+      "((namespace, isAllowed) => {",
+      __MUON_FS_SETUP_SOURCE__,
+      "})(fs, name => " +
+        JSON.stringify(exportedFunctions.map(([name]) => name)) +
+        ".includes(name));",
+      ...exportedFunctions.map(
+        ([name]) => `export const ${name} = fs.${name};`,
+      ),
+    ].join("\n");
+  }
   const usesBrowserContextMenuHelpers = exportedFunctions.some(
     ([exportName]) =>
       rule.namespace === "muon.browser" &&

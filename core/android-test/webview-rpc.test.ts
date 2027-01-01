@@ -14,6 +14,34 @@ import {
 } from '../android/renderer/webview-rpc.js';
 
 describe('muon WebView RPC client', () => {
+  it('delivers exact byte counts only while a copy is pending', async () => {
+    let receive: MuonWebViewRpcTransport['send'] | undefined;
+    const client = createMuonWebViewRpcClient({
+      send: () => {},
+      setMessageHandler: (handler) => {
+        receive = handler;
+      },
+    });
+    const progress: unknown[] = [];
+    const done = client.call('fs', 'muon.fs.copyFile', [], {
+      onProgress: (p) => progress.push(p),
+    });
+    const update = JSON.stringify({
+      version: 1,
+      type: 'progress',
+      callId: 1,
+      transferred: '9007199254740993',
+      total: null,
+    });
+    receive?.(update);
+    receive?.(
+      JSON.stringify({ version: 1, type: 'result', callId: 1, success: true })
+    );
+    await done;
+    receive?.(update);
+    expect(progress).toEqual([{ transferred: 9007199254740993n, total: null }]);
+    client.dispose();
+  });
   it('matches successful and failed native results to their promises', async () => {
     const sent: Array<string | ArrayBuffer> = [];
     const receiver: {

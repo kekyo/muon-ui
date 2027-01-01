@@ -639,7 +639,9 @@ Windowsでは、通常表記の長いパスを読み書き、列挙、コピー�
 | `unlink(path, options?)`                         | `path: string`, `options?: { signal?: AbortSignal }`                                                                 | `Promise<void>`           | ファイルまたはシンボリックリンクを削除します。ディレクトリの場合はrejectします。                                                                           |
 | `rmdir(path, options?)`                          | `path: string`, `options?: { signal?: AbortSignal }`                                                                 | `Promise<void>`           | 空ディレクトリを削除します。                                                                                                                               |
 | `rename(oldPath, newPath, options?)`             | `oldPath: string`, `newPath: string`, `options?: { signal?: AbortSignal }`                                           | `Promise<void>`           | パスをリネームまたは移動します。                                                                                                                           |
-| `copyFile(source, destination, options?)`        | `source: string`, `destination: string`, `options?: { overwrite?: boolean, signal?: AbortSignal }`                   | `Promise<void>`           | 通常ファイルをコピーします。`overwrite` 省略時は `true` です。                                                                                             |
+| `getCapabilities()` | なし | `Promise<MuonFsCapabilities>` | 空き容量の取得、コピーの進捗通知、途中での中断に対応するかを返します。 |
+| `getSpace(directory, options?)` | `directory: string`, `options?: MuonFsOperationOptions` | `Promise<MuonFsSpace>` | 指定したディレクトリがあるボリュームの総容量と空き容量を返します。 |
+| `copyFile(source, destination, options?)` | `source: string`, `destination: string`, `options?: MuonFsCopyFileOptions` | `Promise<void>` | 通常ファイルをコピーします。`overwrite` の既定値は `true` です。 |
 | `appendFile(path, data, options?)`               | `path: string`, `data: BufferSource`, `options?: { signal?: AbortSignal }`                                           | `Promise<void>`           | バイナリデータをファイル末尾へ追加します。ファイルが存在しない場合は作成します。                                                                           |
 | `appendTextFile(path, data, encoding, options?)` | `path: string`, `data: string`, `encoding: "utf8" \| "utf-8"`, `options?: { signal?: AbortSignal }`                  | `Promise<void>`           | UTF-8テキストをファイル末尾へ追加します。ファイルが存在しない場合は作成します。                                                                            |
 | `truncate(path, length?, options?)`              | `path: string`, `length?: number`, `options?: { signal?: AbortSignal }`                                              | `Promise<void>`           | ファイルを指定バイト長へ切り詰め、または拡張します。`length` は非負のsafe integerです。省略時は `0` です。                                                 |
@@ -649,6 +651,24 @@ Windowsでは、通常表記の長いパスを読み書き、列挙、コピー�
 | `symlink(target, path, type?, options?)`         | `target: string`, `path: string`, `type?: "file" \| "dir" \| "junction"`, `options?: { signal?: AbortSignal }`       | `Promise<void>`           | シンボリックリンクを作成します。`type` 省略時は `"file"` です。`"dir"` と `"junction"` はディレクトリリンクを作成します。                                  |
 | `symlink(target, path, options)`                 | `target: string`, `path: string`, `options: { signal?: AbortSignal }`                                                | `Promise<void>`           | `options` を第3引数に渡し、ファイルリンクを作成します。                                                                                                    |
 | `watch(path, listener, options?)`                | `path: string`, `listener: (event: MuonFsWatchEvent) => void \| Promise<void>`, `options?: { signal?: AbortSignal }` | `Promise<MuonFsWatcher>`  | 指定したパスと、ディレクトリならその直下の項目を監視し、watcherを返します。                                                              |
+
+Linux、Windows、Androidでは空き容量の取得、進捗通知、コピーの中断に対応しています。`getCapabilities()` の戻り値にはそれぞれ `space`、`copyProgress`、`copyCancellation` があり、対応する機能の `state` は `"supported"` です。
+
+`getSpace()` は総容量 `total` と利用可能な容量 `available` をバイト単位の `bigint` で返します。取得できなかった値は `null` です。空きがない場合は `available` が `0n` になります。コピー中に空き容量が変わることもあるため、書き込みエラーも処理してください。
+
+`copyFile()` の `onProgress({ transferred, total })` はコピー済みのバイト数と総バイト数を `bigint` で受け取ります。総量が不明なときは `total` が `null` になります。途中の通知はまとめて届くことがあります。保存先の置き換えが失敗することもあるので、完了は `await` で確認してください。
+
+```ts
+const controller = new AbortController()
+cancelButton.onclick = () => controller.abort()
+await muon.fs.copyFile(source, destination, {
+  overwrite: false,
+  signal: controller.signal,
+  onProgress: ({ transferred, total }) => showProgress(transferred, total),
+})
+```
+
+ローカルファイルを上書きするときはコピーが終わってから保存先を置き換えます。中断や失敗で置き換えに至らなかった場合は元のファイルが残ります。GVfsなどを経由するリモートの保存先では、途中まで書き込まれた内容が残ることがあります。
 
 - `readFile()` は、ネイティブ層で1回の操作ごとに読み取り上限を強制します。既定値は64 MiB (`67108864` byte) です。
   明示した `length` が上限を超える場合は、ファイルへのアクセス前に `Promise` をrejectします。

@@ -30,6 +30,8 @@ export interface MuonWebViewRpcTransport {
 
 /** Options controlling one WebView RPC call. */
 export interface MuonWebViewRpcCallOptions {
+  /** Observe byte counts until the native operation ends. */
+  readonly onProgress?: (progress: { transferred: bigint; total: bigint | null }) => void;
   /** Cancels the native RPC call when aborted. */
   readonly signal?: AbortSignal;
 }
@@ -94,6 +96,7 @@ export interface MuonWebViewJavaScriptBridge {
 }
 
 interface PendingCall {
+  readonly onProgress: MuonWebViewRpcCallOptions['onProgress'];
   readonly resolve: (value: unknown) => void;
   readonly reject: (reason: unknown) => void;
   readonly signal: AbortSignal | undefined;
@@ -906,6 +909,7 @@ export const createMuonWebViewRpcClient = (
 
     return new Promise<unknown>((resolve, reject) => {
       const pending: PendingCall = {
+        onProgress: options?.onProgress,
         resolve,
         reject,
         signal: options?.signal,
@@ -1177,6 +1181,21 @@ export const createMuonWebViewRpcClient = (
       return;
     }
 
+    if (parsed.type === 'progress') {
+      if (typeof parsed.callId === 'number' &&
+          typeof parsed.transferred === 'string' && /^\d+$/.test(parsed.transferred) &&
+          (parsed.total === null || (typeof parsed.total === 'string' && /^\d+$/.test(parsed.total)))) {
+        try {
+          pendingCalls.get(parsed.callId)?.onProgress?.({
+            transferred: BigInt(parsed.transferred),
+            total: parsed.total === null ? null : BigInt(parsed.total),
+          });
+        } catch {
+          // An observer cannot change the native operation's completion.
+        }
+      }
+      return;
+    }
     if (parsed.type === 'renderer-function-call') {
       handleRendererFunctionCall(parsed);
       return;

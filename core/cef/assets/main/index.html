@@ -489,6 +489,9 @@
             <button data-fs-action="mkdir" type="button">Mkdir</button>
             <button data-fs-action="rename" type="button">Rename</button>
             <button data-fs-action="copyFile" type="button">Copy file</button>
+            <button id="fs-cancel-copy" class="secondary" type="button" disabled>Cancel copy</button>
+            <button data-fs-action="getSpace" type="button">Directory space</button>
+            <output id="fs-copy-progress" aria-live="polite"></output>
             <button data-fs-action="appendFile" type="button">
               Append file
             </button>
@@ -1267,6 +1270,7 @@
           rename: "Rename: window.muon.fs.rename(path, targetPath, options)",
           copyFile:
             "CopyFile: window.muon.fs.copyFile(path, targetPath, options)",
+          getSpace: "Directory space: window.muon.fs.getSpace(path)",
           appendFile:
             "AppendFile: window.muon.fs.appendFile(path, data, options)",
           appendTextFile:
@@ -1574,6 +1578,8 @@
         return path;
       };
 
+      const cancelCopy = document.querySelector("#fs-cancel-copy");
+      const copyProgress = document.querySelector("#fs-copy-progress");
       const fsActions = {
         readFile: async () => window.muon.fs.readFile(requirePath(), getFsOptions()),
         writeFile: async () => {
@@ -1629,13 +1635,29 @@
           await window.muon.fs.rename(requirePath(), requireTargetPath(), getFsOptions());
           return "Renamed path";
         },
+        getSpace: async () => {
+          const { total, available } = await window.muon.fs.getSpace(requirePath());
+          return `Available: ${available ?? "unknown"} / ${total ?? "unknown"} bytes`;
+        },
         copyFile: async () => {
-          await window.muon.fs.copyFile(
-            requirePath(),
-            requireTargetPath(),
-            getFsOptions(),
-          );
-          return "Copied file";
+          if (!cancelCopy.disabled) throw new Error("A copy is already running");
+          const controller = new AbortController();
+          cancelCopy.disabled = false;
+          cancelCopy.onclick = () => controller.abort();
+          copyProgress.textContent = "";
+          try {
+            await window.muon.fs.copyFile(requirePath(), requireTargetPath(), {
+              ...getFsOptions(),
+              signal: controller.signal,
+              onProgress: ({ transferred, total }) => {
+                copyProgress.textContent = `${transferred} / ${total ?? "unknown"} bytes`;
+              },
+            });
+            return "Copied file";
+          } finally {
+            cancelCopy.disabled = true;
+            cancelCopy.onclick = null;
+          }
         },
         appendFile: async () => {
           await window.muon.fs.appendFile(

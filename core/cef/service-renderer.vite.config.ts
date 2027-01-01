@@ -3,6 +3,7 @@
 // Under MIT.
 // https://github.com/kekyo/muon-ui
 
+import { readFile } from 'node:fs/promises';
 import { runScriptOnceToText, type FunCityLogEntry } from 'funcity';
 import prettierMax from 'prettier-max';
 import { defineConfig } from 'vite';
@@ -22,12 +23,13 @@ export default defineConfig({
         const code = chunks[0]!.code;
         if (code.includes(')MUON_SERVICE"'))
           throw new Error('Service setup contains its C++ delimiter');
+        const fs = await readFile(new URL('./renderer/fs-setup.js', import.meta.url), 'utf8');
         const logs: FunCityLogEntry[] = [];
         const source = await runScriptOnceToText(
-          '// Generated from the shared TypeScript service renderer.\n#pragma once\n\nstatic constexpr char kMuonServiceSetupScript[] = R"MUON_SERVICE(\n{{code}}\nMuonServiceRenderer.installMuonCefServicesApi(namespace, isAllowed);\n)MUON_SERVICE";\n\nstatic constexpr char kMuonSqliteSetupScript[] = R"MUON_SERVICE(\n{{code}}\nMuonServiceRenderer.installMuonCefSqliteApi(namespace, isAllowed);\n)MUON_SERVICE";\n\nstatic constexpr char kMuonLauncherSetupScript[] = R"MUON_SERVICE(\n{{code}}\nMuonServiceRenderer.installMuonCefLauncherApi(namespace, isAllowed);\n)MUON_SERVICE";\n',
+          '// Generated from the shared TypeScript service renderer.\n#pragma once\n\nstatic constexpr char kMuonFsSetupScript[] = R"MUON_SERVICE(\n{{fs}}\n)MUON_SERVICE";\n\nstatic constexpr char kMuonServiceSetupScript[] = R"MUON_SERVICE(\n{{code}}\nMuonServiceRenderer.installMuonCefServicesApi(namespace, isAllowed);\n)MUON_SERVICE";\n\nstatic constexpr char kMuonSqliteSetupScript[] = R"MUON_SERVICE(\n{{code}}\nMuonServiceRenderer.installMuonCefSqliteApi(namespace, isAllowed);\n)MUON_SERVICE";\n\nstatic constexpr char kMuonLauncherSetupScript[] = R"MUON_SERVICE(\n{{code}}\nMuonServiceRenderer.installMuonCefLauncherApi(namespace, isAllowed);\n)MUON_SERVICE";\n',
           {
             sourceId: 'muon_service_renderer_generated.h',
-            variables: new Map([['code', code]]),
+            variables: new Map([['code', code], ['fs', fs]]),
             logs,
           }
         );

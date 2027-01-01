@@ -49,6 +49,8 @@ export const filesystemFunctionNames = [
   'unlink',
   'rmdir',
   'rename',
+  'getCapabilities',
+  'getSpace',
   'copyFile',
   'appendFile',
   'appendTextFile',

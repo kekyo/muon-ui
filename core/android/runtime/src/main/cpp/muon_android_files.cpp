@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <dirent.h>
 #include <cmath>
 #include <cstring>
@@ -17,6 +18,7 @@
 #include <strings.h>
 #include <system_error>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 #include <utility>
 
@@ -34,6 +36,7 @@ static void CheckSystem(int64_t result, const char* operation) {
 class FileDescriptor {
  public:
   const int fd;
+  explicit FileDescriptor(int descriptor) : fd(descriptor) { CheckSystem(fd, "create"); }
   FileDescriptor(const std::string& path, int flags) : fd(open(path.c_str(), flags | O_CLOEXEC, 0666)) {
     CheckSystem(fd, "open");
   }
@@ -243,30 +246,58 @@ static void RemoveEntry(int parent, const char* name, bool recursive, bool force
 }
 
 static void CopyFile(const std::string& source, const std::string& destination, bool overwrite,
-                     const std::atomic_bool& canceled) {
+                     const std::atomic_bool& canceled, const MuonAndroidCopyProgress& progress) {
   FileDescriptor input(source, O_RDONLY);
   struct stat from{}, to{};
   CheckSystem(fstat(input.fd, &from), "fstat");
   if (!S_ISREG(from.st_mode)) throw std::invalid_argument("copyFile source is not a regular file");
-  FileDescriptor output(destination, O_WRONLY | O_CREAT | (overwrite ? 0 : O_EXCL));
-  CheckSystem(fstat(output.fd, &to), "fstat");
-  if (from.st_dev == to.st_dev && from.st_ino == to.st_ino)
-    throw std::invalid_argument("copyFile source and destination refer to the same file");
-  CheckSystem(ftruncate(output.fd, 0), "ftruncate");
-  std::array<uint8_t, chunk_bytes> buffer;
-  while (true) {
+  if (stat(destination.c_str(), &to) == 0) {
+    if (from.st_dev == to.st_dev && from.st_ino == to.st_ino)
+      throw std::invalid_argument("copyFile source and destination refer to the same file");
+    if (!S_ISREG(to.st_mode)) throw std::invalid_argument("Invalid copy destination");
+  } else if (errno != ENOENT) CheckSystem(-1, "stat");
+  // A new, exclusive destination never overwrites another writer. Only an
+  // overwrite needs a sibling to protect the previous file until commit.
+  auto temporary = overwrite
+      ? (std::filesystem::path(destination).parent_path() / ".muon-copy-XXXXXX").string()
+      : destination;
+  FileDescriptor output(overwrite ? mkstemp(temporary.data())
+                                   : open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666));
+  uint64_t transferred = 0;
+  try {
+    std::array<uint8_t, chunk_bytes> buffer;
+    auto next = std::chrono::steady_clock::time_point{};
+    while (true) {
+      CheckCanceled(canceled);
+      const auto count = read(input.fd, buffer.data(), buffer.size());
+      if (count < 0 && errno == EINTR) continue;
+      CheckSystem(count, "read");
+      if (!count) break;
+      WriteDescriptor(output.fd, buffer.data(), count, {}, canceled);
+      transferred += count;
+      if (progress && transferred < static_cast<uint64_t>(from.st_size) &&
+          std::chrono::steady_clock::now() >= next) {
+        progress(transferred, from.st_size);
+        next = std::chrono::steady_clock::now() + std::chrono::milliseconds(50);
+      }
+    }
     CheckCanceled(canceled);
-    const auto count = read(input.fd, buffer.data(), buffer.size());
-    if (count < 0 && errno == EINTR) continue;
-    CheckSystem(count, "read");
-    if (!count) break;
-    WriteDescriptor(output.fd, buffer.data(), count, {}, canceled);
+    if (overwrite) CheckSystem(rename(temporary.c_str(), destination.c_str()), "rename");
+  } catch (...) {
+    unlink(temporary.c_str());
+    throw;
   }
+  if (progress) progress(transferred, transferred);
 }
 
 MuonRpcValue RunMuonAndroidFileOperation(std::string_view operation, const std::string& directory,
-    yyjson_val* arguments, const std::vector<MuonRpcBinary>& attachments, const std::atomic_bool& canceled) {
+    yyjson_val* arguments, const std::vector<MuonRpcBinary>& attachments, const std::atomic_bool& canceled,
+    const MuonAndroidCopyProgress& progress) {
   CheckCanceled(canceled);
+  if (operation == "getCapabilities") {
+    RequireArguments(arguments, 0, attachments);
+    return StringValue(R"({"copyProgress":{"state":"supported","reason":null},"copyCancellation":{"state":"supported","reason":null},"space":{"state":"supported","reason":null}})");
+  }
   if (operation == "symlink") {
     RequireArguments(arguments, 3, attachments);
     auto* target = yyjson_arr_get_first(arguments);
@@ -281,6 +312,14 @@ MuonRpcValue RunMuonAndroidFileOperation(std::string_view operation, const std::
     return {};
   }
   const auto path = ResolveMuonAndroidFilePath(directory, yyjson_arr_get_first(arguments));
+  if (operation == "getSpace") {
+    RequireArguments(arguments, 1, attachments);
+    struct statvfs capacity{};
+    CheckSystem(statvfs(path.c_str(), &capacity), "statvfs");
+    const uint64_t block = capacity.f_frsize;
+    return StringValue("{\"total\":\"" + std::to_string(block * capacity.f_blocks) +
+                       "\",\"available\":\"" + std::to_string(block * capacity.f_bavail) + "\"}");
+  }
   if (operation == "readFile") {
     RequireArguments(arguments, 2, attachments);
     auto* options = Options(arguments);
@@ -374,7 +413,7 @@ MuonRpcValue RunMuonAndroidFileOperation(std::string_view operation, const std::
     const auto copy = operation == "copyFile";
     RequireArguments(arguments, copy ? 3 : 2, attachments);
     const auto destination = ResolveMuonAndroidFilePath(directory, yyjson_arr_get(arguments, 1));
-    if (copy) CopyFile(path, destination, BooleanOption(Options(arguments), "overwrite", true), canceled);
+    if (copy) CopyFile(path, destination, BooleanOption(Options(arguments), "overwrite", true), canceled, progress);
     else CheckSystem(rename(path.c_str(), destination.c_str()), "rename");
     return {};
   }
@@ -396,7 +435,7 @@ void MuonAndroidFileRequest::Cancel() {
   message_.reset();
 }
 
-MuonRpcCallResult MuonAndroidFileRequest::Run() {
+MuonRpcCallResult MuonAndroidFileRequest::Run(const MuonAndroidCopyProgress& progress) {
   MuonRpcCallResult result;
   auto input = [&] {
     std::lock_guard lock(mutex_);
@@ -405,7 +444,7 @@ MuonRpcCallResult MuonAndroidFileRequest::Run() {
   if (!input) return result;
   try {
     auto* arguments = yyjson_obj_get(yyjson_doc_get_root(input->document.get()), "arguments");
-    result.value = RunMuonAndroidFileOperation(operation_, directory_, arguments, input->attachments, canceled_);
+    result.value = RunMuonAndroidFileOperation(operation_, directory_, arguments, input->attachments, canceled_, progress);
     result.success = true;
   } catch (const std::exception& error) {
     result.error_message = "muon.fs." + operation_ + ": " + error.what();

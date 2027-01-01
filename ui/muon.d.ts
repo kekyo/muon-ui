@@ -1698,6 +1698,18 @@ declare global {
    * location arguments. Other platforms accept local filesystem paths.
    */
   interface MuonFsApi {
+    /** @returns Backend support, independent of page and path permissions. */
+    readonly getCapabilities: () => Promise<MuonFsCapabilities>;
+    /**
+     * Query the volume containing an existing directory.
+     * @param directory - Directory path or supported URI.
+     * @param options - Optional abort signal.
+     * @returns A snapshot in bytes. This does not reserve space.
+     */
+    readonly getSpace: (
+      directory: string,
+      options?: MuonFsOperationOptions,
+    ) => Promise<MuonFsSpace>;
     /**
      * Read a file as binary data.
      *
@@ -1909,7 +1921,7 @@ declare global {
      *
      * @param source - Existing regular file path, or a URI on Linux.
      * @param destination - Destination file path, or a URI on Linux.
-     * @param options - Optional overwrite flag and abort signal.
+     * @param options - Overwrite flag, progress observer and abort signal.
      * @returns A promise that resolves when the copy completes.
      * @remarks Rejects when `source` is not a regular file. Existing
      * destinations are replaced unless `options.overwrite` is false.
@@ -2207,8 +2219,44 @@ declare global {
     readonly force?: boolean;
   }
 
+  /** Availability of one feature, independent of current permissions. */
+  interface MuonFeatureSupport {
+    /** Whether the implementation and environment support the feature. */
+    readonly state: "supported" | "unsupported" | "unknown";
+    /** Diagnostic reason, when known. */
+    readonly reason: string | null;
+  }
+
+  /** Filesystem features the backend can provide. */
+  interface MuonFsCapabilities {
+    /** Native byte counts for copies. */
+    readonly copyProgress: MuonFeatureSupport;
+    /** Interrupting a copy in progress. */
+    readonly copyCancellation: MuonFeatureSupport;
+    /** Volume capacity queries. */
+    readonly space: MuonFeatureSupport;
+  }
+
+  /** Byte counts for the selected filesystem. */
+  interface MuonFsSpace {
+    /** Volume capacity, or null if unavailable. */
+    readonly total: bigint | null;
+    /** Bytes currently available to the caller, or null if unavailable. */
+    readonly available: bigint | null;
+  }
+
+  /** Progress snapshot of a native copy. */
+  interface MuonCopyProgress {
+    /** Number of bytes copied. */
+    readonly transferred: bigint;
+    /** Expected byte count, or null if unknown. */
+    readonly total: bigint | null;
+  }
+
   /** Options for copying a regular file. */
   interface MuonFsCopyFileOptions extends MuonFsOperationOptions {
+    /** Receives coalesced native byte counts while the copy is active. */
+    readonly onProgress?: (progress: MuonCopyProgress) => void;
     /**
      * Replace an existing destination file.
      *

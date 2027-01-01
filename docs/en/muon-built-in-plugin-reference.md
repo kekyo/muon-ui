@@ -633,7 +633,9 @@ On Windows, ordinary long paths can be used for reading, writing, enumeration, c
 | `unlink(path, options?)` | `path: string`, `options?: { signal?: AbortSignal }` | `Promise<void>` | Removes a file or symbolic link. Rejects for directories. |
 | `rmdir(path, options?)` | `path: string`, `options?: { signal?: AbortSignal }` | `Promise<void>` | Removes an empty directory. |
 | `rename(oldPath, newPath, options?)` | `oldPath: string`, `newPath: string`, `options?: { signal?: AbortSignal }` | `Promise<void>` | Renames or moves a path. |
-| `copyFile(source, destination, options?)` | `source: string`, `destination: string`, `options?: { overwrite?: boolean, signal?: AbortSignal }` | `Promise<void>` | Copies a regular file. `overwrite` defaults to `true`. |
+| `getCapabilities()` | None | `Promise<MuonFsCapabilities>` | Reports support for capacity queries, copy progress and cancellation. |
+| `getSpace(directory, options?)` | `directory: string`, `options?: MuonFsOperationOptions` | `Promise<MuonFsSpace>` | Queries the volume containing the directory. |
+| `copyFile(source, destination, options?)` | `source: string`, `destination: string`, `options?: MuonFsCopyFileOptions` | `Promise<void>` | Copies a regular file. `overwrite` defaults to `true`. |
 | `appendFile(path, data, options?)` | `path: string`, `data: BufferSource`, `options?: { signal?: AbortSignal }` | `Promise<void>` | Appends binary data to the end of a file. Creates the file if it does not exist. |
 | `appendTextFile(path, data, encoding, options?)` | `path: string`, `data: string`, `encoding: "utf8" \| "utf-8"`, `options?: { signal?: AbortSignal }` | `Promise<void>` | Appends UTF-8 text to the end of a file. Creates the file if it does not exist. |
 | `truncate(path, length?, options?)` | `path: string`, `length?: number`, `options?: { signal?: AbortSignal }` | `Promise<void>` | Truncates or extends a file to the specified byte length. `length` is a non-negative safe integer and defaults to `0`. |
@@ -643,6 +645,24 @@ On Windows, ordinary long paths can be used for reading, writing, enumeration, c
 | `symlink(target, path, type?, options?)` | `target: string`, `path: string`, `type?: "file" \| "dir" \| "junction"`, `options?: { signal?: AbortSignal }` | `Promise<void>` | Creates a symbolic link. `type` defaults to `"file"`. `"dir"` and `"junction"` create directory links. |
 | `symlink(target, path, options)` | `target: string`, `path: string`, `options: { signal?: AbortSignal }` | `Promise<void>` | Passes `options` as the third argument and creates a file link. |
 | `watch(path, listener, options?)` | `path: string`, `listener: (event: MuonFsWatchEvent) => void \| Promise<void>`, `options?: { signal?: AbortSignal }` | `Promise<MuonFsWatcher>` | Returns a watcher for the path and, for a directory, its immediate children. |
+
+On Linux, Windows and Android, `getCapabilities()` reports `state: "supported"` for `space`, `copyProgress` and `copyCancellation`.
+
+`getSpace()` returns `total` and `available` as byte counts of type `bigint`. Each unavailable count is `null`. An available capacity of `0n` means the volume is full. Handle write failures as free space can change during a copy.
+
+`copyFile()` calls `onProgress({ transferred, total })` with byte counts of type `bigint`. An unknown total is `null`. Updates can be coalesced. Await the promise to check for success, including replacement of the destination.
+
+```ts
+const controller = new AbortController()
+cancelButton.onclick = () => controller.abort()
+await muon.fs.copyFile(source, destination, {
+  overwrite: false,
+  signal: controller.signal,
+  onProgress: ({ transferred, total }) => showProgress(transferred, total),
+})
+```
+
+An overwrite replaces a local file after copying completes. Cancellation or failure before replacement leaves the old file intact. Remote destinations such as GVfs locations may contain partial data.
 
 - `readFile()` enforces a read limit per operation in the native layer. The default is 64 MiB (`67108864` bytes).
   If an explicit `length` exceeds the limit, the `Promise` is rejected before accessing the file.

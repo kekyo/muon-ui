@@ -169,6 +169,8 @@ export interface MuonAndroidFsRemoveOptions extends MuonAndroidFsOperationOption
 
 /** Options for copying a regular file. */
 export interface MuonAndroidFsCopyFileOptions extends MuonAndroidFsOperationOptions {
+  /** Observe coalesced byte counts. */
+  readonly onProgress?: (progress: { transferred: bigint; total: bigint | null }) => void;
   /** Replaces an existing destination unless false. */
   readonly overwrite?: boolean;
 }
@@ -242,6 +244,13 @@ export interface MuonAndroidFsWatcher {
 
 /** Android filesystem functions available in simple mode. */
 export interface MuonAndroidFsApi {
+  /** @returns Backend support independent of individual grants. */
+  readonly getCapabilities: () => Promise<Record<'space' | 'copyProgress' | 'copyCancellation',
+    { state: 'supported' | 'unsupported' | 'unknown'; reason: string | null }>>;
+  /** @param directory Existing directory. @param options Optional abort signal.
+   * @returns Volume capacity in bytes. */
+  readonly getSpace: (directory: string, options?: MuonAndroidFsOperationOptions) =>
+    Promise<{ total: bigint | null; available: bigint | null }>;
   /** Reads binary file data. */
   readonly readFile: (
     path: string,
@@ -782,16 +791,32 @@ const createMuonAndroidFsApi = (
         [validatePath(oldPath, 'oldPath'), validatePath(newPath, 'newPath')],
         options
       ),
-    copyFile: async (source, destination, options) =>
-      await callVoid(
-        'copyFile',
+    getCapabilities: async () =>
+      await parseNativeJson<Awaited<ReturnType<MuonAndroidFsApi['getCapabilities']>>>(
+        call('getCapabilities', [], undefined)),
+    getSpace: async (directory, options) => {
+      const space = await parseNativeJson<{total: string | null; available: string | null}>(
+        call('getSpace', [validatePath(directory)], options));
+      return {
+        total: space.total === null ? null : BigInt(space.total),
+        available: space.available === null ? null : BigInt(space.available),
+      };
+    },
+    copyFile: async (source, destination, options) => {
+      const onProgress = options?.onProgress;
+      if (onProgress !== undefined && typeof onProgress !== 'function')
+        throw new TypeError('onProgress must be a function');
+      const signal = getOperationSignal(options);
+      await client.call(
+        capabilityId, 'muon.fs.copyFile',
         [
           validatePath(source, 'source'),
           validatePath(destination, 'destination'),
-          normalizeBooleanOptions(options, ['overwrite']),
+          { ...normalizeBooleanOptions(options, ['overwrite']), progress: !!onProgress },
         ],
-        options
-      ),
+        { ...(signal ? { signal } : {}), ...(onProgress ? { onProgress } : {}) }
+      );
+    },
     appendFile: async (path, data, options) =>
       await callVoid(
         'appendFile',

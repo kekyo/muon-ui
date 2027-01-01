@@ -128,6 +128,10 @@ declare module "muon:fs" {
   export const rename: MuonFsApi["rename"];
   /** Copy a file. */
   export const copyFile: MuonFsApi["copyFile"];
+  /** Query storage capacity. */
+  export const getSpace: MuonFsApi["getSpace"];
+  /** Inspect filesystem support. */
+  export const getCapabilities: MuonFsApi["getCapabilities"];
   /** Append bytes to a file. */
   export const appendFile: MuonFsApi["appendFile"];
   /** Append text to a file. */

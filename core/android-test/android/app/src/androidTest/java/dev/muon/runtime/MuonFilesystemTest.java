@@ -205,7 +205,14 @@ public final class MuonFilesystemTest {
                         await fs.writeTextFile(copy, 'old', 'utf8');
                         if (!await rejects(fs.copyFile(path, copy, {overwrite:false})) ||
                             (await fs.readTextFile(copy, 'utf8')) !== 'old') throw Error('copy overwrote destination');
-                        await fs.copyFile(path, copy);
+                        const space = await fs.getSpace(base);
+                        if (space.total < space.available || typeof space.available !== 'bigint')
+                          throw Error('invalid capacity');
+                        const reports = [];
+                        await fs.copyFile(path, copy, {onProgress: event => reports.push(event)});
+                        const last = reports[reports.length - 1];
+                        if (!last || last.total !== 4n || last.transferred !== 4n)
+                          throw Error('missing copy progress');
                         await fs.rename(copy, base + '/renamed');
                         if ((await fs.readTextFile(base + '/renamed', 'utf8')) !== 'keep') throw Error('copy mismatch');
                       } finally { await fs.rm(base, {recursive:true}); }

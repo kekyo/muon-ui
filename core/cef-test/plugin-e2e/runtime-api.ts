@@ -6336,6 +6336,16 @@ describeMuonPluginBridge("muon plugin bridge - runtime APIs", () => {
           return events.map(e => e.eventId);
         })()`);
           expect(ids).toHaveLength(2);
+          // Capture an issued ID to check the host's page boundary independently
+          // of the JavaScript wrappers, which are discarded during navigation.
+          const grant = await driver.evaluate<string>(`(async () => {
+            const api = muon.activation;
+            const pending = JSON.parse(await api.__getPendingEvents());
+            const {id} = pending.find(event => event.type === 'open-files').documents[0];
+            const data = new TextDecoder().decode(await api.__read(id, null));
+            if (data !== 'hello') throw Error('Unexpected original document');
+            return id;
+          })()`);
           expect(
             await driver.evaluate("muon.activation.getCapabilities()"),
           ).toMatchObject({
@@ -6351,6 +6361,10 @@ describeMuonPluginBridge("muon plugin bridge - runtime APIs", () => {
           );
           const result = await driver.evaluate(`(async () => {
           const api = muon.activation;
+          let expired = false;
+          try { await api.__read(${JSON.stringify(grant)}, null); }
+          catch (error) { expired = String(error).includes('Document access denied or expired'); }
+          if (!expired) throw Error('A grant from the previous page must expire');
           const seen = new Set();
           const sub = await api.watchEvents(e => seen.add(e.eventId));
           const events = await api.getPendingEvents();
@@ -6459,10 +6473,20 @@ describeMuonPluginBridge("muon plugin bridge - runtime APIs", () => {
         let canceled = false;
         try { await docs.open({signal:controller.signal}); }
         catch (error) { canceled = error.name === 'AbortError'; }
+        let denied = false;
+        try { await docs.__read('never-issued', null); }
+        catch (error) { denied = String(error).includes('Document access denied or expired'); }
         return [capabilities.open.state, capabilities.directory.state,
-                typeof docs.openMultiple, typeof docs.read, canceled];
+                typeof docs.openMultiple, typeof docs.read, canceled, denied];
       })()`),
-      ).toEqual(["supported", "supported", "function", "undefined", true]);
+      ).toEqual([
+        "supported",
+        "supported",
+        "function",
+        "undefined",
+        true,
+        true,
+      ]);
     });
   });
 

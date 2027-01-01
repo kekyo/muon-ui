@@ -326,6 +326,7 @@ final class MuonRpcBridge implements WebViewCompat.WebMessageListener, AutoClose
         return platformService.getSystemBarsService();
     }
 
+    void setStarted(boolean value) { platformService.setStarted(value); }
     void setResumed(boolean value) { platformService.setResumed(value); }
     void onNotificationIntent(Intent intent) { platformService.onNotificationIntent(intent); }
     boolean onActivityResult(int code, int result, Intent data) {

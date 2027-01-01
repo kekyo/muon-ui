@@ -35,6 +35,7 @@ const createCapabilityClient = (
       return await client.call(id, path, args, options);
     }
     const api = createMuonAndroidSimpleApi(client, {
+      'muon.app': id,
       'muon.browser': id,
       'muon.environments': id,
       'muon.fs': id,

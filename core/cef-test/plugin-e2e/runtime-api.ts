@@ -6233,6 +6233,16 @@ describeMuonPluginBridge("muon plugin bridge - runtime APIs", () => {
       );
       const popupTarget = await openPopupTarget(driver, MUON_APP_URL);
       expect(popupTarget.type).toBe("page");
+      await driver.evaluate("muon.browser.hide()");
+      await expect
+        .poll(
+          async () =>
+            await driver!.evaluate(`(async () => {
+        const state = await muon.app.getState();
+        return [state.windowCount, state.visibleWindowCount, state.foreground];
+      })()`),
+        )
+        .toEqual([2, 1, true]);
       await expect(
         driver.evaluate(`(() => {
           setTimeout(() => {
@@ -6311,6 +6321,28 @@ describeMuonPluginBridge("muon plugin bridge - runtime APIs", () => {
     } finally {
       await stopMuon(running, driver);
     }
+  });
+
+  it("observes application visibility independently of the active window", async () => {
+    await withMuon([], async (driver) => {
+      expect(
+        await driver.evaluate(`(async () => {
+        window.states = [];
+        window.observer = await muon.app.watchState(e => states.push(e.state.foreground));
+        const {windowCount, visibleWindowCount, foreground} = await muon.app.getState();
+        return [windowCount,visibleWindowCount,foreground];
+      })()`),
+      ).toEqual([1, 1, true]);
+      await driver.evaluate("muon.browser.hide()");
+      await expect
+        .poll(async () => await driver.evaluate("states.at(-1)"))
+        .toBe(false);
+      await driver.evaluate("muon.browser.show()");
+      await expect
+        .poll(async () => await driver.evaluate("states.at(-1)"))
+        .toBe(true);
+      await driver.evaluate("observer.close()");
+    });
   });
 
   it("delivers multiple files only when the receiving view confirms a drop", async () => {

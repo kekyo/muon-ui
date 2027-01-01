@@ -50,6 +50,10 @@ final class MuonAndroidPlatformService implements AutoCloseable {
     private final MuonAndroidNotificationService notificationService;
     private MuonServiceClient serviceClient;
     private final boolean servicesConfigured;
+    // All host lifecycle calls and platform requests run on the main thread.
+    private static final java.util.Set<MuonAndroidPlatformService> windows =
+            java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+    private boolean started;
     private boolean resumed;
     private float managedZoomFactor = 1.0f;
 
@@ -72,6 +76,7 @@ final class MuonAndroidPlatformService implements AutoCloseable {
         serviceClient = new MuonServiceClient(activity);
         servicesConfigured = config.servicesConfigured;
         if (servicesConfigured) serviceClient.activate();
+        windows.add(this);
     }
 
     void invoke(
@@ -114,6 +119,22 @@ final class MuonAndroidPlatformService implements AutoCloseable {
 
         try {
             switch (functionPath) {
+                case "muon.app.getState":
+                case "muon.app.watchState":
+                    int visible = 0;
+                    boolean active = false;
+                    for (MuonAndroidPlatformService window : windows) {
+                        if (window.started) ++visible;
+                        active |= window.resumed;
+                    }
+                    completion.completeString(new JSONObject().put("windowCount", windows.size())
+                            .put("visibleWindowCount", visible).put("foreground", visible > 0)
+                            .put("active", active).toString());
+                    return;
+                case "muon.app.getCapabilities":
+                    completion.completeString(new JSONObject().put("suspending", true)
+                            .put("resumed", true).put("memoryPressure", false).toString());
+                    return;
                 case "muon.environments.getVariables":
                     completion.completeString(createEnvironmentVariables().toString());
                     return;
@@ -216,9 +237,28 @@ final class MuonAndroidPlatformService implements AutoCloseable {
         } catch (JSONException | RuntimeException error) { completion.fail(error.toString()); }
     }
 
+    private static void broadcastState(String type) {
+        for (MuonAndroidPlatformService window : windows) {
+            if (window.webView != null) window.webView.evaluateJavascript(
+                    "dispatchEvent(new CustomEvent('muon-app-state-change',{detail:" +
+                            JSONObject.quote(type) + "}))", null);
+        }
+    }
+
+    void setStarted(boolean value) {
+        if (value == started) return;
+        started = value;
+        boolean visible = false;
+        for (MuonAndroidPlatformService window : windows) visible |= window.started;
+        broadcastState(visible ? "changed" : "suspending");
+    }
+
     void setResumed(boolean value) {
         settingsService.setResumed(value);
+        boolean previouslyActive = false;
+        for (MuonAndroidPlatformService window : windows) previouslyActive |= window.resumed;
         resumed = value;
+        broadcastState(value && !previouslyActive ? "resumed" : "changed");
         serviceClient.setResumed(value);
         if (value && servicesConfigured) serviceClient.activate();
     }
@@ -238,6 +278,8 @@ final class MuonAndroidPlatformService implements AutoCloseable {
 
     @Override
     public void close() {
+        windows.remove(this);
+        broadcastState("changed");
         documents.clear();
         systemBarsService.close();
         settingsService.close();

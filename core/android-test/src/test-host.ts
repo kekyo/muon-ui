@@ -62,6 +62,7 @@ if (bridge === undefined) {
   });
   const androidApi = {
     permissions: createMuonAndroidPagePermissions(client, rendererMetadata),
+    app: simpleApi.app,
     browser: simpleApi.browser,
     environments: simpleApi.environments,
     fs: simpleApi.fs,

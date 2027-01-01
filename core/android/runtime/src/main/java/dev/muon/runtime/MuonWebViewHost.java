@@ -247,6 +247,10 @@ final class MuonWebViewHost implements MuonRpcBridge.Listener {
 
     boolean wasPageLoadStarted() { return pageLoadStarted; }
 
+    void setStarted(boolean value) {
+        if (bridge != null) bridge.setStarted(value);
+    }
+
     void setResumed(boolean value) {
         if (permissions != null) permissions.setResumed(value);
         if (bridge != null) { bridge.setResumed(value); }

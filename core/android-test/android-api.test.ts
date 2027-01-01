@@ -13,6 +13,9 @@ import {
 import type { MuonWebViewRpcClient } from '../android/renderer/webview-rpc.js';
 
 const expectedFunctionPaths = [
+  'muon.app.getCapabilities',
+  'muon.app.getState',
+  'muon.app.watchState',
   'muon.browser.reload',
   'muon.browser.toggleFullscreen',
   'muon.browser.enterFullscreen',
@@ -137,6 +140,7 @@ describe('muon Android API metadata', () => {
     });
 
     expect(Object.keys(api)).toEqual([
+      'app',
       'browser',
       'environments',
       'fs',

@@ -226,6 +226,12 @@ Lock contention yields `busy`, constraint violations yield `constraint` and SQL 
 
 A handle exposes `call(method, args, options?)`, `subscribe(event, listener)`, and `release()`. Each acquisition owns a distinct reference, also reclaimed when its page disappears. See the [service guide](services.md) for types, callback lifetime, events, and behavior after OFF.
 
+## muon.app namespace
+
+`getState()` returns the total and visible window counts (`windowCount` and `visibleWindowCount`), whether at least one window is visible (`foreground`), and whether any window is active (`active`). Unknown fields are `null`.
+
+`await muon.app.watchState(({ type, state }) => …)` reports the initial snapshot and subsequent changes as `changed`. Call `close()` on the subscription to stop. Android also emits `suspending` when the last Activity stops and `resumed` when the first Activity resumes. Check `getCapabilities()` for support for these events and `memoryPressure`. Delivery before process termination is never guaranteed.
+
 ## File drops
 
 `muon.browser.getFileDragCapabilities()` reports `receive` and `send` independently. CEF on Linux and Windows can receive files. Use document selection on Android and `muon.documents.exportFile()` for outbound transfers on all three platforms.

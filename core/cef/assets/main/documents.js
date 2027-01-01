@@ -5,6 +5,15 @@
 
 // The same editor runs in the desktop sample and Android test application.
 window.addEventListener('DOMContentLoaded', () => {
+  if (window.muon?.app?.watchState) {
+    const status = document.createElement('output');
+    status.id = 'application-state';
+    document.querySelector('#app').append(status);
+    void window.muon.app.watchState(({type, state}) => {
+      status.textContent = type + ' · ' + state.visibleWindowCount + '/' + state.windowCount +
+        ' visible · foreground ' + state.foreground + ' · active ' + state.active;
+    });
+  }
   const api = window.muon?.documents;
   if (!api?.open) return;
   const section = document.createElement('details');

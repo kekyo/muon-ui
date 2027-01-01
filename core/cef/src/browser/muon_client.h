@@ -467,6 +467,7 @@ class MuonClient final : public CefClient,
    * @return true when at least one filesystem dialog is still pending.
    */
   bool HasPendingFsDialogCallForBrowser(int browser_id) const override;
+  void NotifyAppStateChanged() override;
 
   /**
    * Returns whether the browser has a pending keep-alive filesystem dialog call.

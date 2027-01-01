@@ -226,6 +226,12 @@ SQLは1項目につき1文です。`?` の順に `params` の値を渡してく�
 
 ハンドルは`call(method, args, options?)`、`subscribe(event, listener)`、`release()`を持ちます。取得ごとに独立した参照になり、ページ破棄時にも回収されます。引数の型、コールバックの寿命、イベント、OFF後の動作は[サービスのガイド](services.md)を参照してください。
 
+## muon.app名前空間
+
+`getState()` でアプリ全体の状態を取得します。`windowCount` は全ウィンドウの数、`visibleWindowCount` は表示しているウィンドウの数です。`foreground` は少なくとも1枚が表示中か、`active` はいずれかがアクティブかを表します。取得できない値は `null` です。
+
+`await muon.app.watchState(({ type, state }) => …)` は、最初の状態とその後の変化を `changed` で通知します。戻り値の `close()` で購読を終了します。Androidでは最後のActivityが停止したときに `suspending`、最初のActivityが再開したときに `resumed` も届きます。`getCapabilities()` でこれらの通知と `memoryPressure` の対応状況を確認できます。プロセス終了前に通知が届く保証はありません。
+
 ## ファイルのドロップ
 
 `muon.browser.getFileDragCapabilities()` は、受け取り（`receive`）と送り出し（`send`）の対応状況を個別に返します。Linux・WindowsのCEFではファイルを受け取れます。Androidでは文書選択を使います。どちらも送り出しには対応していないため、外部へ保存する場合は `muon.documents.exportFile()` を使います。

@@ -90,6 +90,16 @@ public final class MuonActivity extends Activity {
         }
     }
 
+    @Override protected void onStart() {
+        super.onStart();
+        if (host != null) host.setStarted(true);
+    }
+
+    @Override protected void onStop() {
+        if (host != null) host.setStarted(false);
+        super.onStop();
+    }
+
     @Override protected void onResume() {
         super.onResume();
         if (host != null) { host.setResumed(true); }

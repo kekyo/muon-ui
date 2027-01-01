@@ -94,6 +94,9 @@ export const notificationFunctionNames = [
 
 /** Fully-qualified built-in function paths implemented by the Android backend. */
 export const muonAndroidBuiltinFunctionPaths = [
+  'muon.app.getCapabilities',
+  'muon.app.getState',
+  'muon.app.watchState',
   ...browserFunctionNames.map((name) => `muon.browser.${name}` as const),
   'muon.browser.getFileDragCapabilities',
   ...environmentFunctionNames.map(

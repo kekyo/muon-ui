@@ -16,6 +16,9 @@
  */
 enum class MuonBuiltinBrowserFunctionKind {
   None,
+  AppGetCapabilities,
+  AppGetState,
+  AppWatchState,
   Reload,
   HardReload,
   ToggleFullscreen,

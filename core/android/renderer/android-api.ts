@@ -4,6 +4,7 @@
 // https://github.com/kekyo/muon-ui
 
 import { createMuonPageSqlite } from '../../common/renderer/sqlite.js';
+import { createMuonAppApi } from '../../common/renderer/app-state.ts';
 import { createMuonDocumentsApi } from '../../common/renderer/documents.ts';
 import {
   createMuonNotificationsApi,
@@ -48,6 +49,8 @@ export interface MuonAndroidCapabilityIds {
   readonly 'muon.services': string;
   /** Capability for connections owned by this document. */
   readonly 'muon.sqlite': string;
+  /** Capability for application lifecycle queries. */
+  readonly 'muon.app'?: string;
   /** Capability for browser operations. */
   readonly 'muon.browser': string;
 
@@ -420,6 +423,8 @@ export interface MuonAndroidSimpleApi {
     /** Android notification channel operations. */
     readonly notifications: MuonAndroidNotificationsApi;
   };
+  /** Application lifecycle state. */
+  readonly app: ReturnType<typeof createMuonAppApi>;
   /** Operations for the owning Activity and WebView. */
   readonly browser: MuonAndroidBrowserApi;
 
@@ -985,6 +990,8 @@ export const createMuonAndroidSimpleApi = (
   allowed?: ReadonlySet<string>
 ): MuonAndroidSimpleApi =>
   Object.freeze({
+    app: createMuonAppApi(async name =>
+      await client.call(capabilityIds['muon.app'] ?? 'app-capability', 'muon.app.' + name, [])),
     browser: Object.freeze({
       ...createVoidNamespace(client, capabilityIds['muon.browser'], 'muon.browser', browserFunctionNames),
       getFileDragCapabilities: async () =>

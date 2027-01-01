@@ -17,6 +17,8 @@ declare global {
 
   /** Host APIs exposed by muon to the main page. */
   interface MuonApi {
+    /** Application lifecycle observations across all windows. */
+    readonly app?: MuonAppApi;
     /** Browser and native window operations for the current muon window. */
     readonly browser: MuonBrowserApi;
     /** Launcher update controls exposed by muon. */
@@ -1529,6 +1531,34 @@ declare global {
   /** Event emitted by a muon browser system tray item. */
   type MuonBrowserTrayEvent =
     MuonBrowserTrayActivationEvent | MuonBrowserTrayMenuEvent;
+
+  /** Aggregated observable window state. Null means unknown. */
+  interface MuonAppState {
+    /** Whether any application window is visible. */
+    readonly foreground: boolean | null;
+    /** Whether any window is active. */
+    readonly active: boolean | null;
+    /** Number of application windows. */
+    readonly windowCount: number | null;
+    /** Number of visible, non-minimized windows. */
+    readonly visibleWindowCount: number | null;
+  }
+
+  /** Lifecycle observations with no guarantee of a final shutdown event. */
+  interface MuonAppApi {
+    /** @returns The latest aggregate state. */
+    getState(): Promise<MuonAppState>;
+    /** @returns Lifecycle events available on this platform. */
+    getCapabilities(): Promise<Record<"resumed"|"suspending"|"memoryPressure", boolean>>;
+    /**
+     * @param listener Receives the initial state and subsequent notifications.
+     * @returns A subscription scoped to the current page.
+     */
+    watchState(listener: (event: {
+      readonly type: "changed"|"resumed"|"suspending"|"memoryPressure";
+      readonly state: MuonAppState;
+    }) => void): Promise<AsyncDisposable & { close(): Promise<void> }>;
+  }
 
   /** Receives muon browser system tray activation and menu events. */
   type MuonBrowserTrayEventHandler = (event: MuonBrowserTrayEvent) => void;

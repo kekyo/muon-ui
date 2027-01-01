@@ -31,6 +31,33 @@ import java.util.concurrent.atomic.AtomicReference;
 @RunWith(AndroidJUnit4.class)
 public final class MuonFilesystemTest {
     @Test
+    public void distinguishesVisibilityFromResumingTheActivity() throws Exception {
+        try (ActivityScenario<MuonActivity> scenario = ActivityScenario.launch(MuonActivity.class)) {
+            AtomicReference<MuonActivity> current = new AtomicReference<>();
+            scenario.onActivity(current::set);
+            MuonActivity activity = current.get();
+            assertTrue(activity.awaitPageReadyForTest(30, TimeUnit.SECONDS));
+            scenario.onActivity(value -> value.getWebViewForTest().evaluateJavascript("""
+                (async () => {
+                  const state = await muon.app.getState();
+                  if (!state.foreground || !state.active || state.windowCount !== 1)
+                    throw Error(JSON.stringify(state));
+                  window.observer = await muon.app.watchState(({type,state}) => {
+                    if (type === 'resumed' || type === 'suspending')
+                      muonAndroidTest.postMessage(type + ':' + state.foreground);
+                  });
+                  muonAndroidTest.postMessage('ready');
+                })().catch(e => muonAndroidTest.postMessage(String(e)));
+                """, null));
+            assertEquals("ready", activity.awaitTestMessage(15, TimeUnit.SECONDS));
+            scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED);
+            assertEquals("suspending:false", activity.awaitTestMessage(15, TimeUnit.SECONDS));
+            scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED);
+            assertEquals("resumed:true", activity.awaitTestMessage(15, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
     public void editsASelectedProviderDocumentAndCopiesItIntoAppStorage() throws Exception {
         Instrumentation runner = InstrumentationRegistry.getInstrumentation();
         try (ActivityScenario<MuonActivity> scenario = ActivityScenario.launch(MuonActivity.class)) {

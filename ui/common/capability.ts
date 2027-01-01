@@ -223,6 +223,9 @@ const defaultMuonCapabilityFunctionPaths = [
   "muon.services.setAutostart",
   "muon.services.watchState",
   "muon.server.createServer",
+  "muon.app.getCapabilities",
+  "muon.app.getState",
+  "muon.app.watchState",
   "muon.browser.reload",
   "muon.browser.hardReload",
   "muon.browser.toggleFullscreen",
@@ -1412,6 +1415,15 @@ const createModuleSource = (rule: ResolvedRule): string => {
     );
   }
 
+  if (rule.backend === "cef" && rule.namespace === "muon.app") {
+    return [
+      __MUON_SERVICE_RENDERER_SOURCE__,
+      "const call = globalThis.__muon_plugin_call;",
+      "const app = MuonServiceRenderer.createMuonAppApi(name => call(" +
+        JSON.stringify(rule.id) + ", 'muon.app.'+name, []));",
+      ...exportedFunctions.map(([name]) => "export const " + name + " = app." + name + ";"),
+    ].join("\n");
+  }
   if (rule.backend === "cef" && rule.namespace === "muon.documents") {
     return [
       __MUON_ABORT_SOURCE__,

@@ -51,6 +51,7 @@
 #include <cstring>
 #include <filesystem>
 #include <functional>
+#include <set>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -1045,6 +1046,12 @@ static const char* GetMuonBuiltinBrowserFunctionKindName(
       return "SetTitleBarIcon";
     case MuonBuiltinBrowserFunctionKind::GetWindowBounds:
       return "GetWindowBounds";
+    case MuonBuiltinBrowserFunctionKind::AppGetCapabilities:
+      return "AppGetCapabilities";
+    case MuonBuiltinBrowserFunctionKind::AppGetState:
+      return "AppGetState";
+    case MuonBuiltinBrowserFunctionKind::AppWatchState:
+      return "AppWatchState";
     case MuonBuiltinBrowserFunctionKind::GetFileDragCapabilities:
       return "GetFileDragCapabilities";
     case MuonBuiltinBrowserFunctionKind::WatchFileDrops:
@@ -1428,6 +1435,16 @@ void MuonClient::ActivateNotificationWindow(std::string startup_id) {
   }
 }
 
+void MuonClient::NotifyAppStateChanged() {
+  for (const auto& [id, browser] : browsers_by_id_) {
+    if (!browser || !browser->IsValid()) continue;
+    const auto frame = browser->GetMainFrame();
+    if (frame && frame->IsValid())
+      frame->ExecuteJavaScript(
+          "globalThis.dispatchEvent(new Event('muon-app-state-change'))", "", 0);
+  }
+}
+
 void MuonClient::OnAfterCreated(CefRefPtr<CefBrowser> browser) {
   CEF_REQUIRE_UI_THREAD();
   {
@@ -1443,6 +1460,7 @@ void MuonClient::OnAfterCreated(CefRefPtr<CefBrowser> browser) {
   }
   browsers_by_id_[browser->GetIdentifier()] = browser;
   NotifyMuonLauncherStarted();
+  NotifyAppStateChanged();
   const auto browser_view = CefBrowserView::GetForBrowser(browser);
   if (browser_view) {
     RegisterMuonTitleBarBrowserViewBrowser(
@@ -1667,6 +1685,7 @@ void MuonClient::OnBeforeClose(CefRefPtr<CefBrowser> browser) {
   ClearContextMenuRegistrationForBrowser(browser_id);
   ClearTrayRegistrationsForBrowser(browser_id);
   browsers_by_id_.erase(browser_id);
+  NotifyAppStateChanged();
   {
     std::ostringstream log;
     log << "MuonClient OnBeforeClose after_erase this="
@@ -4086,6 +4105,7 @@ void MuonClient::DispatchBuiltinBrowserCall(
       }
       SendPluginResult(call.context, call.frame, call.call_id, result);
       ShowMuonWindow(window);
+      NotifyAppStateChanged();
       break;
     }
     case MuonBuiltinBrowserFunctionKind::Hide: {
@@ -4097,6 +4117,7 @@ void MuonClient::DispatchBuiltinBrowserCall(
       }
       SendPluginResult(call.context, call.frame, call.call_id, result);
       window->Hide();
+      NotifyAppStateChanged();
       break;
     }
     case MuonBuiltinBrowserFunctionKind::Focus: {
@@ -4138,6 +4159,7 @@ void MuonClient::DispatchBuiltinBrowserCall(
       }
       SendPluginResult(call.context, call.frame, call.call_id, result);
       window->Minimize();
+      NotifyAppStateChanged();
       break;
     }
     case MuonBuiltinBrowserFunctionKind::Maximize: {
@@ -4149,6 +4171,7 @@ void MuonClient::DispatchBuiltinBrowserCall(
       }
       SendPluginResult(call.context, call.frame, call.call_id, result);
       window->Maximize();
+      NotifyAppStateChanged();
       break;
     }
     case MuonBuiltinBrowserFunctionKind::Restore: {
@@ -4160,6 +4183,7 @@ void MuonClient::DispatchBuiltinBrowserCall(
       }
       SendPluginResult(call.context, call.frame, call.call_id, result);
       window->Restore();
+      NotifyAppStateChanged();
       break;
     }
     case MuonBuiltinBrowserFunctionKind::SetTitleBarVisibility: {
@@ -4219,6 +4243,36 @@ void MuonClient::DispatchBuiltinBrowserCall(
         RejectPluginCall(call, error_message);
         return;
       }
+      SendPluginResult(call.context, call.frame, call.call_id, result);
+      break;
+    }
+    case MuonBuiltinBrowserFunctionKind::AppGetCapabilities:
+      result.value.type = CreateMuonPrimitiveType(MUON_TYPE_STRING);
+      result.value.string_value = R"({"suspending":false,"resumed":false,"memoryPressure":false})";
+      SendPluginResult(call.context, call.frame, call.call_id, result);
+      break;
+    case MuonBuiltinBrowserFunctionKind::AppGetState:
+    case MuonBuiltinBrowserFunctionKind::AppWatchState: {
+      std::set<CefWindow*> windows;
+      size_t visible = 0;
+      bool active = false;
+      for (const auto& [id, browser] : browsers_by_id_) {
+        CefRefPtr<CefWindow> window;
+        if (!browser || !browser->IsValid() ||
+            !GetBrowserViewAndWindow(browser, nullptr, &window, &error_message) ||
+            window->IsClosed() || !windows.insert(window.get()).second) continue;
+        if (window->IsVisible() && !window->IsMinimized()) {
+          ++visible;
+          active |= window->IsActive();
+        }
+      }
+      std::ostringstream state;
+      state << std::boolalpha << R"({"windowCount":)" << windows.size()
+            << R"(,"visibleWindowCount":)" << visible
+            << R"(,"foreground":)" << (visible > 0)
+            << R"(,"active":)" << active << "}";
+      result.value.type = CreateMuonPrimitiveType(MUON_TYPE_STRING);
+      result.value.string_value = state.str();
       SendPluginResult(call.context, call.frame, call.call_id, result);
       break;
     }

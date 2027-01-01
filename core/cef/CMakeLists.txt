@@ -1351,7 +1351,7 @@ else()
     COMMAND npm run build:service-renderer --workspace muon-core
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../.."
     DEPENDS renderer/services.ts renderer/launcher.ts renderer/fs-setup.js service-renderer.vite.config.ts
-      renderer/abort.js renderer/documents.ts ../common/renderer/documents.ts
+      renderer/abort.js renderer/documents.ts ../common/renderer/documents.ts ../common/renderer/app-state.ts
       renderer/file-drops.js
       ../../sdk/src/sqlite.ts ../common/renderer/sqlite.ts
       ../common/renderer/services.ts ../common/build-service-renderer.mts

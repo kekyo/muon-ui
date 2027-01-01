@@ -3,6 +3,15 @@
 // Under MIT.
 // https://github.com/kekyo/muon-ui
 
+declare module "muon:app" {
+  /** Inspect lifecycle notifications. */
+  export const getCapabilities: MuonAppApi["getCapabilities"];
+  /** Read the current application state. */
+  export const getState: MuonAppApi["getState"];
+  /** Monitor application state. */
+  export const watchState: MuonAppApi["watchState"];
+}
+
 declare module "muon:documents" {
   /** Inspect individual document features. */
   export const getCapabilities: MuonDocumentsApi["getCapabilities"];

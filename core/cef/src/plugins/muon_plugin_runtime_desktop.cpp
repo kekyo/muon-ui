@@ -6,6 +6,7 @@
 
 #include "plugins/muon_plugin_runtime.h"
 #include "muon_filesystem.h"
+#include "muon_service_renderer_generated.h"
 
 #include "browser/muon_builtin_browser.h"
 #include "config/muon_paths.h"
@@ -100,6 +101,24 @@ CreateDesktopPlatformAdapter(
     browser_namespace.functions.push_back(std::move(function));
   }
   adapter->namespaces.push_back(std::move(browser_namespace));
+
+  MuonPluginRuntimePlatformNamespace app;
+  app.plugin_namespace = "muon.app";
+  app.setup_script = kMuonAppSetupScript;
+  adapter->reserved_namespaces.push_back(app.plugin_namespace);
+  using Kind = MuonBuiltinBrowserFunctionKind;
+  for (const auto& [name, kind] : {
+           std::pair{"getState", Kind::AppGetState},
+           std::pair{"watchState", Kind::AppWatchState},
+           std::pair{"getCapabilities", Kind::AppGetCapabilities}}) {
+    MuonPluginRuntimePlatformFunction function;
+    function.js_name = std::string("__") + name;
+    function.public_name = name;
+    function.return_type = CreateMuonPrimitiveType(MUON_TYPE_STRING);
+    function.route_id = static_cast<uint32_t>(kind);
+    app.functions.push_back(std::move(function));
+  }
+  adapter->namespaces.push_back(std::move(app));
 
   adapter->initialize = [](
       const muon_plugin_init_context* context,

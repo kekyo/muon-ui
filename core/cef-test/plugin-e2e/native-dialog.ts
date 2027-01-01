@@ -13,6 +13,7 @@ import { spawn } from "node:child_process";
 import { PNG } from "pngjs";
 import {
   mkdtemp as makeHostDirectory,
+  readFile,
   writeFile as writeHostFile,
 } from "node:fs/promises";
 import { tmpdir as hostTmpdir } from "node:os";
@@ -895,6 +896,56 @@ describeMuonPluginBridge("muon plugin bridge - native dialogs", () => {
       } finally {
         popupDriver?.close();
         await stopGestamentMuon(running);
+      }
+    });
+
+    it("edits the original document through a GTK selection and releases the reference", async () => {
+      const folder = await mkdtemp(join(tmpdir(), "muon-document-"));
+      const source = join(folder, "entry.txt");
+      await writeFile(source, "before", "utf8");
+      const running = await startGestamentDebugMuon();
+      try {
+        const title = "Choose editor document";
+        const buttonLabel = "Edit document";
+        await running.driver.navigate(
+          "data:text/html,<title>Document page</title>",
+          cdpCommandTimeoutMs,
+        );
+        await waitForMuonFsSelectFile(running.driver, cdpCommandTimeoutMs);
+        await running.driver.evaluate(`(() => {
+          window.documentTest = (async () => {
+            const doc = await muon.documents.open(${JSON.stringify({ title, buttonLabel, defaultPath: source })});
+            const before = new TextDecoder().decode(await doc.read());
+            await doc.write(new TextEncoder().encode("after"));
+            await doc.copyTo(${JSON.stringify(join(folder, "copy.txt"))});
+            await doc.release();
+            try { await doc.read(); } catch { return [before, doc.name, doc.writable]; }
+            throw Error("The document is still accessible");
+          })();
+          return true;
+        })()`);
+        const match = await findGestamentNativeWindow(
+          running.app,
+          title,
+          cdpCommandTimeoutMs,
+        );
+        const button = await findGestamentNativeDialogButtonByLabel(
+          running.app,
+          match.window,
+          buttonLabel,
+          cdpCommandTimeoutMs,
+        );
+        await button.click();
+        expect(await running.driver.evaluate("window.documentTest")).toEqual([
+          "before",
+          "entry.txt",
+          true,
+        ]);
+        expect(await readFile(source, "utf8")).toBe("after");
+        expect(await readFile(join(folder, "copy.txt"), "utf8")).toBe("after");
+      } finally {
+        await stopGestamentMuon(running);
+        await rm(folder, { recursive: true, force: true });
       }
     });
 
@@ -1940,6 +1991,49 @@ describeMuonPluginBridge("muon plugin bridge - native dialogs", () => {
       } finally {
         popupDriver?.close();
         await stopMuon(running, driver);
+      }
+    });
+
+    it("edits the original document through a Windows selection", async () => {
+      const folder = await mkdtemp(join(tmpdir(), "muon-document-"));
+      const source = join(folder, "entry.txt");
+      await writeFile(source, "before", "utf8");
+      const running = await startWindowsNativeDialogMuon();
+      let driver: CdpDriver | undefined;
+      try {
+        driver = await connectToMuonCdp({
+          port: MUON_PORT,
+          timeoutMs: cdpCommandTimeoutMs,
+        });
+        await driver.navigate(
+          "data:text/html,<title>Document page</title>",
+          cdpCommandTimeoutMs,
+        );
+        await waitForMuonFsSelectFile(driver, cdpCommandTimeoutMs);
+        const title = "Choose editor document";
+        await driver.evaluate(`(() => {
+          window.documentTest = (async () => {
+            const doc = await muon.documents.open(${JSON.stringify({ title, defaultPath: source })});
+            const before = new TextDecoder().decode(await doc.read());
+            await doc.write(new TextEncoder().encode("after"));
+            const after = new TextDecoder().decode(await doc.read());
+            await doc.release();
+            return [doc.name, before, after];
+          })();
+          return true;
+        })()`);
+        await selectWindowsDialogFile(
+          await waitForWindowsDialogByTitle(title),
+          source,
+        );
+        expect(await driver.evaluate("window.documentTest")).toEqual([
+          "entry.txt",
+          "before",
+          "after",
+        ]);
+      } finally {
+        await stopMuon(running, driver);
+        await rm(folder, { recursive: true, force: true });
       }
     });
 

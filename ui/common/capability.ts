@@ -12,6 +12,9 @@ declare const __MUON_NOTIFICATION_RENDERER_SOURCE__: string;
 declare const __MUON_SERVER_RENDERER_SOURCE__: string;
 declare const __MUON_PERMISSION_RENDERER_SOURCE__: string;
 declare const __MUON_SERVICE_RENDERER_SOURCE__: string;
+declare const __MUON_FS_SETUP_SOURCE__: string;
+declare const __MUON_FILE_DROPS_SOURCE__: string;
+declare const __MUON_ABORT_SOURCE__: string;
 
 /**
  * Import-side capability rule for muon plugin virtual modules.
@@ -218,8 +221,23 @@ const defaultMuonCapabilityFunctionPaths = [
   "muon.services.acquire",
   "muon.services.getState",
   "muon.services.setAutostart",
+  "muon.services.requestHttpOrigin",
+  "muon.services.getApprovedHttpOrigins",
+  "muon.services.revokeHttpOrigin",
   "muon.services.watchState",
   "muon.server.createServer",
+  "muon.share.getCapabilities",
+  "muon.share.send",
+  "muon.activation.getCapabilities",
+  "muon.activation.getPendingEvents",
+  "muon.activation.watchEvents",
+  "muon.activation.acknowledgeEvent",
+  "muon.activation.read",
+  "muon.activation.copyTo",
+  "muon.activation.release",
+  "muon.app.getCapabilities",
+  "muon.app.getState",
+  "muon.app.watchState",
   "muon.browser.reload",
   "muon.browser.hardReload",
   "muon.browser.toggleFullscreen",
@@ -238,6 +256,8 @@ const defaultMuonCapabilityFunctionPaths = [
   "muon.browser.setTitleBarVisibility",
   "muon.browser.setTitleBarIcon",
   "muon.browser.getWindowBounds",
+  "muon.browser.getFileDragCapabilities",
+  "muon.browser.watchFileDrops",
   "muon.browser.setWindowBounds",
   "muon.browser.setContextMenuItems",
   "muon.browser.clearContextMenuItems",
@@ -259,6 +279,18 @@ const defaultMuonCapabilityFunctionPaths = [
   "muon.executor.spawn",
   "muon.executor.loadLibrary",
   "muon.fs.readFile",
+  "muon.documents.getCapabilities",
+  "muon.documents.open",
+  "muon.documents.openMultiple",
+  "muon.documents.openDirectory",
+  "muon.documents.importFile",
+  "muon.documents.exportFile",
+  "muon.documents.read",
+  "muon.documents.write",
+  "muon.documents.list",
+  "muon.documents.release",
+  "muon.documents.copyTo",
+  "muon.documents.copyFrom",
   "muon.fs.writeFile",
   "muon.fs.readTextFile",
   "muon.fs.writeTextFile",
@@ -273,6 +305,8 @@ const defaultMuonCapabilityFunctionPaths = [
   "muon.fs.rmdir",
   "muon.fs.rename",
   "muon.fs.copyFile",
+  "muon.fs.getSpace",
+  "muon.fs.getCapabilities",
   "muon.fs.appendFile",
   "muon.fs.appendTextFile",
   "muon.fs.truncate",
@@ -1327,8 +1361,8 @@ const createGenericFunctionExport = (
 ): string => `export const ${exportName} = async (...args) =>
   await __muonCall(${JSON.stringify(capabilityId)}, ${JSON.stringify(functionPath)}, args);`;
 
-const createEnvironmentsJsonExport = (
-  exportName: "getConfigValues" | "getRuntimeInfo",
+const createJsonQueryExport = (
+  exportName: string,
   capabilityId: string,
   functionPath: string,
 ): string =>
@@ -1371,13 +1405,18 @@ const createPermissionModuleSource = (
 };
 
 const createModuleSource = (rule: ResolvedRule): string => {
-  const exportedFunctions = getExportedFunctions(
+  const authorized = getExportedFunctions(
     rule.namespace,
     rule.rule.allow,
     rule.functionPaths,
-  ).filter(
+  );
+  const exportedFunctions = authorized.filter(
     ([, path]) =>
-      path !== "muon.services.release" && path !== "muon.services.rpc",
+      !/^muon\.(documents|activation)\.(read|write|list|release|copyTo|copyFrom)$/u.test(
+        path,
+      ) &&
+      path !== "muon.services.release" &&
+      path !== "muon.services.rpc",
   );
   if (exportedFunctions.length === 0) {
     const hasWildcardAllow = rule.rule.allow.some(containsGlob);
@@ -1388,6 +1427,63 @@ const createModuleSource = (rule: ResolvedRule): string => {
     );
   }
 
+  if (rule.backend === "cef" && rule.namespace === "muon.app") {
+    return [
+      __MUON_SERVICE_RENDERER_SOURCE__,
+      "const call = globalThis.__muon_plugin_call;",
+      "const app = MuonServiceRenderer.createMuonAppApi(name => call(" +
+        JSON.stringify(rule.id) +
+        ", 'muon.app.'+name, []));",
+      ...exportedFunctions.map(
+        ([name]) => "export const " + name + " = app." + name + ";",
+      ),
+    ].join("\n");
+  }
+  if (
+    rule.backend === "cef" &&
+    ["muon.documents", "muon.activation"].includes(rule.namespace)
+  ) {
+    return [
+      __MUON_ABORT_SOURCE__,
+      __MUON_SERVICE_RENDERER_SOURCE__,
+      "const call = globalThis.__muon_plugin_call;",
+      "const docs = {",
+      ...authorized.map(
+        ([name, path]) =>
+          `__${name}: (...args) => call(${JSON.stringify(rule.id)}, ${JSON.stringify(path)}, args),`,
+      ),
+      "};",
+      "MuonServiceRenderer.installMuonCefDocumentsApi(docs, name => " +
+        JSON.stringify(authorized.map(([name]) => name)) +
+        ".includes(name), runAbortable, " +
+        (rule.namespace === "muon.activation") +
+        ");",
+      ...exportedFunctions.map(
+        ([name]) => `export const ${name} = docs.${name};`,
+      ),
+    ].join("\n");
+  }
+  // Reuse the native namespace setup so validated imports have exactly the
+  // same option normalization, abort leases and result types as simple mode.
+  if (rule.backend === "cef" && rule.namespace === "muon.fs") {
+    const methods = exportedFunctions.map(([name, path]) => {
+      const native = name === "watch" ? "__watchRpc" : "__" + name;
+      return `${native}: (...args) => call(${JSON.stringify(rule.id)}, ${JSON.stringify(path)}, args)`;
+    });
+    return [
+      "const call = globalThis.__muon_plugin_call;",
+      "const fs = {" + methods.join(",\n") + "};",
+      "((namespace, isAllowed) => {",
+      __MUON_ABORT_SOURCE__,
+      __MUON_FS_SETUP_SOURCE__,
+      "})(fs, name => " +
+        JSON.stringify(exportedFunctions.map(([name]) => name)) +
+        ".includes(name));",
+      ...exportedFunctions.map(
+        ([name]) => `export const ${name} = fs.${name};`,
+      ),
+    ].join("\n");
+  }
   const usesBrowserContextMenuHelpers = exportedFunctions.some(
     ([exportName]) =>
       rule.namespace === "muon.browser" &&
@@ -1404,6 +1500,14 @@ const createModuleSource = (rule: ResolvedRule): string => {
         exportName === "removeTray"),
   );
   const exports = exportedFunctions.map(([exportName, functionPath]) => {
+    if (rule.backend === "cef" && functionPath === "muon.share.getCapabilities")
+      return createJsonQueryExport(exportName, rule.id, functionPath);
+    if (rule.backend === "cef" && functionPath === "muon.share.send")
+      return (
+        "export const send = async () => await __muonCall(" +
+        JSON.stringify(rule.id) +
+        ", 'muon.share.send', []);"
+      );
     if (rule.backend === "cef" && rule.namespace === "muon.launcher")
       return `export const ${exportName} = __muonLauncher[${JSON.stringify(exportName)}];`;
     if (rule.namespace === "muon.sqlite")
@@ -1420,6 +1524,22 @@ const createModuleSource = (rule: ResolvedRule): string => {
     if (rule.backend === "android") {
       return createGenericFunctionExport(exportName, rule.id, functionPath);
     }
+    if (
+      rule.backend === "cef" &&
+      functionPath === "muon.browser.watchFileDrops"
+    ) {
+      return (
+        __MUON_FILE_DROPS_SOURCE__ +
+        "\nexport const watchFileDrops = (listener, options) => watchMuonFileDrops(() => __muonCall(" +
+        JSON.stringify(rule.id) +
+        ", 'muon.browser.watchFileDrops', []), listener, options);"
+      );
+    }
+    if (
+      rule.backend === "cef" &&
+      functionPath === "muon.browser.getFileDragCapabilities"
+    )
+      return createJsonQueryExport(exportName, rule.id, functionPath);
     if (rule.namespace === "muon.notifications") {
       return `export const ${exportName} = __muonNotifications[${JSON.stringify(exportName)}];`;
     }
@@ -1430,7 +1550,7 @@ const createModuleSource = (rule: ResolvedRule): string => {
       rule.namespace === "muon.environments" &&
       (exportName === "getConfigValues" || exportName === "getRuntimeInfo")
     ) {
-      return createEnvironmentsJsonExport(exportName, rule.id, functionPath);
+      return createJsonQueryExport(exportName, rule.id, functionPath);
     }
     if (
       rule.namespace === "muon.environments" &&

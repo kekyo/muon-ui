@@ -6,9 +6,19 @@
 
 #include "muon_android_files.h"
 #include <cassert>
+#include <cerrno>
 #include <cstring>
 #include <filesystem>
 #include <unistd.h>
+
+// Fail a real copy after the first block without filling the host volume.
+static bool disk_full = false;
+extern "C" ssize_t __real_write(int fd, const void* data, size_t size);
+extern "C" ssize_t __wrap_write(int fd, const void* data, size_t size) {
+  if (!disk_full) return __real_write(fd, data, size);
+  errno = ENOSPC;
+  return -1;
+}
 
 int main() {
   char directory[] = "/tmp/muon-android-fs-XXXXXX";
@@ -84,7 +94,41 @@ int main() {
   assert(!call("exists", R"(["tree"])").bool_value && call("exists", R"(["file"])").bool_value);
   call("rm", R"(["missing",{"force":true}])");
   call("writeTextFile", R"(["file","コピー","utf8"])");
+  const auto space = call("getSpace", R"(["."])").string_value;
+  assert(space.find("\"available\":\"") != std::string::npos);
+  assert(space.find("\"total\":\"") != std::string::npos);
+  try { call("copyFile", R"(["file","link",{}])"); assert(false); } catch (const std::exception&) {}
   call("copyFile", R"(["file","copy",{"overwrite":false}])");
+  call("truncate", R"(["file",{"length":1000000}])");
+  const char copy_args[] = R"(["file","copy",{}])";
+  muon_internal::MuonJsonDocument copy_doc(yyjson_read(copy_args, sizeof(copy_args) - 1, 0));
+  try {
+    RunMuonAndroidFileOperation("copyFile", directory, yyjson_doc_get_root(copy_doc.get()), {}, canceled,
+      [&](uint64_t current, uint64_t total) {
+        assert(current > 0 && current < total && total == 1000000);
+        canceled = true;
+      });
+    assert(false);
+  } catch (const std::exception&) { assert(canceled); }
+  canceled = false;
+  assert(call("readTextFile", R"(["copy","utf8"])").string_value == "コピー");
+  try {
+    RunMuonAndroidFileOperation("copyFile", directory, yyjson_doc_get_root(copy_doc.get()), {}, canceled,
+      [](uint64_t, uint64_t) { disk_full = true; });
+    assert(false);
+  } catch (const std::system_error& e) {
+    disk_full = false;
+    assert(e.code().value() == ENOSPC);
+  }
+  assert(call("readTextFile", R"(["copy","utf8"])").string_value == "コピー");
+  for (const auto& item : std::filesystem::directory_iterator(directory)) {
+    assert(!item.path().filename().string().starts_with(".muon-copy-"));
+  }
+  call("truncate", R"(["file",{"length":0}])");
+  RunMuonAndroidFileOperation("copyFile", directory, yyjson_doc_get_root(copy_doc.get()), {}, canceled,
+    [](uint64_t current, uint64_t total) { assert(current == 0 && total == 0); });
+  assert(read(R"(["copy",{}])").empty());
+  call("writeTextFile", R"(["copy","コピー","utf8"])");
   try { call("copyFile", R"(["file","copy",{"overwrite":false}])"); assert(false); } catch (const std::exception&) {}
   call("rename", R"(["copy","renamed"])");
   assert(call("readTextFile", R"(["renamed","utf8"])").string_value == "コピー");

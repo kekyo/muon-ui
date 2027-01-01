@@ -102,6 +102,7 @@ void MuonServiceProtocol::CloseOwner(const std::string& owner) {
   std::erase_if(policies_, [&](const auto& item) { return item.second.owner == owner; });
   std::erase_if(observations_, [&](const auto& item) { return item.second.owner == owner; });
   std::erase_if(ui_pending_, [&](const auto& item) { return item.first == owner; });
+  if (ui_.release_notifications) ui_.release_notifications(owner);
   std::erase_if(rpc_pending_, [&](const auto& item) { return item.first == owner; });
   controller_.ReleaseOwner(owner);
   if (communication_.close_owner) communication_.close_owner(owner);
@@ -129,7 +130,16 @@ bool MuonServiceProtocol::Receive(const std::string& owner, const std::string& j
       if (observation.owner == owner && observation.request == request) return false;
     }
     const auto op = Text(root, "op");
-    if (op == "configureStartup") {
+    if (op == "notification") {
+      if (!ui_.notification || controller_.IsShuttingDown()) throw std::invalid_argument("Notifications unavailable");
+      const auto action = Text(root, "action");
+      const auto value = Text(root, "value");
+      ui_pending_.emplace(owner, request);
+      ui_.notification(owner, action, value, [this, owner, request](std::string result, std::string error) {
+        if (!ui_pending_.erase({owner, request})) return;
+        send_(owner, error.empty() ? Reply(request, result) : Failure(request, "notification-error", error));
+      });
+    } else if (op == "configureStartup") {
       if (!ui_.configure || controller_.IsShuttingDown())
         throw std::invalid_argument("Login startup configuration is unavailable");
       auto* startup = yyjson_obj_get(root, "startup");
@@ -140,6 +150,16 @@ bool MuonServiceProtocol::Receive(const std::string& owner, const std::string& j
       ui_.configure(text.get(), [this, owner, request](const std::string& error) {
         if (ui_pending_.erase({owner, request}) == 0) return;
         send_(owner, error.empty() ? Reply(request, "null") : Failure(request, "registration-failed", error));
+      });
+    } else if (op == "checkHttpOrigin" || op == "approveHttpOrigin" || op == "persistHttpOrigin" ||
+               op == "getApprovedHttpOrigins" || op == "revokeHttpOrigin") {
+      if (!ui_.http || controller_.IsShuttingDown()) throw std::invalid_argument("HTTP approvals unavailable");
+      const auto service = Text(root, "serviceId");
+      const auto origin = op == "getApprovedHttpOrigins" ? "" : Text(root, "origin");
+      ui_pending_.emplace(owner, request);
+      ui_.http(service, op, origin, [this, owner, request](std::string json, std::string error) {
+        if (ui_pending_.erase({owner, request}) == 0) return;
+        send_(owner, error.empty() ? Reply(request, json) : Failure(request, "permission-denied", error));
       });
     } else if (op == "getUiAutostart") {
       if (!ui_.get) throw std::invalid_argument("UI autostart is unavailable");

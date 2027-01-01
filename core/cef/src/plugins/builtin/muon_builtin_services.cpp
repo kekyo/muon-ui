@@ -5,6 +5,9 @@
  */
 #include "plugins/builtin/muon_builtin_services.h"
 #include "plugins/builtin/muon_builtin_completion.h"
+#include "plugins/builtin/muon_builtin_fs_dialogs.h"
+#include "muon_json_helpers.h"
+#include <map>
 #include "services/muon_service_session.h"
 #include "config/muon_config.h"
 #include "config/muon_paths.h"
@@ -111,6 +114,68 @@ static cardio::promise<void> Invoke(std::shared_ptr<BuiltinServiceSession> state
   } catch (const std::exception& error) { muon_internal::CompleteMuonError(completion, error.what()); }
 }
 
+static std::map<std::string, std::shared_ptr<bool>> approval_pages;
+
+static cardio::promise<void> RequestOrigin(std::shared_ptr<BuiltinServiceSession> state,
+    muon_completion_func completion, std::string json, std::string owner) {
+  if (!state || owner.empty() || !approval_pages.empty()) {
+    muon_internal::CompleteMuonError(completion, "HTTP confirmation unavailable");
+    co_return;
+  }
+  try {
+    auto page = std::make_shared<bool>(true);
+    approval_pages[owner] = page;
+    const auto checked = co_await state->Call(owner, "checkHttpOrigin", json);
+    const auto parse = [](const std::string& text, const char* key) {
+      muon_internal::MuonJsonDocument document(yyjson_read(text.data(), text.size(), 0));
+      return muon_internal::ReadJsonString(yyjson_obj_get(yyjson_doc_get_root(document.get()), key));
+    };
+    const auto origin = parse(checked, "origin");
+    const auto id = parse(json, "serviceId");
+    if (!*page || origin.empty() || id.empty()) throw std::runtime_error("HTTP approval expired");
+    const auto message = "Allow service " + id + " to access all paths on " + origin + "?";
+    int choice = 0;
+#if defined(__linux__)
+    auto source = std::make_shared<cardio::promise_source<int>>();
+    auto response = source->get_promise();
+    muon_internal::ConfirmMuonHttpOrigin(message, [source](int value) { source->try_resolve(value); });
+    choice = co_await response;
+#elif defined(_WIN32)
+    const auto prompt = [&] {
+      const std::wstring question(message.begin(), message.end());
+      choice = MessageBoxW(nullptr, (question + L"\nAllow for this session?").c_str(),
+          L"Service network access", MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2) == IDYES ? 1 : 0;
+      if (choice && MessageBoxW(nullptr, (question + L"\nAlso allow after restart?").c_str(),
+          L"Remember service network access", MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2) == IDYES)
+        choice = 2;
+    };
+    co_await RunMuonServiceFileWork(prompt);
+#else
+    throw std::runtime_error("HTTP approval unavailable");
+#endif
+    if (!*page) throw std::runtime_error("HTTP approval expired");
+    std::string result;
+    if (choice == 1) result = co_await state->Call(owner, "approveHttpOrigin", json);
+    else if (choice == 2) result = co_await state->Call(owner, "persistHttpOrigin", json);
+    else result = "{\"origin\":\"" + origin + "\",\"approved\":false,\"persistent\":false}";
+    approval_pages.erase(owner);
+    muon_internal::CompleteMuonString(completion, result);
+  } catch (const std::exception& failure) {
+    approval_pages.erase(owner);
+    muon_internal::CompleteMuonError(completion, failure.what());
+  }
+}
+
+static void RequestHttpOrigin(muon_completion_func completion, const char* json, const char* owner) {
+  cardio::fire_and_forget(RequestOrigin(session, completion, json ? json : "", owner ? owner : ""));
+}
+
+static void GetApprovedHttpOrigins(muon_completion_func completion, const char* json, const char* owner) {
+  cardio::fire_and_forget(Invoke(session, completion, "getApprovedHttpOrigins", json ? json : "", owner ? owner : ""));
+}
+static void RevokeHttpOrigin(muon_completion_func completion, const char* json, const char* owner) {
+  cardio::fire_and_forget(Invoke(session, completion, "revokeHttpOrigin", json ? json : "", owner ? owner : ""));
+}
 static void Acquire(muon_completion_func completion, const char* json, const char* owner) {
   cardio::fire_and_forget(Invoke(session, completion, "acquire", json ? json : "", owner ? owner : ""));
 }
@@ -129,7 +194,12 @@ static void WatchState(muon_completion_func completion, const char* json, const 
 static void Rpc(muon_completion_func completion, const char* json, const char* owner) {
   cardio::fire_and_forget(Invoke(session, completion, "rpc", json ? json : "", owner ? owner : ""));
 }
-static void ReleaseOwner(const char* owner) { if (session && owner) session->ReleaseOwner(owner); }
+static void ReleaseOwner(const char* owner) {
+  if (!owner) return;
+  const auto found = approval_pages.find(owner);
+  if (found != approval_pages.end()) *found->second = false;
+  if (session) session->ReleaseOwner(owner);
+}
 
 static cardio::promise<void> StopAsync(std::shared_ptr<BuiltinServiceSession> state,
     std::shared_ptr<UiOnlyLogin> local, bool shutdown, muon_plugin_stop_completion completion, void* data) {
@@ -163,12 +233,21 @@ static const muon_plugin_function_metadata state_function = {
     "__getState", reinterpret_cast<muon_native_function>(&GetState), {2, arguments, &string_type}, "getState"};
 static const muon_plugin_function_metadata autostart_function = {
     "__setAutostart", reinterpret_cast<muon_native_function>(&SetAutostart), {2, arguments, &string_type}, "setAutostart"};
+static const muon_plugin_function_metadata request_origin_function = {
+    "__requestHttpOrigin", reinterpret_cast<muon_native_function>(&RequestHttpOrigin), {2, arguments, &string_type}, "requestHttpOrigin"};
+static const muon_plugin_function_metadata origins_function = {
+    "__getApprovedHttpOrigins", reinterpret_cast<muon_native_function>(&GetApprovedHttpOrigins),
+    {2, arguments, &string_type}, "getApprovedHttpOrigins"};
+static const muon_plugin_function_metadata revoke_origin_function = {
+    "__revokeHttpOrigin", reinterpret_cast<muon_native_function>(&RevokeHttpOrigin),
+    {2, arguments, &string_type}, "revokeHttpOrigin"};
 static const muon_plugin_function_metadata watch_function = {
     "__watchState", reinterpret_cast<muon_native_function>(&WatchState), {2, arguments, &string_type}, "watchState"};
 static const muon_plugin_function_metadata rpc_function = {
     "__rpc", reinterpret_cast<muon_native_function>(&Rpc), {2, arguments, &string_type}, "rpc"};
 static const muon_plugin_function_metadata* const functions[] = {
-    &acquire_function, &release_function, &state_function, &autostart_function, &watch_function, &rpc_function, nullptr};
+    &acquire_function, &release_function, &state_function, &autostart_function, &request_origin_function,
+    &origins_function, &revoke_origin_function, &watch_function, &rpc_function, nullptr};
 static const muon_plugin_namespace service_namespace{"muon.services", kMuonServiceSetupScript, functions};
 static const muon_plugin_namespace* const namespaces[] = {&service_namespace, nullptr};
 static const muon_plugin_metadata metadata{namespaces, &Stop, &ReleaseOwner};
@@ -207,6 +286,20 @@ static std::string StartupMetadata(const MuonConfig& config,
   yyjson_mut_obj_add_strcpy(document.get(), root, "source", options.launch_source.c_str());
   yyjson_mut_obj_add_strcpy(document.get(), root, "id", options.appimage_id.c_str());
   yyjson_mut_obj_add_bool(document.get(), root, "refresh", refresh);
+  if (config.notifications.enabled && !config.service_registry.empty()) {
+    auto* settings = yyjson_mut_obj(document.get());
+    yyjson_mut_obj_add_val(document.get(), root, "notifications", settings);
+    const auto add = [&](const char* key, const std::string& value) {
+      yyjson_mut_obj_add_strcpy(document.get(), settings, key, value.c_str());
+    };
+    add("appId", config.app_id);
+    add("desktopId", config.desktop_id);
+    add("category", config.notifications.default_category);
+    add("launcher", muon_internal::FilesystemPathToUtf8(config.launcher_path));
+    add("displayName", config.notifications.windows_display_name);
+    add("icon", muon_internal::FilesystemPathToUtf8(config.notifications.windows_icon_path));
+    add("activator", config.notifications.windows_activator_clsid);
+  }
   auto* arguments = yyjson_mut_arr(document.get());
   yyjson_mut_obj_add_val(document.get(), root, "arguments", arguments);
   yyjson_mut_arr_add_str(document.get(), arguments, "--muon-autostart");
@@ -286,6 +379,19 @@ std::shared_ptr<MuonServiceSession> CreateMuonBuiltinServiceSession(const MuonCo
       muon_internal::FilesystemPathToUtf8(executable),
       muon_internal::FilesystemPathToUtf8(config.service_registry), endpoint,
       muon_internal::FilesystemPathToUtf8(config.browser.profile / "services"), startup, false, login_launch});
+}
+
+MuonNotificationHostCall GetMuonServiceNotificationTransport(const MuonConfig& config) {
+#if defined(__APPLE__)
+  (void)config;
+  return {};
+#else
+  if (!session || !config.notifications.enabled || config.service_development || config.service_registry.empty())
+    return {};
+  return [state = session](std::string owner, std::string json) {
+    return state->Call(std::move(owner), "notification", std::move(json));
+  };
+#endif
 }
 
 void InitializeMuonBuiltinServices(const MuonConfig& config,

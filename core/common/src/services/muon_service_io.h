@@ -14,6 +14,7 @@
 /** Runs file work on a platform pool, completing on the owner dispatcher. */
 using MuonServiceIoSubmit = std::function<void(std::function<void()>, std::function<void(std::string)>)>;
 
+class MuonServiceHttpApprovals;
 struct MuonServiceHttpHop;
 struct MuonServiceHttpResult;
 class MuonServiceIoCancellation;
@@ -42,7 +43,11 @@ struct MuonServiceIoSettings {
   std::function<std::shared_ptr<MuonServiceServer>(const std::string&)> server{}; /**< Opens a generation backend only when granted. */
   std::function<std::shared_ptr<MuonServiceIoBackend>()> sqlite{}; /**< Opens the generation's independent SQLite connection table. */
   MuonServiceHttpTransport http{}; /**< OS HTTP/TLS transport. */
+  std::shared_ptr<MuonServiceHttpApprovals> http_approvals{}; /**< Independent service approval set. */
   std::function<MuonServiceIoReply(const std::string&)> set_foreground_types{}; /**< Android generation callback, run on the owner dispatcher. */
+  std::string service_id{}; /**< Trusted service ID used to isolate notification identities. */
+  /** Cancel by qualified ID, or post validated JSON. Completes on the owner dispatcher. */
+  std::function<void(bool, std::string, std::function<void(MuonServiceIoReply)>)> notification{};
 };
 
 /** Owned buffers for one portable I/O request. */

@@ -28,11 +28,36 @@
 {{if notificationsEnabled}}
         <meta-data android:name="dev.muon.notifications.smallIcon" android:resource="@drawable/muon_notification_small" />
 {{end}}
-        <activity android:name="dev.muon.runtime.MuonAppActivity" android:exported="true">
+        <activity android:name="dev.muon.runtime.MuonAppActivity" android:exported="true"{{if activationEnabled}} android:launchMode="singleTop"{{end}}>
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+{{for scheme activationSchemes}}
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="{{scheme}}" />
+            </intent-filter>
+{{end}}
+{{for mime activationTypes}}
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:mimeType="{{mime}}" />
+            </intent-filter>
+{{end}}
+{{for mime shareTypes}}
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+{{if shareMultiple}}
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+{{end}}
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="{{mime}}" />
+            </intent-filter>
+{{end}}
         </activity>
 {{if servicesEnabled}}
         <receiver android:name="dev.muon.runtime.MuonServiceBootReceiver"

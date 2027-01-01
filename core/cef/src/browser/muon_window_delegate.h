@@ -21,6 +21,8 @@
  */
 class MuonWindowCloseHandler {
  public:
+  /** Ask all application windows to refresh their shared lifecycle state. */
+  virtual void NotifyAppStateChanged() = 0;
   /**
    * Cancels pending filesystem dialogs and retries closing the owner window.
    *

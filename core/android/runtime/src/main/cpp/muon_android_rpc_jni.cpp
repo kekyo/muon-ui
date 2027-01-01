@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdlib>
 #include <cmath>
 #include <cstdint>
@@ -42,6 +43,7 @@ struct MuonAndroidResolvedRoute {
 // the routing table and the generation-checked RPC completion on its Looper.
 struct AndroidPageFileWork {
   MuonAndroidFileRequest request;
+  std::atomic_bool progress_pending{false};
   cardio::promise_source<MuonRpcCallResult> finished;
   AndroidPageFileWork(std::string directory, std::string operation, MuonAndroidWireMessage message)
       : request(std::move(directory), std::move(operation), std::move(message)) {}
@@ -116,10 +118,26 @@ static const std::vector<std::string> kFilesystemFunctionPaths = {
     "muon.fs.readdir",        "muon.fs.mkdir",
     "muon.fs.rm",             "muon.fs.unlink",
     "muon.fs.rmdir",          "muon.fs.rename",
+    "muon.fs.getCapabilities", "muon.fs.getSpace",
     "muon.fs.copyFile",       "muon.fs.appendFile",
     "muon.fs.appendTextFile", "muon.fs.truncate",
     "muon.fs.realpath",       "muon.fs.readlink",
     "muon.fs.symlink",        "muon.fs.watch",
+};
+
+static const std::vector<std::string> kDocumentFunctionPaths = {
+    "muon.documents.getCapabilities",
+    "muon.documents.open",
+    "muon.documents.openMultiple",
+    "muon.documents.openDirectory",
+    "muon.documents.importFile",
+    "muon.documents.exportFile",
+    "muon.documents.read",
+    "muon.documents.write",
+    "muon.documents.copyTo",
+    "muon.documents.copyFrom",
+    "muon.documents.list",
+    "muon.documents.release",
 };
 
 static const std::vector<std::string> kPlatformFunctionPaths = {
@@ -128,6 +146,9 @@ static const std::vector<std::string> kPlatformFunctionPaths = {
     "muon.services.release",
     "muon.services.getState",
     "muon.services.setAutostart",
+    "muon.services.requestHttpOrigin",
+    "muon.services.getApprovedHttpOrigins",
+    "muon.services.revokeHttpOrigin",
     "muon.services.watchState",
     "muon.services.rpc",
     "muon.environments.getConfigValues",
@@ -139,6 +160,14 @@ static const std::vector<std::string> kPlatformFunctionPaths = {
     "muon.environments.getVariables",
     "muon.environments.getProcessId",
     "muon.environments.getRuntimeInfo",
+    "muon.share.getCapabilities", "muon.share.send",
+    "muon.activation.getCapabilities", "muon.activation.getPendingEvents",
+    "muon.activation.watchEvents",
+    "muon.activation.acknowledgeEvent",
+    "muon.activation.read",
+    "muon.activation.copyTo",
+    "muon.activation.release",
+    "muon.app.getCapabilities", "muon.app.getState", "muon.app.watchState",
     "muon.browser.reload",
     "muon.browser.toggleFullscreen",
     "muon.browser.enterFullscreen",
@@ -147,6 +176,7 @@ static const std::vector<std::string> kPlatformFunctionPaths = {
     "muon.browser.zoomOut",
     "muon.browser.resetZoom",
     "muon.browser.close",
+    "muon.browser.getFileDragCapabilities",
     "muon.android.systemBars.configure",
     "muon.android.systemBars.getState",
     "muon.android.systemBars.getInsets",
@@ -264,20 +294,44 @@ static cardio::promise<void> FinishFileWork(std::weak_ptr<AndroidFileCalls> pend
   dispatcher.reset();
 }
 
+static bool SendJavaTextMessage(MuonAndroidRpcHost*, const std::string&, std::string*);
+
 static void SubmitFileWork(MuonAndroidRpcHost* state, const MuonRpcCallRequest& request,
                            MuonAndroidWireMessage& message, MuonRpcHostCompletion completion) {
   auto* env = GetAndroidEnvironment(state);
+  auto* arguments = yyjson_obj_get(yyjson_doc_get_root(message.document.get()), "arguments");
+  const auto report = request.capability.function_path == "muon.fs.copyFile" &&
+      yyjson_is_true(yyjson_obj_get(yyjson_arr_get_last(arguments), "progress"));
   auto work = std::make_shared<AndroidPageFileWork>(state->files_directory,
       request.capability.function_path.substr(sizeof("muon.fs.") - 1), std::move(message));
   auto& calls = *state->file_calls;
   if (const auto old = calls.find(request.call_id); old != calls.end()) old->second->request.Cancel();
   calls[request.call_id] = work;
   auto lease = RetainFileDispatcher(env);
+  MuonAndroidCopyProgress progress;
+  if (report) {
+    progress = [state, pending = std::weak_ptr(state->file_calls), id = request.call_id,
+                work, dispatcher = lease.get()](uint64_t bytes, uint64_t total) {
+      // Bound the backlog even when the page dispatcher is busy. The final
+      // report must be queued before the matching RPC result.
+      if (bytes != total && work->progress_pending.exchange(true)) return;
+      muon_internal::FireAndForgetOnDispatcher(dispatcher, [state, pending, id, work, bytes, total] {
+        work->progress_pending.store(false);
+        const auto current = pending.lock();
+        if (!current) return;
+        const auto item = current->find(id);
+        if (item == current->end() || item->second != work) return;
+        SendJavaTextMessage(state, "{\"version\":1,\"type\":\"progress\",\"callId\":" +
+            std::to_string(id) + ",\"transferred\":\"" + std::to_string(bytes) +
+            "\",\"total\":\"" + std::to_string(total) + "\"}", nullptr);
+      });
+    };
+  }
   muon_internal::MuonCurrentDispatcherScope owner_scope(lease.get());
   cardio::fire_and_forget(FinishFileWork(state->file_calls, work, std::move(lease), request.owner,
                                          request.call_id, std::move(completion)));
   try {
-    ScheduleFileWork(state, [work] { work->finished.resolve(work->request.Run()); });
+    ScheduleFileWork(state, [work, progress] { work->finished.resolve(work->request.Run(progress)); });
   } catch (const std::exception& error) {
     MuonRpcCallResult failure;
     failure.error_message = error.what();
@@ -1206,6 +1260,8 @@ static bool InitializeHost(MuonAndroidRpcHost* state,
     return false;
   }
   auto filesystem_policy = std::shared_ptr<MuonPluginPolicy>{};
+  auto document_policy = std::shared_ptr<MuonPluginPolicy>{};
+  if (!CreateBuiltinPolicy(state, kDocumentFunctionPaths, &document_policy, error_message)) return false;
   if (!CreateBuiltinPolicy(state, kFilesystemFunctionPaths, &filesystem_policy,
                            error_message)) {
     return false;
@@ -1215,17 +1271,33 @@ static bool InitializeHost(MuonAndroidRpcHost* state,
   auto service_policy = std::shared_ptr<MuonPluginPolicy>{};
   if (!CreateBuiltinPolicy(state,
       {"muon.services.acquire", "muon.services.release", "muon.services.getState",
-       "muon.services.setAutostart", "muon.services.watchState", "muon.services.rpc"},
+       "muon.services.setAutostart", "muon.services.requestHttpOrigin", "muon.services.getApprovedHttpOrigins",
+       "muon.services.revokeHttpOrigin", "muon.services.watchState", "muon.services.rpc"},
       &service_policy, error_message)) {
     return false;
   }
+  auto share_policy = std::shared_ptr<MuonPluginPolicy>{};
+  if (!CreateBuiltinPolicy(state, {"muon.share.getCapabilities", "muon.share.send"},
+      &share_policy, error_message)) return false;
+  auto activation_policy = std::shared_ptr<MuonPluginPolicy>{};
+  if (!CreateBuiltinPolicy(state, {"muon.activation.getCapabilities",
+      "muon.activation.getPendingEvents",
+      "muon.activation.watchEvents",
+      "muon.activation.acknowledgeEvent",
+      "muon.activation.read",
+      "muon.activation.copyTo",
+      "muon.activation.release"},
+      &activation_policy, error_message)) return false;
+  auto app_policy = std::shared_ptr<MuonPluginPolicy>{};
+  if (!CreateBuiltinPolicy(state, {"muon.app.getCapabilities", "muon.app.getState",
+                                   "muon.app.watchState"}, &app_policy, error_message)) return false;
   auto browser_policy = std::shared_ptr<MuonPluginPolicy>{};
   if (!CreateBuiltinPolicy(
           state,
           {"muon.browser.reload", "muon.browser.toggleFullscreen",
            "muon.browser.enterFullscreen", "muon.browser.exitFullscreen",
            "muon.browser.zoomIn", "muon.browser.zoomOut",
-           "muon.browser.resetZoom", "muon.browser.close"},
+           "muon.browser.resetZoom", "muon.browser.close", "muon.browser.getFileDragCapabilities"},
           &browser_policy, error_message)) {
     return false;
   }
@@ -1336,8 +1408,12 @@ static bool InitializeHost(MuonAndroidRpcHost* state,
   };
   if (!state->validate_mode &&
       (!add_policy("environment-capability", environment_policy) ||
+      !add_policy("documents-capability", document_policy) ||
       !add_policy("sqlite-capability", sqlite_policy) ||
       !add_policy("services-capability", service_policy) ||
+      !add_policy("share-capability", share_policy) ||
+      !add_policy("activation-capability", activation_policy) ||
+      !add_policy("app-capability", app_policy) ||
       !add_policy("browser-capability", browser_policy) ||
       !add_policy("system-bars-capability", system_bars_policy) ||
       !add_policy("settings-capability", settings_policy) ||
@@ -1559,6 +1635,8 @@ Java_dev_muon_runtime_MuonRpcBridge_nativeCreateHost(
     state->permission_function_paths.push_back(prefix + "request");
   }
   state->platform_function_paths = kPlatformFunctionPaths;
+  state->platform_function_paths.insert(state->platform_function_paths.end(),
+      kDocumentFunctionPaths.begin(), kDocumentFunctionPaths.end());
   state->platform_function_paths.insert(state->platform_function_paths.end(),
       state->permission_function_paths.begin(), state->permission_function_paths.end());
   if (state->notifications_enabled) {

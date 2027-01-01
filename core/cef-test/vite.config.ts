@@ -9,7 +9,10 @@ import { defineConfig } from "vitest/config";
 import type { UserConfig } from "vite";
 import { buildMuonNotificationRenderer } from "../common/build-notification-renderer.mjs";
 import { buildMuonServerRenderer } from "../cef/build-server-renderer.ts";
-import { buildMuonServiceRenderer } from "../common/build-service-renderer.mts";
+import {
+  buildMuonFileRendererDefines,
+  buildMuonServiceRenderer,
+} from "../common/build-service-renderer.mts";
 import muonNodePackageJson from "../../node/package.json" with { type: "json" };
 
 const isValgrindRun = process.env.MUON_TEST_USE_VALGRIND === "1";
@@ -20,6 +23,7 @@ const testFile = "*.{test,spec}.?(c|m)[jt]s?(x)";
 
 export default defineConfig(async (): Promise<UserConfig> => ({
   define: {
+    ...(await buildMuonFileRendererDefines()),
     __MUON_SERVICE_RENDERER_SOURCE__: JSON.stringify(
       await buildMuonServiceRenderer(),
     ),

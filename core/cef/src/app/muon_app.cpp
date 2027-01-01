@@ -23,6 +23,7 @@
 #include "plugins/muon_js_bridge.h"
 #include "network/muon_network_policy.h"
 #include "plugins/builtin/muon_builtin_launcher.h"
+#include "plugins/builtin/muon_builtin_fs.h"
 #include "plugins/builtin/muon_builtin_environments.h"
 #include "plugins/builtin/muon_builtin_notifications.h"
 #include "plugins/builtin/muon_builtin_services.h"
@@ -42,6 +43,7 @@
 #include "include/views/cef_window.h"
 #include "include/wrapper/cef_helpers.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <set>
 #include <string>
@@ -649,6 +651,16 @@ bool MuonApp::OnAlreadyRunningAppRelaunch(CefRefPtr<CefCommandLine> command_line
                                          const CefString& current_directory) {
   CEF_REQUIRE_UI_THREAD();
   (void)current_directory;
+#if !defined(__APPLE__)
+  if (command_line && command_line->HasSwitch("muon-open")) {
+    CefCommandLine::ArgumentList values;
+    command_line->GetArguments(values);
+    std::vector<std::string> args;
+    for (const auto& value : values) args.push_back(value.ToString());
+    if (QueueMuonActivation(config_, args) && signal_activation_) signal_activation_();
+    return true;
+  }
+#endif
   // COM/D-Bus delivers the actual interaction separately. A launch flag alone
   // must neither create a Chrome window nor bypass durable token validation.
   return config_.notifications.enabled && command_line &&
@@ -728,8 +740,15 @@ void MuonApp::OnContextInitialized() {
   InitializeMuonBuiltinLauncher(config_.default_version_policy, config_.cef_update_mode,
                                 std::move(launcher_policy), plugin_capability_policies_);
   InitializeMuonBuiltinEnvironments(config_.config);
-  InitializeMuonBuiltinNotifications(config_);
+#if !defined(__APPLE__)
+  InitializeMuonBuiltinActivation(config_);
+  const auto startup = GetMuonStartupCommandLine();
+  const auto marker = std::find(startup.begin(), startup.end(), "--muon-open");
+  if (marker != startup.end() && marker + 1 != startup.end() && marker[1] == "--")
+    QueueMuonActivation(config_, std::vector<std::string>(marker + 2, startup.end()));
+#endif
   InitializeMuonBuiltinServices(config_, config_paths_);
+  InitializeMuonBuiltinNotifications(config_, GetMuonServiceNotificationTransport(config_));
   InitializeMuonBuiltinSqlite(config_);
   const auto rpc_bridge = CreateMuonCefRpcBridge();
   const auto plugin_runtime =
@@ -812,6 +831,9 @@ void MuonApp::OnContextInitialized() {
                      app_storage, config_.browser, title_bar_manifest,
                      title_bar_background_color, has_initial_title_bar_icon,
                      initial_title_bar_icon, config_.desktop_id));
+#if !defined(__APPLE__)
+  signal_activation_ = [client] { client->SignalActivation(); };
+#endif
   SetMuonBuiltinNotificationActivationHandler([client](std::string startup_id) {
     client->ActivateNotificationWindow(std::move(startup_id));
   });

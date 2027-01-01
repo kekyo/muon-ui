@@ -130,7 +130,15 @@ describe("Android capability modules", () => {
   });
 
   it("exports only Android browser functions for a wildcard", async () => {
-    Reflect.set(globalThis, "__muon_plugin_call", async () => undefined);
+    const support = { state: "unsupported", reason: "Use document selection" };
+    Reflect.set(
+      globalThis,
+      "__muon_plugin_call",
+      async (_id: string, path: string) =>
+        path === "muon.browser.getFileDragCapabilities"
+          ? { send: support, receive: support }
+          : undefined,
+    );
     const resolver = createMuonCapabilityModuleResolver("/app", {
       backend: "android",
       imports: [{ sources: ["src/**"], allow: ["muon.browser.*"] }],
@@ -143,6 +151,7 @@ describe("Android capability modules", () => {
       "close",
       "enterFullscreen",
       "exitFullscreen",
+      "getFileDragCapabilities",
       "reload",
       "resetZoom",
       "toggleFullscreen",
@@ -150,6 +159,43 @@ describe("Android capability modules", () => {
       "zoomOut",
     ]);
     await module.reload();
+    await expect(module.getFileDragCapabilities()).resolves.toEqual({
+      receive: support,
+      send: support,
+    });
+  });
+
+  it("exposes only the requested activation query to the page", async () => {
+    const resolver = createMuonCapabilityModuleResolver("/app", {
+      backend: "android",
+      imports: [
+        { sources: ["src/**"], allow: ["muon.activation.getCapabilities"] },
+      ],
+    });
+    const id = resolver.resolveId("muon:activation", "/app/src/main.ts")!.id;
+    Reflect.set(
+      globalThis,
+      "__muon_plugin_call",
+      async (_id: string, path: string) => {
+        expect(path).toBe("muon.activation.getCapabilities");
+        // The Android capability bridge converts native values to the public API.
+        return {
+          openFiles: { state: "supported", reason: null },
+          openUrl: {
+            state: "unsupported",
+            reason: "No matching handler declared",
+          },
+        };
+      },
+    );
+    const module = await import(
+      `data:text/javascript,${encodeURIComponent(resolver.load(id)!)}`
+    );
+    expect(Object.keys(module)).toEqual(["getCapabilities"]);
+    await expect(module.getCapabilities()).resolves.toMatchObject({
+      openFiles: { state: "supported" },
+      openUrl: { state: "unsupported" },
+    });
   });
 
   it.each(["cef", "android"] as const)(

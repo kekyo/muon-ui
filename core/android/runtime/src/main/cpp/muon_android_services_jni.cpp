@@ -22,6 +22,7 @@
 #include "muon_android_service_peer.h"
 #include "muon_android_service_source.h"
 #include "muon_android_service_http.h"
+#include "services/muon_service_http.h"
 #include "services/muon_service_server.h"
 #include "muon_android_service_plugins.h"
 
@@ -102,6 +103,7 @@ struct MuonAndroidServices {
   jmethodID start_method;
   jmethodID stopped_method;
   jmethodID foreground_types_method;
+  jmethodID notification_method;
   jmethodID event_method;
   jmethodID save_method;
   jmethodID disconnected_method;
@@ -121,6 +123,7 @@ struct MuonAndroidServices {
   std::map<std::pair<std::string, uint64_t>, AndroidServiceStart> starts;
   std::map<uint64_t, std::function<void()>> tasks;
   std::map<uint64_t, std::function<void(const std::string&)>> saves;
+  std::map<uint64_t, std::function<void(MuonServiceIoReply)>> notifications;
   uint64_t next_task = 1;
   uint64_t next_save = 1;
 
@@ -227,7 +230,8 @@ extern "C" JNIEXPORT jlong JNICALL
 Java_dev_muon_runtime_MuonServiceProcess_nativeCreate(
     JNIEnv* env, jclass, jobject owner, jobject assets, jobjectArray ids, jobjectArray runtimes, jobjectArray libraries,
     jobjectArray directories, jobjectArray io_policies, jbooleanArray autostarts, jintArray overrides,
-    jobjectArray configurations, jobjectArray plugin_grants, jstring plugin_registry, jstring database_directory) {
+    jobjectArray configurations, jobjectArray plugin_grants, jstring plugin_registry, jstring database_directory,
+    jstring approvals_directory) {
   try {
   auto runtime = std::make_unique<MuonAndroidServices>();
   runtime->env = env;
@@ -238,6 +242,7 @@ Java_dev_muon_runtime_MuonServiceProcess_nativeCreate(
   if (!runtime->assets) throw std::runtime_error("Cannot access the service asset manager");
   const auto type = env->GetObjectClass(owner);
   runtime->file_method = env->GetMethodID(type, "submitFileWork", "(J)V");
+  runtime->notification_method = env->GetMethodID(type, "serviceNotification", "(JZLjava/lang/String;)V");
   runtime->post_method = env->GetMethodID(type, "postTask", "(J)V");
   runtime->delay_method = env->GetMethodID(type, "delayTask", "(JJ)V");
   runtime->cancel_method = env->GetMethodID(type, "cancelTask", "(J)V");
@@ -294,7 +299,23 @@ Java_dev_muon_runtime_MuonServiceProcess_nativeCreate(
     };
     MuonNativeServiceSpec spec{read(ids), read(libraries), read(directories), {}};
     spec.io.policy = read(io_policies);
+    spec.io.service_id = spec.id;
+    spec.io.notification = [state](bool cancel, std::string command, auto complete) {
+      const auto task = state->next_task++;
+      state->notifications.emplace(task, std::move(complete));
+      const auto input = MuonAndroidNewJavaString(state->env, command.c_str());
+      state->env->CallVoidMethod(state->owner, state->notification_method, static_cast<jlong>(task),
+                                 cancel ? JNI_TRUE : JNI_FALSE, input);
+      state->env->DeleteLocalRef(input);
+      if (state->env->ExceptionCheck()) {
+        state->env->ExceptionClear();
+        auto pending = state->notifications.extract(task);
+        if (pending) pending.mapped()({"null", {}, "io-error", "Android notification failed"});
+      }
+    };
     spec.io.http = CreateAndroidMuonServiceHttp(env);
+    spec.io.http_approvals = std::make_shared<MuonServiceHttpApprovals>(spec.io.policy,
+        std::filesystem::path(ReadString(env, approvals_directory)) / "http-origins" / (spec.id + ".origins"));
     spec.io.server = CreateMuonServiceListeners;
     spec.io.submit = [state](std::function<void()> work, std::function<void(std::string)> complete) {
       cardio::fire_and_forget(SubmitFile(state, std::move(work), std::move(complete)));
@@ -484,6 +505,28 @@ Java_dev_muon_runtime_MuonServiceProcess_nativeReleaseOwner(
     peer->close();
   }
   state->broker->CloseOwner(identity);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_dev_muon_runtime_MuonServiceProcess_nativeNotificationDone(
+    JNIEnv* env, jclass, jlong handle, jlong task, jstring error) {
+  auto pending = Runtime(handle)->notifications.extract(static_cast<uint64_t>(task));
+  if (!pending) return;
+  if (!error) { pending.mapped()({}); return; }
+  const auto message = ReadString(env, error);
+  const bool denied = message.find("disabled") != std::string::npos || message.find("not granted") != std::string::npos;
+  pending.mapped()({"null", {}, denied ? "permission-denied" : "io-error", message});
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_dev_muon_runtime_MuonServiceProcess_nativeHttpOrigin(JNIEnv* env, jclass, jlong handle,
+    jstring id, jstring operation, jstring origin) {
+  try {
+    const auto& specs = Runtime(handle)->specs;
+    const auto& policy = specs.at(ReadString(env, id)).io.http_approvals;
+    const auto result = policy->Command(ReadString(env, operation), ReadString(env, origin));
+    return MuonAndroidNewJavaString(env, result.c_str());
+  } catch (const std::exception&) { return nullptr; }
 }
 
 extern "C" JNIEXPORT jstring JNICALL

@@ -559,6 +559,9 @@ struct MuonConfig {
   std::string service_endpoint;
   /** Application-owned local notification settings. */
   MuonNotificationsConfig notifications;
+  /** File extensions and custom protocols accepted from OS launch requests. */
+  std::vector<std::string> activation_extensions;
+  std::vector<std::string> activation_schemes;
   /**
    * Default CEF version selection policy used when launcher settings omit one.
    */

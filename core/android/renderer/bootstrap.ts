@@ -35,9 +35,13 @@ const createCapabilityClient = (
       return await client.call(id, path, args, options);
     }
     const api = createMuonAndroidSimpleApi(client, {
+      'muon.share': id,
+      'muon.activation': id,
+      'muon.app': id,
       'muon.browser': id,
       'muon.environments': id,
       'muon.fs': id,
+      'muon.documents': id,
       'muon.services': id,
       'muon.sqlite': id,
       'muon.android.systemBars': id,
@@ -92,18 +96,22 @@ export const bootstrapMuonAndroid = (
     metadata.mode === 'validate' ? createCapabilityClient(client) : client,
     target
   );
-  const api = createMuonAndroidSimpleApi(client, {
-    'muon.browser': 'browser-capability',
-    'muon.environments': 'environment-capability',
-    'muon.fs': 'fs-capability',
-    'muon.services': 'services-capability',
-    'muon.sqlite': 'sqlite-capability',
-    'muon.android.systemBars': 'system-bars-capability',
-    'muon.android.settings': 'settings-capability',
-    'muon.android.notifications': 'android-notifications-capability',
-    'muon.notifications': 'notifications-capability',
-  });
   const allowed = new Set(metadata.builtinFunctions);
+  const api = createMuonAndroidSimpleApi(
+    client,
+    {
+      'muon.browser': 'browser-capability',
+      'muon.environments': 'environment-capability',
+      'muon.fs': 'fs-capability',
+      'muon.services': 'services-capability',
+      'muon.sqlite': 'sqlite-capability',
+      'muon.android.systemBars': 'system-bars-capability',
+      'muon.android.settings': 'settings-capability',
+      'muon.android.notifications': 'android-notifications-capability',
+      'muon.notifications': 'notifications-capability',
+    },
+    allowed
+  );
   const builtin = selectAllowedFunctions(api, 'muon', allowed);
   const permissions = createMuonAndroidPagePermissions(client, metadata);
   if (Object.keys(permissions).length > 0) builtin.permissions = permissions;

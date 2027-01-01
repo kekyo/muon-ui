@@ -7,6 +7,12 @@ package dev.muon.runtime;
 
 import static org.junit.Assert.*;
 
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.Intent;
+import android.content.IntentFilter;
+import androidx.core.content.FileProvider;
+import androidx.test.platform.app.InstrumentationRegistry;
 import android.system.Os;
 import android.system.OsConstants;
 import android.system.StructPollfd;
@@ -24,6 +30,197 @@ import java.util.concurrent.atomic.AtomicReference;
 
 @RunWith(AndroidJUnit4.class)
 public final class MuonFilesystemTest {
+    @Test
+    public void reportsAvailableDocumentPickersWithoutOpeningThem() throws Exception {
+        try (ActivityScenario<MuonActivity> scenario = ActivityScenario.launch(MuonActivity.class)) {
+            AtomicReference<MuonActivity> current = new AtomicReference<>();
+            scenario.onActivity(current::set);
+            MuonActivity activity = current.get();
+            assertTrue(activity.awaitPageReadyForTest(30, TimeUnit.SECONDS));
+            boolean folder = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                    .resolveActivity(activity.getPackageManager()) != null;
+            boolean open = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("*/*").resolveActivity(activity.getPackageManager()) != null;
+            boolean save = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("*/*").resolveActivity(activity.getPackageManager()) != null;
+            scenario.onActivity(value -> value.getWebViewForTest().evaluateJavascript("""
+                (async () => {
+                  const support = await muon.documents.getCapabilities();
+                  muonAndroidTest.postMessage(JSON.stringify(support));
+                })().catch(e => muonAndroidTest.postMessage(String(e)));
+                """, null));
+            JSONObject capabilities = new JSONObject(activity.awaitTestMessage(15, TimeUnit.SECONDS));
+            for (String name : new String[]{"directory", "list", "open", "multiple", "importFile", "write", "exportFile"}) {
+                boolean supported = switch (name) {
+                    case "directory", "list" -> folder;
+                    case "write" -> open || folder;
+                    case "exportFile" -> save;
+                    default -> open;
+                };
+                JSONObject entry = capabilities.getJSONObject(name);
+                assertEquals(name, supported ? "supported" : "unsupported", entry.getString("state"));
+                assertEquals(name, supported, entry.isNull("reason"));
+            }
+        }
+    }
+
+    @Test
+    public void sendsAnAndroidChooserAndReceivesSharedTextAndMultipleDocuments() throws Exception {
+        Instrumentation runner = InstrumentationRegistry.getInstrumentation();
+        try (ActivityScenario<MuonActivity> scenario = ActivityScenario.launch(MuonActivity.class)) {
+            AtomicReference<MuonActivity> current = new AtomicReference<>();
+            scenario.onActivity(current::set);
+            MuonActivity activity = current.get();
+            assertTrue(activity.awaitPageReadyForTest(30, TimeUnit.SECONDS));
+            java.util.ArrayList<android.net.Uri> files = new java.util.ArrayList<>();
+            for (String name : new String[]{"first.txt","second.txt"}) {
+                File file = new File(activity.getFilesDir(), "document-fixtures/" + name);
+                assertTrue(file.getParentFile().isDirectory() || file.getParentFile().mkdirs());
+                try (java.io.FileOutputStream out = new java.io.FileOutputStream(file)) { out.write(65); }
+                files.add(FileProvider.getUriForFile(activity, activity.getPackageName() + ".fixtures", file));
+            }
+            Intent original = activity.getIntent();
+            scenario.onActivity(value -> {
+                value.onNewIntent(new Intent(Intent.ACTION_SEND_MULTIPLE).setType("text/plain")
+                        .putExtra(Intent.EXTRA_TEXT, "shared text").putParcelableArrayListExtra(Intent.EXTRA_STREAM, files)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+                value.setIntent(original);
+            });
+            Instrumentation.ActivityMonitor monitor = runner.addMonitor(new IntentFilter(Intent.ACTION_CHOOSER),
+                    new Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null), true);
+            try {
+                scenario.onActivity(value -> value.getWebViewForTest().evaluateJavascript("""
+                    (async () => {
+                      const events = await muon.activation.getPendingEvents();
+                      const share = events.find(e => e.type === 'share');
+                      if (share.text !== 'shared text' || share.documents.length !== 2) throw Error('invalid share');
+                      for (const doc of share.documents) {
+                        if (doc.writable || (await doc.read())[0] !== 65) throw Error('invalid file');
+                        await doc.release();
+                      }
+                      await muon.activation.acknowledgeEvent(share.eventId);
+                      const result = await muon.share.send({text:share.text,files:[
+                        'document-fixtures/first.txt','document-fixtures/second.txt']});
+                      muonAndroidTest.postMessage(result.status);
+                    })().catch(e => muonAndroidTest.postMessage(String(e)));
+                    """, null));
+                assertEquals("opened", activity.awaitTestMessage(15, TimeUnit.SECONDS));
+                assertEquals(1, monitor.getHits());
+            } finally { runner.removeMonitor(monitor); }
+        }
+    }
+
+    @Test
+    public void acknowledgesColdAndWarmUrlActivations() throws Exception {
+        android.content.Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        Intent initial = new Intent(context, MuonActivity.class).setAction(Intent.ACTION_VIEW)
+                .setData(android.net.Uri.parse("muontest://first"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try (ActivityScenario<MuonActivity> scenario = ActivityScenario.launch(initial)) {
+            AtomicReference<MuonActivity> current = new AtomicReference<>();
+            scenario.onActivity(current::set);
+            MuonActivity activity = current.get();
+            assertTrue(activity.awaitPageReadyForTest(30, TimeUnit.SECONDS));
+            scenario.onActivity(value -> value.getWebViewForTest().evaluateJavascript("""
+                (async () => {
+                  const api = muon.activation;
+                  const support = await api.getCapabilities();
+                  if (![support.openFiles,support.openUrl,support.launch,support.whileRunning]
+                       .every(entry => entry.state === 'supported' && entry.reason === null))
+                    throw Error('missing activation support');
+                  const [first] = await api.getPendingEvents();
+                  await api.acknowledgeEvent(first.eventId);
+                  await api.acknowledgeEvent(first.eventId);
+                  window.observer = await api.watchEvents(e => muonAndroidTest.postMessage(e.url));
+                  muonAndroidTest.postMessage(first.url);
+                })().catch(e => muonAndroidTest.postMessage(String(e)));
+                """, null));
+            assertEquals("muontest://first", activity.awaitTestMessage(10, TimeUnit.SECONDS));
+            scenario.onActivity(value -> {
+                value.onNewIntent(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("unknown://ignore")));
+                value.onNewIntent(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("muontest://second")));
+                // ActivityScenario follows the identity of its original launch Intent.
+                value.setIntent(initial);
+            });
+            assertEquals("muontest://second", activity.awaitTestMessage(10, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    public void distinguishesVisibilityFromResumingTheActivity() throws Exception {
+        try (ActivityScenario<MuonActivity> scenario = ActivityScenario.launch(MuonActivity.class)) {
+            AtomicReference<MuonActivity> current = new AtomicReference<>();
+            scenario.onActivity(current::set);
+            MuonActivity activity = current.get();
+            assertTrue(activity.awaitPageReadyForTest(30, TimeUnit.SECONDS));
+            scenario.onActivity(value -> value.getWebViewForTest().evaluateJavascript("""
+                (async () => {
+                  const state = await muon.app.getState();
+                  if (!state.foreground || !state.active || state.windowCount !== 1)
+                    throw Error(JSON.stringify(state));
+                  window.observer = await muon.app.watchState(({type,state}) => {
+                    if (type === 'resumed' || type === 'suspending')
+                      muonAndroidTest.postMessage(type + ':' + state.foreground);
+                  });
+                  muonAndroidTest.postMessage('ready');
+                })().catch(e => muonAndroidTest.postMessage(String(e)));
+                """, null));
+            assertEquals("ready", activity.awaitTestMessage(15, TimeUnit.SECONDS));
+            scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED);
+            assertEquals("suspending:false", activity.awaitTestMessage(15, TimeUnit.SECONDS));
+            scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED);
+            assertEquals("resumed:true", activity.awaitTestMessage(15, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    public void editsASelectedProviderDocumentAndCopiesItIntoAppStorage() throws Exception {
+        Instrumentation runner = InstrumentationRegistry.getInstrumentation();
+        try (ActivityScenario<MuonActivity> scenario = ActivityScenario.launch(MuonActivity.class)) {
+            AtomicReference<MuonActivity> current = new AtomicReference<>();
+            scenario.onActivity(current::set);
+            MuonActivity activity = current.get();
+            assertTrue(activity.awaitPageReadyForTest(30, TimeUnit.SECONDS));
+            File source = new File(activity.getFilesDir(), "document-fixtures/entry.txt");
+            assertTrue(source.getParentFile().isDirectory() || source.getParentFile().mkdirs());
+            try (java.io.FileOutputStream stream = new java.io.FileOutputStream(source)) {
+                stream.write(new byte[]{1, 2, 3});
+            }
+            Intent data = new Intent().setData(FileProvider.getUriForFile(activity,
+                    activity.getPackageName() + ".fixtures", source))
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            IntentFilter filter = new IntentFilter(Intent.ACTION_OPEN_DOCUMENT);
+            filter.addCategory(Intent.CATEGORY_OPENABLE);
+            filter.addDataType("*/*");
+            Instrumentation.ActivityMonitor monitor = runner.addMonitor(filter,
+                    new Instrumentation.ActivityResult(Activity.RESULT_OK, data), true);
+            try {
+                scenario.onActivity(value -> value.getWebViewForTest().evaluateJavascript("""
+                    (async () => {
+                      const file = await muon.documents.open();
+                      if (file.name !== 'entry.txt' || file.size !== 3n || !file.writable ||
+                          (await file.read()).join() !== '1,2,3') throw Error('bad selection');
+                      await file.write(new Uint8Array([4, 5]));
+                      const reports = [];
+                      await file.copyTo('imported', {onProgress: p => reports.push(p)});
+                      if (!reports.length || reports[reports.length - 1].transferred !== 2n)
+                        throw Error('missing document copy progress');
+                      await file.release();
+                      if (new Uint8Array(await muon.fs.readFile('imported')).join() !== '4,5')
+                        throw Error('bad import');
+                      await muon.fs.unlink('imported');
+                      muonAndroidTest.postMessage('verified');
+                    })().catch(e => muonAndroidTest.postMessage(String(e)));
+                    """, null));
+                assertEquals("verified", activity.awaitTestMessage(30, TimeUnit.SECONDS));
+                assertEquals(2, source.length());
+                assertEquals(1, monitor.getHits());
+            } finally {
+                runner.removeMonitor(monitor);
+            }
+        }
+    }
+
     @Test
     public void readsLargeBinaryRangesAndTruncatesThroughThePage() throws Exception {
         try (ActivityScenario<MuonActivity> scenario = ActivityScenario.launch(MuonActivity.class)) {
@@ -205,7 +402,14 @@ public final class MuonFilesystemTest {
                         await fs.writeTextFile(copy, 'old', 'utf8');
                         if (!await rejects(fs.copyFile(path, copy, {overwrite:false})) ||
                             (await fs.readTextFile(copy, 'utf8')) !== 'old') throw Error('copy overwrote destination');
-                        await fs.copyFile(path, copy);
+                        const space = await fs.getSpace(base);
+                        if (space.total < space.available || typeof space.available !== 'bigint')
+                          throw Error('invalid capacity');
+                        const reports = [];
+                        await fs.copyFile(path, copy, {onProgress: event => reports.push(event)});
+                        const last = reports[reports.length - 1];
+                        if (!last || last.total !== 4n || last.transferred !== 4n)
+                          throw Error('missing copy progress');
                         await fs.rename(copy, base + '/renamed');
                         if ((await fs.readTextFile(base + '/renamed', 'utf8')) !== 'keep') throw Error('copy mismatch');
                       } finally { await fs.rm(base, {recursive:true}); }

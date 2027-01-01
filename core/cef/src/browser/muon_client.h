@@ -102,6 +102,8 @@ class MuonClient final : public CefClient,
    * @param startup_id OS context for foreground activation, or empty when absent.
    */
   void ActivateNotificationWindow(std::string startup_id);
+  /** Notify all interested pages without injecting file names or URLs. */
+  void SignalActivation();
 
   /**
    * Returns this object as the browser lifetime handler.
@@ -467,6 +469,7 @@ class MuonClient final : public CefClient,
    * @return true when at least one filesystem dialog is still pending.
    */
   bool HasPendingFsDialogCallForBrowser(int browser_id) const override;
+  void NotifyAppStateChanged() override;
 
   /**
    * Returns whether the browser has a pending keep-alive filesystem dialog call.

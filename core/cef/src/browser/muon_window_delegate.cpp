@@ -243,6 +243,7 @@ void MuonWindowDelegate::OnWindowActivationChanged(CefRefPtr<CefWindow> window,
   if (title_bar_controller_) {
     title_bar_controller_->SetActive(active);
   }
+  if (close_handler_) close_handler_->NotifyAppStateChanged();
   if (active) {
     PresentMuonModalDialog(window);
   }

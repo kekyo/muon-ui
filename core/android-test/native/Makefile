@@ -39,7 +39,7 @@ clean:
 	rm -rf $(OUT)
 
 $(OUT)/files-test: muon_android_files_test.cpp $(RUNTIME)/muon_android_utf.cpp $(RUNTIME)/muon_android_files.cpp $(RUNTIME)/muon_android_files.h $(WIRE) $(OUT)/yyjson.o
-	$(CXX) $(CXXFLAGS) -I$(RUNTIME) -I$(COMMON) -I../../../sdk/include -I$(YYJSON) $(filter %.cpp %.o,$^) -o $@
+	$(CXX) $(CXXFLAGS) -I$(RUNTIME) -I$(COMMON) -I../../../sdk/include -I$(YYJSON) $(filter %.cpp %.o,$^) -Wl,--wrap=write -o $@
 
 .PHONY: watch-test
 test: watch-test

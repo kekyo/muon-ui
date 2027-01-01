@@ -6,6 +6,7 @@
 
 #include "plugins/muon_plugin_runtime.h"
 #include "muon_filesystem.h"
+#include "muon_service_renderer_generated.h"
 
 #include "browser/muon_builtin_browser.h"
 #include "config/muon_paths.h"
@@ -75,6 +76,9 @@ CreateDesktopPlatformAdapter(
   adapter->reserved_namespaces.push_back("muon.server");
   adapter->reserved_namespaces.push_back("muon.services");
   adapter->reserved_namespaces.push_back("muon.sqlite");
+  adapter->reserved_namespaces.push_back("muon.documents");
+  adapter->reserved_namespaces.push_back("muon.activation");
+  adapter->reserved_namespaces.push_back("muon.share");
 
   MuonPluginRuntimePlatformNamespace browser_namespace;
   browser_namespace.plugin_namespace =
@@ -99,6 +103,24 @@ CreateDesktopPlatformAdapter(
     browser_namespace.functions.push_back(std::move(function));
   }
   adapter->namespaces.push_back(std::move(browser_namespace));
+
+  MuonPluginRuntimePlatformNamespace app;
+  app.plugin_namespace = "muon.app";
+  app.setup_script = kMuonAppSetupScript;
+  adapter->reserved_namespaces.push_back(app.plugin_namespace);
+  using Kind = MuonBuiltinBrowserFunctionKind;
+  for (const auto& [name, kind] : {
+           std::pair{"getState", Kind::AppGetState},
+           std::pair{"watchState", Kind::AppWatchState},
+           std::pair{"getCapabilities", Kind::AppGetCapabilities}}) {
+    MuonPluginRuntimePlatformFunction function;
+    function.js_name = std::string("__") + name;
+    function.public_name = name;
+    function.return_type = CreateMuonPrimitiveType(MUON_TYPE_STRING);
+    function.route_id = static_cast<uint32_t>(kind);
+    app.functions.push_back(std::move(function));
+  }
+  adapter->namespaces.push_back(std::move(app));
 
   adapter->initialize = [](
       const muon_plugin_init_context* context,
@@ -143,6 +165,9 @@ CreateDesktopPlatformAdapter(
       initialization->plugins.push_back({metadata, "<builtin muon services>"});
     }
     initialization->plugins.push_back({GetMuonBuiltinSqliteMetadata(), "<builtin muon sqlite>"});
+#if !defined(__APPLE__)
+    initialization->plugins.push_back({GetMuonBuiltinDocumentsMetadata(), "<builtin muon documents>"});
+#endif
     InitializeMuonBuiltinServer(context);
     initialization->plugins.push_back({GetMuonBuiltinServerMetadata(), "<builtin muon server>"});
     initialization->cancel_owner_operations.push_back(

@@ -42,6 +42,8 @@ final class MuonAndroidPlatformService implements AutoCloseable {
     private static final float MAXIMUM_ZOOM = 5.0f;
 
     private Activity activity;
+    final MuonDocuments documents;
+    private final MuonActivation activation;
     private WebView webView;
     private final MuonAndroidSystemBarsService systemBarsService;
     private final MuonAndroidSettingsService settingsService;
@@ -49,13 +51,21 @@ final class MuonAndroidPlatformService implements AutoCloseable {
     private final MuonAndroidNotificationService notificationService;
     private MuonServiceClient serviceClient;
     private final boolean servicesConfigured;
+    // All host lifecycle calls and platform requests run on the main thread.
+    private static final java.util.Set<MuonAndroidPlatformService> windows =
+            java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+    private android.app.AlertDialog originDialog;
+    private boolean started;
     private boolean resumed;
     private float managedZoomFactor = 1.0f;
 
     MuonAndroidPlatformService(
             @NonNull Activity activity,
             @NonNull WebView webView,
-            @NonNull MuonAppConfig config, @NonNull MuonAndroidPermissions permissions) {
+            @NonNull MuonAppConfig config, @NonNull MuonAndroidPermissions permissions,
+            @NonNull MuonDocuments documents) {
+        this.documents = documents;
+        activation = new MuonActivation(config);
         this.permissions = permissions;
         this.activity = activity;
         this.webView = webView;
@@ -69,6 +79,7 @@ final class MuonAndroidPlatformService implements AutoCloseable {
         serviceClient = new MuonServiceClient(activity);
         servicesConfigured = config.servicesConfigured;
         if (servicesConfigured) serviceClient.activate();
+        windows.add(this);
     }
 
     void invoke(
@@ -78,6 +89,26 @@ final class MuonAndroidPlatformService implements AutoCloseable {
             @NonNull Completion completion) {
         if (activity == null || webView == null) {
             completion.fail("Android platform service was released");
+            return;
+        }
+        if (functionPath.equals("muon.share.send")) {
+            documents.invoke(callId, "send", arguments, completion);
+            return;
+        }
+        if (functionPath.equals("muon.share.getCapabilities")) {
+            completion.completeString(activation.shareCapabilities());
+            return;
+        }
+        if (functionPath.equals("muon.activation.getCapabilities")) {
+            completion.completeString(activation.launchCapabilities());
+            return;
+        }
+        if (functionPath.startsWith("muon.activation.")) {
+            documents.invoke(callId, functionPath.substring("muon.activation.".length()), arguments, completion);
+            return;
+        }
+        if (functionPath.startsWith("muon.documents.")) {
+            documents.invoke(callId, functionPath.substring("muon.documents.".length()), arguments, completion);
             return;
         }
         if (functionPath.startsWith("muon.services.")) {
@@ -107,6 +138,22 @@ final class MuonAndroidPlatformService implements AutoCloseable {
 
         try {
             switch (functionPath) {
+                case "muon.app.getState":
+                case "muon.app.watchState":
+                    int visible = 0;
+                    boolean active = false;
+                    for (MuonAndroidPlatformService window : windows) {
+                        if (window.started) ++visible;
+                        active |= window.resumed;
+                    }
+                    completion.completeString(new JSONObject().put("windowCount", windows.size())
+                            .put("visibleWindowCount", visible).put("foreground", visible > 0)
+                            .put("active", active).toString());
+                    return;
+                case "muon.app.getCapabilities":
+                    completion.completeString(new JSONObject().put("suspending", true)
+                            .put("resumed", true).put("memoryPressure", false).toString());
+                    return;
                 case "muon.environments.getVariables":
                     completion.completeString(createEnvironmentVariables().toString());
                     return;
@@ -141,6 +188,10 @@ final class MuonAndroidPlatformService implements AutoCloseable {
                     setManagedZoom(1.0f);
                     completion.completeVoid();
                     return;
+                case "muon.browser.getFileDragCapabilities":
+                    String unsupported = "{\"state\":\"unsupported\",\"reason\":\"Use the Android document picker\"}";
+                    completion.completeString("{\"receive\":" + unsupported + ",\"send\":" + unsupported + "}");
+                    return;
                 case "muon.browser.close":
                     activity.finish();
                     completion.completeVoid();
@@ -155,20 +206,62 @@ final class MuonAndroidPlatformService implements AutoCloseable {
     }
 
     void cancel(int callId) {
+        documents.cancel(callId);
         systemBarsService.cancel(callId);
         permissions.cancel(callId);
         notificationService.cancel(callId);
     }
 
     void cancelAll() {
+        documents.clear();
         systemBarsService.cancelAll();
         permissions.cancelRpcCalls();
+        if (originDialog != null) { originDialog.dismiss(); originDialog = null; }
         notificationService.cancelAll();
         serviceClient.close();
         if (activity != null) {
             serviceClient = new MuonServiceClient(activity);
             serviceClient.setResumed(resumed);
         }
+    }
+
+    private void requestHttpOrigin(JSONObject command, Completion completion) {
+        MuonServiceClient owner = serviceClient;
+        owner.invoke("checkHttpOrigin", command, new MuonServiceClient.Completion() {
+            @Override public void complete(JSONObject result) {
+                if (owner != serviceClient || activity == null || !resumed || originDialog != null) {
+                    completion.fail("HTTP confirmation is unavailable");
+                    return;
+                }
+                String origin = result.optString("origin");
+                String id = command.optString("serviceId");
+                Runnable deny = () -> {
+                    try {
+                        completion.completeString(result.put("approved", false).put("persistent", false).toString());
+                    } catch (JSONException error) { completion.fail(error.toString()); }
+                };
+                android.content.DialogInterface.OnClickListener allow = (dialog, which) -> {
+                    if (owner != serviceClient || !resumed) { deny.run(); return; }
+                    String action = which == android.content.DialogInterface.BUTTON_NEUTRAL
+                            ? "persistHttpOrigin" : "approveHttpOrigin";
+                    owner.invoke(action, command, new MuonServiceClient.Completion() {
+                        @Override public void complete(JSONObject answer) { completion.completeString(answer.toString()); }
+                        @Override public void fail(String error) { completion.fail(error); }
+                    });
+                };
+                originDialog = new android.app.AlertDialog.Builder(activity)
+                        .setTitle("Service network access")
+                        .setMessage("Allow service " + id + " to access all paths on " + origin + "?")
+                        .setNegativeButton("Deny", (dialog, which) -> deny.run())
+                        .setOnCancelListener(dialog -> deny.run())
+                        .setPositiveButton("Allow for this session", allow)
+                        .setNeutralButton("Always allow", allow)
+                        .create();
+                originDialog.setOnDismissListener(dialog -> { if (originDialog == dialog) originDialog = null; });
+                originDialog.show();
+            }
+            @Override public void fail(String error) { completion.fail(error); }
+        });
     }
 
     private void invokeService(String path, JSONArray arguments, Completion completion) {
@@ -181,7 +274,14 @@ final class MuonAndroidPlatformService implements AutoCloseable {
                 throw new IllegalArgumentException("Service arguments must be a JSON object");
             JSONObject command = (JSONObject)value;
             String operation = path.substring("muon.services.".length());
+            if (operation.equals("requestHttpOrigin")) {
+                if (command.length() != 2 || !(command.get("serviceId") instanceof String) ||
+                        !(command.get("origin") instanceof String)) throw new IllegalArgumentException("Invalid origin request");
+                requestHttpOrigin(command, completion);
+                return;
+            }
             if (!operation.equals("acquire") && !operation.equals("release") && !operation.equals("getState")
+                    && !operation.equals("getApprovedHttpOrigins") && !operation.equals("revokeHttpOrigin")
                     && !operation.equals("setAutostart") && !operation.equals("watchState") && !operation.equals("rpc"))
                 throw new IllegalArgumentException("Unknown service operation");
             java.util.Iterator<String> keys = command.keys();
@@ -190,6 +290,7 @@ final class MuonAndroidPlatformService implements AutoCloseable {
                 if (!key.equals("serviceId") && !(operation.equals("release")
                         && (key.equals("refId") || key.equals("generation")))
                         && !(operation.equals("setAutostart") && key.equals("enabled"))
+                        && !(operation.equals("revokeHttpOrigin") && key.equals("origin"))
                         && !(operation.equals("rpc") && (key.equals("refId") || key.equals("generation")
                                 || key.equals("action") || key.equals("payload")))
                         && !(operation.equals("watchState") && (key.equals("operation") || key.equals("token"))))
@@ -203,14 +304,40 @@ final class MuonAndroidPlatformService implements AutoCloseable {
         } catch (JSONException | RuntimeException error) { completion.fail(error.toString()); }
     }
 
+    private static void broadcastState(String type) {
+        for (MuonAndroidPlatformService window : windows) {
+            if (window.webView != null) window.webView.evaluateJavascript(
+                    "dispatchEvent(new CustomEvent('muon-app-state-change',{detail:" +
+                            JSONObject.quote(type) + "}))", null);
+        }
+    }
+
+    void setStarted(boolean value) {
+        if (value == started) return;
+        started = value;
+        boolean visible = false;
+        for (MuonAndroidPlatformService window : windows) visible |= window.started;
+        broadcastState(visible ? "changed" : "suspending");
+    }
+
     void setResumed(boolean value) {
         settingsService.setResumed(value);
+        boolean previouslyActive = false;
+        for (MuonAndroidPlatformService window : windows) previouslyActive |= window.resumed;
         resumed = value;
+        broadcastState(value && !previouslyActive ? "resumed" : "changed");
         serviceClient.setResumed(value);
         if (value && servicesConfigured) serviceClient.activate();
     }
 
-    void onNotificationIntent(Intent intent) { notificationService.onNotificationIntent(intent); }
+    void onNotificationIntent(Intent intent) {
+        if (activation.accept(intent)) {
+            for (MuonAndroidPlatformService window : windows)
+                if (window.webView != null) window.webView.evaluateJavascript(
+                        "dispatchEvent(new Event('muon-activation-change'))", null);
+        }
+        notificationService.onNotificationIntent(intent);
+    }
     int getActiveNotificationWatchCount() { return notificationService.getActiveWatchCount(); }
 
     MuonAndroidSystemBarsService getSystemBarsService() { return systemBarsService; }
@@ -225,6 +352,10 @@ final class MuonAndroidPlatformService implements AutoCloseable {
 
     @Override
     public void close() {
+        if (originDialog != null) { originDialog.dismiss(); originDialog = null; }
+        windows.remove(this);
+        broadcastState("changed");
+        documents.clear();
         systemBarsService.close();
         settingsService.close();
         notificationService.close();

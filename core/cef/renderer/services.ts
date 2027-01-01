@@ -8,6 +8,8 @@ import {
   type MuonServiceOperation,
 } from '../../common/renderer/services.ts';
 export { createMuonServicesApi };
+export { createMuonAppApi } from '../../common/renderer/app-state.ts';
+export { installMuonCefDocumentsApi } from './documents.ts';
 export {
   createMuonLauncherApi,
   installMuonCefLauncherApi,
@@ -34,6 +36,9 @@ export const installMuonCefServicesApi = (
     'release',
     'getState',
     'setAutostart',
+    'requestHttpOrigin',
+    'getApprovedHttpOrigins',
+    'revokeHttpOrigin',
     'watchState',
     'rpc',
   ] as const) {

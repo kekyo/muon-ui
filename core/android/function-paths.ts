@@ -3,6 +3,8 @@
 // Under MIT.
 // https://github.com/kekyo/muon-ui
 
+import { documentFunctions } from '../common/renderer/documents.ts';
+
 /** Browser functions implemented by Android. */
 export const browserFunctionNames = [
   'reload',
@@ -29,6 +31,9 @@ export const serviceFunctionNames = [
   'release',
   'getState',
   'setAutostart',
+  'requestHttpOrigin',
+  'getApprovedHttpOrigins',
+  'revokeHttpOrigin',
   'watchState',
   'rpc',
 ] as const;
@@ -49,6 +54,8 @@ export const filesystemFunctionNames = [
   'unlink',
   'rmdir',
   'rename',
+  'getCapabilities',
+  'getSpace',
   'copyFile',
   'appendFile',
   'appendTextFile',
@@ -90,11 +97,25 @@ export const notificationFunctionNames = [
 
 /** Fully-qualified built-in function paths implemented by the Android backend. */
 export const muonAndroidBuiltinFunctionPaths = [
+  'muon.share.getCapabilities',
+  'muon.share.send',
+  'muon.activation.getCapabilities',
+  'muon.activation.getPendingEvents',
+  'muon.activation.watchEvents',
+  'muon.activation.acknowledgeEvent',
+  'muon.activation.read',
+  'muon.activation.copyTo',
+  'muon.activation.release',
+  'muon.app.getCapabilities',
+  'muon.app.getState',
+  'muon.app.watchState',
   ...browserFunctionNames.map((name) => `muon.browser.${name}` as const),
+  'muon.browser.getFileDragCapabilities',
   ...environmentFunctionNames.map(
     (name) => `muon.environments.${name}` as const
   ),
   ...filesystemFunctionNames.map((name) => `muon.fs.${name}` as const),
+  ...documentFunctions.map((name) => `muon.documents.${name}` as const),
   ...systemBarsFunctionNames.map(
     (name) => `muon.android.systemBars.${name}` as const
   ),

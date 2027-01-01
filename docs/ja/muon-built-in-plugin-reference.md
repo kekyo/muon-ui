@@ -226,6 +226,49 @@ SQLは1項目につき1文です。`?` の順に `params` の値を渡してく�
 
 ハンドルは`call(method, args, options?)`、`subscribe(event, listener)`、`release()`を持ちます。取得ごとに独立した参照になり、ページ破棄時にも回収されます。引数の型、コールバックの寿命、イベント、OFF後の動作は[サービスのガイド](services.md)を参照してください。
 
+## muon.share名前空間
+
+Androidでは `await muon.share.send({ title, text, files })` で共有先を選ぶ画面を開きます。`files` はアプリのファイル領域にあるファイルのパスです。共有用のコピーに一時的な読み取り権限を付けて渡します。`status` が `opened` なら選択画面の起動を要求できました。選択の取り消し、引き渡し、相手側での処理結果は判定できません。
+
+受信するには `muon.json` に、例えば `"share": { "receive": { "mimeTypes": ["text/plain", "image/*"], "multiple": true } }` を追加します。`muon.activation` の `share` イベントで `text` と `documents` を受け取ります。添付ファイルは最大32件です。表示名を保存先のパスに使わず、アプリで保存先を指定します。
+
+`getCapabilities()` で `send` と `receive` の対応状況を個別に確認できます。LinuxとWindowsのCEFではどちらも未対応です。
+
+## muon.activation名前空間
+
+ファイルやURLを開く操作を受け取るには、`muon.json` に対象を宣言します。
+
+```json
+{
+  "activation": {
+    "fileTypes": [{ "name": "Text", "extensions": ["txt"], "mimeTypes": ["text/plain"] }],
+    "urlSchemes": ["myeditor"]
+  }
+}
+```
+
+LinuxではデスクトップエントリーにMIME型を登録します。Windowsでは配布先で `Register-Muon.ps1` を実行し、現在の利用者に対して関連付けを登録します。解除時には同じ場所で `-Remove` を付けて実行します。Androidではビルド時にIntentフィルターを生成します。受信時にデスクトップでは拡張子、AndroidではプロバイダーのMIME型を確認します。
+
+`await muon.activation.getCapabilities()` を呼ぶと、ファイル（`openFiles`）と独自URL（`openUrl`）を開く設定の有無、起動中の受信（`whileRunning`）、終了後の起動（`launch`）を個別に調べられます。LinuxとWindowsでは設定があっても、OSへの登録を確認できないため `launch.state` は `unknown` です。未処理の操作はプロセス終了時に失われるため、`persistence.state` は `unsupported` です。
+
+`await muon.activation.watchEvents(listener)` で購読し、`getPendingEvents()` で未処理分を取得します。両方から届いた操作は `eventId` で識別します。`type` が `open-files` の場合は `documents` にページ専用の読み取り専用参照が入ります。`unavailable` が真なら、読めなかった文書を再選択できます。`open-url` の `url` は外部から来た文字列です。遷移や通信の前にアプリで内容を確認してください。
+
+処理するウィンドウを選び、処理後に `acknowledgeEvent(eventId)` を呼びます。同じIDで複数回呼べます。購読の `close()` や再読み込みでは未処理分を消しません。最大64件をプロセス内に保ちます。参照はページごとに発行し、不要になったら `release()` で解放します。権限を個別に指定する場合は `muon.activation` の `read`、`copyTo`、`release` も指定します。
+
+## muon.app名前空間
+
+`getState()` でアプリ全体の状態を取得します。`windowCount` は全ウィンドウの数、`visibleWindowCount` は表示しているウィンドウの数です。`foreground` は少なくとも1枚が表示中か、`active` はいずれかがアクティブかを表します。取得できない値は `null` です。
+
+`await muon.app.watchState(({ type, state }) => …)` は、最初の状態とその後の変化を `changed` で通知します。戻り値の `close()` で購読を終了します。Androidでは最後のActivityが停止したときに `suspending`、最初のActivityが再開したときに `resumed` も届きます。`getCapabilities()` でこれらの通知と `memoryPressure` の対応状況を確認できます。プロセス終了前に通知が届く保証はありません。
+
+## ファイルのドロップ
+
+`muon.browser.getFileDragCapabilities()` は、受け取り（`receive`）と送り出し（`send`）の対応状況を個別に返します。Linux・WindowsのCEFではファイルを受け取れます。Androidでは文書選択を使います。どちらも送り出しには対応していないため、外部へ保存する場合は `muon.documents.exportFile()` を使います。
+
+CEFで `await muon.browser.watchFileDrops(({ documents, x, y }) => …)` を呼ぶと、ドロップを確定したページに読み取り専用の文書参照が届きます。座標の単位は表示領域の左上を原点とするCSSピクセルです。ドラッグを取り消した場合、ファイル入力欄で受け取った場合やページ側で処理済みの場合は通知しません。
+
+`read()` で一度に読めるのは64 MiBまでです。`copyTo()` は保存先と同じ場所に一時ファイルを作ります。validateモードでは第2引数に `{ fs }` を渡します。`fs` には `muon:fs` の `writeFile`、`copyFile`、`unlink` が必要です。購読の `close()` で通知を止め、各文書の `release()` で参照を解放します。
+
 ## muon.browser名前空間
 
 `window.muon.browser` は、現在のmuonブラウザウインドウとページ表示を操作します。
@@ -639,7 +682,9 @@ Windowsでは、通常表記の長いパスを読み書き、列挙、コピー�
 | `unlink(path, options?)`                         | `path: string`, `options?: { signal?: AbortSignal }`                                                                 | `Promise<void>`           | ファイルまたはシンボリックリンクを削除します。ディレクトリの場合はrejectします。                                                                           |
 | `rmdir(path, options?)`                          | `path: string`, `options?: { signal?: AbortSignal }`                                                                 | `Promise<void>`           | 空ディレクトリを削除します。                                                                                                                               |
 | `rename(oldPath, newPath, options?)`             | `oldPath: string`, `newPath: string`, `options?: { signal?: AbortSignal }`                                           | `Promise<void>`           | パスをリネームまたは移動します。                                                                                                                           |
-| `copyFile(source, destination, options?)`        | `source: string`, `destination: string`, `options?: { overwrite?: boolean, signal?: AbortSignal }`                   | `Promise<void>`           | 通常ファイルをコピーします。`overwrite` 省略時は `true` です。                                                                                             |
+| `getCapabilities()` | なし | `Promise<MuonFsCapabilities>` | 空き容量の取得、コピーの進捗通知、途中での中断に対応するかを返します。 |
+| `getSpace(directory, options?)` | `directory: string`, `options?: MuonFsOperationOptions` | `Promise<MuonFsSpace>` | 指定したディレクトリがあるボリュームの総容量と空き容量を返します。 |
+| `copyFile(source, destination, options?)` | `source: string`, `destination: string`, `options?: MuonFsCopyFileOptions` | `Promise<void>` | 通常ファイルをコピーします。`overwrite` の既定値は `true` です。 |
 | `appendFile(path, data, options?)`               | `path: string`, `data: BufferSource`, `options?: { signal?: AbortSignal }`                                           | `Promise<void>`           | バイナリデータをファイル末尾へ追加します。ファイルが存在しない場合は作成します。                                                                           |
 | `appendTextFile(path, data, encoding, options?)` | `path: string`, `data: string`, `encoding: "utf8" \| "utf-8"`, `options?: { signal?: AbortSignal }`                  | `Promise<void>`           | UTF-8テキストをファイル末尾へ追加します。ファイルが存在しない場合は作成します。                                                                            |
 | `truncate(path, length?, options?)`              | `path: string`, `length?: number`, `options?: { signal?: AbortSignal }`                                              | `Promise<void>`           | ファイルを指定バイト長へ切り詰め、または拡張します。`length` は非負のsafe integerです。省略時は `0` です。                                                 |
@@ -649,6 +694,24 @@ Windowsでは、通常表記の長いパスを読み書き、列挙、コピー�
 | `symlink(target, path, type?, options?)`         | `target: string`, `path: string`, `type?: "file" \| "dir" \| "junction"`, `options?: { signal?: AbortSignal }`       | `Promise<void>`           | シンボリックリンクを作成します。`type` 省略時は `"file"` です。`"dir"` と `"junction"` はディレクトリリンクを作成します。                                  |
 | `symlink(target, path, options)`                 | `target: string`, `path: string`, `options: { signal?: AbortSignal }`                                                | `Promise<void>`           | `options` を第3引数に渡し、ファイルリンクを作成します。                                                                                                    |
 | `watch(path, listener, options?)`                | `path: string`, `listener: (event: MuonFsWatchEvent) => void \| Promise<void>`, `options?: { signal?: AbortSignal }` | `Promise<MuonFsWatcher>`  | 指定したパスと、ディレクトリならその直下の項目を監視し、watcherを返します。                                                              |
+
+Linux、Windows、Androidでは空き容量の取得、進捗通知、コピーの中断に対応しています。`getCapabilities()` の戻り値にはそれぞれ `space`、`copyProgress`、`copyCancellation` があり、対応する機能の `state` は `"supported"` です。
+
+`getSpace()` は総容量 `total` と利用可能な容量 `available` をバイト単位の `bigint` で返します。取得できなかった値は `null` です。空きがない場合は `available` が `0n` になります。コピー中に空き容量が変わることもあるため、書き込みエラーも処理してください。
+
+`copyFile()` の `onProgress({ transferred, total })` はコピー済みのバイト数と総バイト数を `bigint` で受け取ります。総量が不明なときは `total` が `null` になります。途中の通知はまとめて届くことがあります。保存先の置き換えが失敗することもあるので、完了は `await` で確認してください。
+
+```ts
+const controller = new AbortController()
+cancelButton.onclick = () => controller.abort()
+await muon.fs.copyFile(source, destination, {
+  overwrite: false,
+  signal: controller.signal,
+  onProgress: ({ transferred, total }) => showProgress(transferred, total),
+})
+```
+
+ローカルファイルを上書きするときはコピーが終わってから保存先を置き換えます。中断や失敗で置き換えに至らなかった場合は元のファイルが残ります。GVfsなどを経由するリモートの保存先では、途中まで書き込まれた内容が残ることがあります。
 
 - `readFile()` は、ネイティブ層で1回の操作ごとに読み取り上限を強制します。既定値は64 MiB (`67108864` byte) です。
   明示した `length` が上限を超える場合は、ファイルへのアクセス前に `Promise` をrejectします。
@@ -725,6 +788,40 @@ const watcher = await window.muon.fs.watch("/tmp/muon-note.txt", (event) => {
 });
 await watcher.close();
 ```
+
+## muon.documents名前空間
+
+`muon.documents` はOSの選択画面で利用者が選んだ項目を開きます。LinuxとWindowsではローカルファイルを、Androidでは[システムの文書プロバイダー](https://developer.android.com/training/data-storage/shared/documents-files)で選んだ文書を扱います。どちらも `MuonDocument` を通して操作できます。
+
+| 操作 | 戻り値 | 用途 |
+| --- | --- | --- |
+| `getCapabilities()` | 機能ごとに `state` と `reason` を持つオブジェクト | `open`、`multiple`、`write`、`directory`、`list`、`importFile`、`exportFile` の対応状況を調べる |
+| `open(options?)` | 文書参照または `null` | 原本を開く |
+| `openMultiple(options?)` | 文書参照の配列 | 複数の原本を開く。選択を取り消すと空配列を返す |
+| `openDirectory(options?)` | フォルダー参照または `null` | `list()` で子項目の参照を取得する |
+| `importFile(destination, options?)` | `boolean` | 選択した文書を指定パスにコピーする |
+| `exportFile(source, options?)` | `boolean` | 指定パスのファイルを選択先に書き出す |
+
+どの操作も `Promise` を返します。取り込みと書き出しの結果は選択を取り消した場合が `false`、コピーが完了した場合が `true` です。
+
+Androidでパスを指定できるのはアプリのファイル領域内です。書き出すときは利用者が指定した場所に新しい文書を作成します。プロバイダーへの書き込みが中断した場合、途中までの内容が残ることがあります。
+
+```ts
+await using doc = await muon.documents.open()
+if (doc?.readable) {
+  const text = new TextDecoder().decode(await doc.read())
+  const edited = await edit(text)
+  if (doc.writable && edited !== null) {
+    await doc.write(new TextEncoder().encode(edited))
+  }
+}
+```
+
+`name` は表示用です。`size` は選択時のバイト数を示す `bigint` です。`size` と `mimeType` が不明なときはそれぞれ `null` を返します。`directory` が `true` の項目には `list()` を使います。参照は取得したページだけで有効です。使い終えた参照は子項目も含めて個別に `release()` または `await using` で解放してください。解放やページの破棄、OSによる許可の取り消し後は再選択が必要です。
+
+Androidでの `read()` と `write(data)` の上限は各8 MiBです。大きな文書には `copyTo(destination, options?)` や取り込み・書き出しを使えます。コピーの進捗表示と中断には `muon.fs.copyFile()` と同じ `onProgress` と `signal` を指定します。取り込み先の上書きを避けるときは `overwrite: false` を指定してください。
+
+simpleモードでは `window.muon.documents`、validateモードでは `muon:documents` を使います。許可を関数ごとに指定する場合は選択操作と `muon.documents.release` に加えて、必要な操作だけを許可します。読み取りは `muon.documents.read`、原本の編集は `muon.documents.write`、子項目の列挙は `muon.documents.list`、取り込みは `muon.documents.copyTo`、書き出しは `muon.documents.copyFrom` です。
 
 ## muon.fs.dialogs名前空間
 

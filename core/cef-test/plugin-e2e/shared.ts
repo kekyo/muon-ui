@@ -2508,6 +2508,7 @@ export const writeMuonConfig = async (
   applicationConfig: Readonly<Record<string, string>> = {},
   networkLocalAccess: NetworkLocalAccessConfig | undefined = undefined,
   pluginCapabilities: readonly PluginCapabilityConfigEntry[] = [],
+  activation?: readonly string[],
 ): Promise<string> => {
   const network: Record<string, unknown> = { allow: allowPatterns };
   if (networkAuthorizedOrigins.length > 0) {
@@ -2527,6 +2528,14 @@ export const writeMuonConfig = async (
     network,
     plugin,
   };
+  if (activation) {
+    config.activation = {
+      urlSchemes: ["muontest"],
+      fileTypes: [
+        { name: "Text", extensions: ["txt"], mimeTypes: ["text/plain"] },
+      ],
+    };
+  }
   if (Object.keys(applicationConfig).length > 0) {
     config.config = applicationConfig;
   }
@@ -2607,6 +2616,7 @@ export const writeMuonConfig = async (
 };
 
 interface StartWindowsRemoteMuonOptions {
+  activation: readonly string[] | undefined;
   applicationConfig: Readonly<Record<string, string>>;
   assetSalt: string | undefined;
   assetSignature: string | undefined;
@@ -3056,6 +3066,7 @@ const startWindowsRemoteMuon = async (
         options.applicationConfig,
         options.networkLocalAccess,
         options.pluginCapabilities,
+        options.activation,
       ),
   );
   let relay: RunningWindowsRemoteCdpRelay | undefined = undefined;
@@ -3073,7 +3084,13 @@ const startWindowsRemoteMuon = async (
         await launchWindowsTestProcess(
           context.agent,
           {
-            arguments: ["-c", configPath],
+            arguments: [
+              "-c",
+              configPath,
+              ...(options.activation
+                ? ["--muon-open", "--", ...options.activation]
+                : []),
+            ],
             environment: createWindowsRemoteEnvironment(options.environment),
             path: executable,
             workingDirectory: directory,
@@ -3194,10 +3211,12 @@ export const startMuon = async (
   networkLocalAccess: NetworkLocalAccessConfig | undefined = undefined,
   pluginCapabilities: readonly PluginCapabilityConfigEntry[] = [],
   windowsRemoteKillTreeOnRelease = true,
+  activation?: readonly string[],
 ): Promise<RunningMuon> => {
   if (getWindowsRemoteContext() !== undefined) {
     return await startWindowsRemoteMuon(
       {
+        activation,
         applicationConfig,
         assetSalt,
         assetSignature,
@@ -3284,6 +3303,7 @@ export const startMuon = async (
     applicationConfig,
     networkLocalAccess,
     pluginCapabilities,
+    activation,
   );
   const args = shouldForceX11Ozone
     ? [
@@ -3294,6 +3314,7 @@ export const startMuon = async (
         "--disable-vulkan",
       ]
     : ["-c", configPath];
+  if (activation) args.push("--muon-open", "--", ...activation);
   const { command, commandArgs } = await createMuonProcessCommand(
     executable,
     args,
@@ -3379,6 +3400,7 @@ export const startDebugMuon = async (
   networkLocalAccess: NetworkLocalAccessConfig | undefined = undefined,
   pluginCapabilities: readonly PluginCapabilityConfigEntry[] = [],
   windowsRemoteKillTreeOnRelease = true,
+  activation?: readonly string[],
 ): Promise<RunningMuon> =>
   await startMuon(
     DEBUG_MUON_DIRECTORY,
@@ -3414,6 +3436,7 @@ export const startDebugMuon = async (
     networkLocalAccess,
     pluginCapabilities,
     windowsRemoteKillTreeOnRelease,
+    activation,
   );
 
 export const startDebugMuonLauncher = async (
@@ -4201,6 +4224,7 @@ export const startDebugMuonWithPluginConfig = async (
   waitForDebugPort = true,
   useValgrind = shouldUseValgrind,
   applicationConfig: Readonly<Record<string, string>> = {},
+  activation?: readonly string[],
 ): Promise<RunningMuon> =>
   await startDebugMuon(
     pluginNames,
@@ -4228,6 +4252,10 @@ export const startDebugMuonWithPluginConfig = async (
     waitForDebugPort,
     useValgrind,
     applicationConfig,
+    undefined,
+    [],
+    true,
+    activation,
   );
 
 /**
@@ -4244,6 +4272,7 @@ export const withMuon = async (
   run: (driver: CdpDriver, running: RunningMuon) => Promise<void>,
   pluginConfigByName: Readonly<Record<string, Record<string, string>>> = {},
   applicationConfig: Readonly<Record<string, string>> = {},
+  activation?: readonly string[],
 ): Promise<void> => {
   const running = await startDebugMuonWithPluginConfig(
     pluginNames,
@@ -4251,6 +4280,7 @@ export const withMuon = async (
     true,
     shouldUseValgrind,
     applicationConfig,
+    activation,
   );
   let driver: CdpDriver | undefined = undefined;
   try {
@@ -4629,7 +4659,29 @@ export const runBuiltinFsAdditionalOperations = async (
     const rootPath = ${JSON.stringify(rootPath)};
     const filePath = rootPath + "/file.txt";
     const copyPath = rootPath + "/copy.txt";
-    await window.muon.fs.copyFile(filePath, copyPath);
+    const fs = window.muon.fs;
+    const { total, available } = await fs.getSpace(rootPath);
+    const capabilities = await fs.getCapabilities();
+    if (capabilities.copyProgress.state !== "supported" ||
+        capabilities.copyCancellation.state !== "supported" ||
+        capabilities.space.state !== "supported") throw new Error("Missing fs capabilities");
+    if (typeof total !== "bigint" || typeof available !== "bigint" ||
+        available < 0n || total < available) throw new Error("Invalid disk space");
+    const progress = [];
+    await fs.copyFile(filePath, copyPath, { onProgress: p => progress.push(p) });
+    const last = progress.at(-1);
+    if (!last || typeof last.transferred !== "bigint" || last.transferred <= 0n ||
+        last.transferred !== last.total) throw new Error("Missing final copy progress: " +
+          progress.map(p => String(p.transferred) + "/" + String(p.total)).join(", "));
+    let rejected = false;
+    try { await fs.copyFile(filePath, filePath); } catch { rejected = true; }
+    if (!rejected) throw new Error("Self copy must fail");
+    await fs.writeFile(rootPath + "/empty", new Uint8Array());
+    await fs.copyFile(rootPath + "/empty", rootPath + "/emptyCopy");
+    if ((await fs.readFile(rootPath + "/emptyCopy")).byteLength !== 0)
+      throw new Error("Empty copy must stay empty");
+    await fs.unlink(rootPath + "/emptyCopy");
+    await fs.unlink(rootPath + "/empty");
     return await window.muon.fs.readTextFile(copyPath, "utf8");
   })()`,
   );

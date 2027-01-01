@@ -390,22 +390,77 @@ it("packages declared binary assets by logical name and observes changes to thei
   ).rejects.toThrow(/outside|escapes/iu);
 });
 
-it("limits service HTTP grants to complete, explicit origins", async () => {
+it("requires an explicit boolean service notification grant", async () => {
+  const { resolveServiceIo } = await import("../common/service-io.ts");
+  const policy = { notifications: { post: true } };
+  expect(await resolveServiceIo(policy, ".", undefined, "worker")).toEqual(
+    policy,
+  );
+  await expect(
+    resolveServiceIo(
+      { notifications: { post: "yes" } },
+      ".",
+      undefined,
+      "worker",
+    ),
+  ).rejects.toThrow();
+});
+
+it("allows a service to request only explicit HTTPS approvals without fixed grants", async () => {
+  const { resolveServiceIo } = await import("../common/service-io.ts");
+  const userApprovedOrigins = { enabled: true, httpsOnly: true };
+  expect(
+    await resolveServiceIo(
+      { http: { userApprovedOrigins } },
+      ".",
+      undefined,
+      "service",
+    ),
+  ).toEqual({ http: { origins: [], userApprovedOrigins } });
+  await expect(
+    resolveServiceIo(
+      { http: { userApprovedOrigins: { enabled: true, httpsOnly: false } } },
+      ".",
+      undefined,
+      "service",
+    ),
+  ).rejects.toThrow();
+});
+
+it("accepts exact origins and a single HTTPS subdomain wildcard", async () => {
   const { resolveServiceIo } = await import("../common/service-io.ts");
   await expect(
     resolveServiceIo(
       {
-        http: { origins: ["https://Example.org:443", "http://127.0.0.1:5241"] },
+        http: {
+          origins: [
+            "https://Example.org:443",
+            "http://127.0.0.1:5241",
+            "https://*.Example.org:443/",
+          ],
+        },
       },
       ".",
       undefined,
       "service",
     ),
   ).resolves.toEqual({
-    http: { origins: ["https://example.org", "http://127.0.0.1:5241"] },
+    http: {
+      origins: [
+        "https://example.org",
+        "http://127.0.0.1:5241",
+        "https://*.example.org",
+      ],
+    },
   });
   for (const url of [
-    "https://*.example.org",
+    "http://*.example.org",
+    "https://*.example.org/a",
+    "https://*.*.example.org",
+    "https://api*.example.org",
+    "https://*.127.0.0.1",
+    "https://*.example..org",
+    "https://%2a.example.org",
     "file:///root",
     "https://example.org/private",
     "https://user@example.org",

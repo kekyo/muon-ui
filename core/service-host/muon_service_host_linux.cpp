@@ -8,6 +8,9 @@
 #include "muon_service_policy.h"
 #include "muon_runtime_lease.h"
 #include "muon_service_io_desktop.h"
+#if !defined(MUON_SERVICE_MACOS)
+#include "muon_service_notifications.h"
+#endif
 #include "sqlite/muon_sqlite_session.h"
 #include "muon_service_session_monitor.h"
 #include "muon_service_startup.h"
@@ -194,6 +197,9 @@ class ServiceProcess final {
       co_await MakeDirectory(data_root_);
       LockEndpoint();
       co_await MakeDirectory(std::filesystem::path(data_root_) / ".autostart");
+#if !defined(MUON_SERVICE_MACOS)
+      notifications_.Start(startup, std::filesystem::path(data_root_).parent_path());
+#endif
       auto contents = std::string(R"({"services":{}})");
       if (!config.empty()) contents = co_await ReadServiceFile(config, {});
       auto document = std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)>(
@@ -239,7 +245,12 @@ class ServiceProcess final {
 #endif
         definitions.push_back({id, yyjson_get_bool(autostart), preference});
         if (yyjson_arr_size(yyjson_obj_get(value, "plugins"))) plugin_services_.insert(id);
-        spec.io = CreateDesktopMuonServiceIo(yyjson_obj_get(value, "io"));
+        spec.io = CreateDesktopMuonServiceIo(yyjson_obj_get(value, "io"),
+            std::filesystem::path(data_root_) / ".http-origins" / (id + ".origins"));
+        http_approvals_.services.emplace(id, spec.io.http_approvals);
+#if !defined(MUON_SERVICE_MACOS)
+        notifications_.Bind(id, spec.io);
+#endif
         ConfigureMuonServiceSqlite(spec.io, std::filesystem::path(data_root_).parent_path() / "muon-sqlite", "");
 #if !defined(MUON_SERVICE_MACOS)
         const auto resolve_node_path = [&](const char* name) { return (std::filesystem::path(config).parent_path() / StringValue(yyjson_obj_get(value, name))).lexically_normal().string(); };
@@ -344,12 +355,12 @@ class ServiceProcess final {
 #if defined(MUON_SERVICE_MACOS)
           MuonServiceUiPolicy{},
 #else
-          MuonServiceUiPolicy{[this] { return login_->UiEnabled(); },
+          notifications_.Connect(MuonServiceUiPolicy{[this] { return login_->UiEnabled(); },
             [this](bool enabled, auto complete) {
               cardio::fire_and_forget(SavePolicy("", enabled, std::move(complete)));
             }, [this](std::string startup, auto complete) {
               cardio::fire_and_forget(ConfigureStartup(std::move(startup), std::move(complete)));
-            }},
+            }, http_approvals_}),
 #endif
           MuonServiceCommunication{
             [this](const auto& reference, const auto& action, const auto& payload, auto reply) {
@@ -726,6 +737,12 @@ class ServiceProcess final {
         peers.push_back(peer);
       }
       for (const auto& peer : peers) ClosePeer(peer);
+#if !defined(MUON_SERVICE_MACOS)
+      if (!notifications_.Drain([this] { Post([this] { MaybeFinish(); }); })) {
+        finishing_ = false;
+        return;
+      }
+#endif
       if (io_count_ == 0 && posted_ == 0) group_.shutdown();
     }
     finishing_ = false;
@@ -736,6 +753,10 @@ class ServiceProcess final {
   std::string endpoint_;
   MuonRuntimeLease runtime_lease_;
   std::string data_root_;
+  DesktopMuonHttpApprovals http_approvals_;
+#if !defined(MUON_SERVICE_MACOS)
+  MuonServiceNotifications notifications_;
+#endif
   std::map<std::string, MuonNativeServiceSpec> specs_;
   std::map<std::string, MuonQuickJsServiceSpec> scripts_;
   std::map<std::string, MuonNodeServiceSpec> nodes_;

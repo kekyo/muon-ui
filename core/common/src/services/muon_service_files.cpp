@@ -18,6 +18,7 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 #endif
 
@@ -80,6 +81,15 @@ static MuonServiceIoReply ReadResult(std::vector<uint8_t> bytes, bool text) {
   return result;
 }
 
+static MuonServiceIoReply StatReply(bool directory, uint64_t size) {
+  if (directory) return {R"({"directory":true,"size":null})"};
+  return {R"({"directory":false,"size":")" + std::to_string(size) + "\"}"};
+}
+
+static MuonServiceIoReply SpaceReply(uint64_t available, uint64_t total) {
+  return {R"({"available":")" + std::to_string(available) + R"(","total":")" + std::to_string(total) + "\"}"};
+}
+
 static MuonServiceIoReply Asset(yyjson_val* assets, const std::string& path, const std::string& operation) {
   if (!yyjson_is_obj(assets)) Denied();
   if (operation == "fs.list") {
@@ -93,12 +103,18 @@ static MuonServiceIoReply Asset(yyjson_val* assets, const std::string& path, con
     if (names.empty() && !path.empty()) throw MuonServiceIoError("not-found", "Unknown asset directory");
     return Listing(names);
   }
-  if (operation != "fs.read" && operation != "fs.readText") Denied();
+  if (operation == "fs.getSpace") return {R"({"available":null,"total":null})"};
+  if (operation == "fs.stat" && !yyjson_obj_getn(assets, path.data(), path.size())) {
+    Asset(assets, path, "fs.list");
+    return StatReply(true, 0);
+  }
+  if (operation != "fs.read" && operation != "fs.readText" && operation != "fs.stat") Denied();
   const auto source = yyjson_obj_getn(assets, path.data(), path.size());
   if (!source) throw MuonServiceIoError("not-found", "Unknown service asset");
   const auto encoded = std::unique_ptr<char, decltype(&std::free)>(yyjson_val_write(source, 0, nullptr), &std::free);
   if (!encoded) throw std::bad_alloc();
   auto value = DecodeMuonServiceValue({MUON_SERVICE_VALUE_BYTES, {}, {}}, encoded.get());
+  if (operation == "fs.stat") return StatReply(false, std::get<MuonServiceValue::Bytes>(value.data).size());
   return ReadResult(std::move(std::get<MuonServiceValue::Bytes>(value.data)), operation == "fs.readText");
 }
 
@@ -156,7 +172,19 @@ struct Directory {
     if (file == INVALID_HANDLE_VALUE) OsError();
     return file;
   }
-  void Remove(const std::string& name) const { DeleteFileW((path / Native(name)).c_str()); }
+  bool Remove(const std::string& name) const { return DeleteFileW((path / Native(name)).c_str()) != 0; }
+  MuonServiceIoReply Stat(const std::string& name) const {
+    WIN32_FILE_ATTRIBUTE_DATA info{};
+    if (!GetFileAttributesExW((path / Native(name)).c_str(), GetFileExInfoStandard, &info)) OsError();
+    if (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) Denied();
+    return StatReply((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0,
+                     (static_cast<uint64_t>(info.nFileSizeHigh) << 32) | info.nFileSizeLow);
+  }
+  MuonServiceIoReply Space() const {
+    ULARGE_INTEGER available{}, total{};
+    if (!GetDiskFreeSpaceExW(path.c_str(), &available, &total, nullptr)) OsError();
+    return SpaceReply(available.QuadPart, total.QuadPart);
+  }
   void Move(const std::string& name, const Directory& target, const std::string& to) const {
     if (!MoveFileExW((path / Native(name)).c_str(), (target.path / Native(to)).c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) OsError();
   }
@@ -222,7 +250,19 @@ struct Directory {
     if (file < 0) OsError();
     return file;
   }
-  void Remove(const std::string& name) const { unlinkat(fd, name.c_str(), 0); }
+  bool Remove(const std::string& name) const { return unlinkat(fd, name.c_str(), 0) == 0; }
+  MuonServiceIoReply Stat(const std::string& name) const {
+    struct stat info{};
+    if (fstatat(fd, name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0) OsError();
+    if (!S_ISDIR(info.st_mode) && (!S_ISREG(info.st_mode) || info.st_nlink != 1)) Denied();
+    return StatReply(S_ISDIR(info.st_mode), info.st_size);
+  }
+  MuonServiceIoReply Space() const {
+    struct statvfs info{};
+    if (fstatvfs(fd, &info) != 0) OsError();
+    const uint64_t unit = info.f_frsize;
+    return SpaceReply(unit * info.f_bavail, unit * info.f_blocks);
+  }
   void Move(const std::string& name, const Directory& target, const std::string& to) const {
     if (renameat(fd, name.c_str(), target.fd, to.c_str()) != 0) OsError();
   }
@@ -275,24 +315,50 @@ MuonServiceIoReply RunMuonServiceFile(const std::string& directory, const std::s
   const auto area = Text(yyjson_obj_get(options, "area"));
   const auto path = Text(yyjson_obj_get(options, "path"));
   const auto& op = request.operation;
-  const auto parts = Parts(path, op == "fs.list");
-  if (area == "assets") return Asset(yyjson_obj_get(permissions, "assets"), path, op);
-  auto root = directory;
-  auto* grant = yyjson_obj_get(permissions, "data");
-  if (area != "data") {
-    const auto other = yyjson_obj_getn(yyjson_obj_get(permissions, "directories"), area.data(), area.size());
-    if (!yyjson_is_obj(other)) Denied();
-    root = Text(yyjson_obj_get(other, "path"));
-    grant = yyjson_obj_get(other, "access");
+  const bool directory_operation = op == "fs.list" || op == "fs.getSpace";
+  const auto parts = Parts(path, directory_operation || op == "fs.stat");
+  const bool copying = op == "fs.copyFile";
+  auto destination_area = area;
+  if (copying && yyjson_obj_get(options, "destinationArea"))
+    destination_area = Text(yyjson_obj_get(options, "destinationArea"));
+  if (area == "assets") {
+    const auto assets = yyjson_obj_get(permissions, "assets");
+    if (!copying) return Asset(assets, path, op);
+    if (destination_area == "assets") Denied();
+    auto reply = Asset(assets, path, "fs.read");
+    const auto destination = Text(yyjson_obj_get(options, "destination"));
+    return RunMuonServiceFile(directory, policy, {"fs.write",
+        "{\"area\":" + Quote(destination_area) + ",\"path\":" + Quote(destination) + "}",
+        std::move(reply.body)}, cancelled);
   }
+  const auto resolve = [&](const std::string& area, bool write) {
+    if (area == "assets") Denied();
+    auto root = directory;
+    auto* grant = yyjson_obj_get(permissions, "data");
+    if (area != "data") {
+      const auto other = yyjson_obj_getn(yyjson_obj_get(permissions, "directories"), area.data(), area.size());
+      if (!yyjson_is_obj(other)) Denied();
+      root = Text(yyjson_obj_get(other, "path"));
+      grant = yyjson_obj_get(other, "access");
+    }
+    if (!yyjson_equals_str(grant, "read-write") && !(yyjson_equals_str(grant, "read") && !write)) Denied();
+    return root;
+  };
   const auto reading = op == "fs.read" || op == "fs.readText";
-  if (!yyjson_equals_str(grant, "read-write") && !(yyjson_equals_str(grant, "read") && (reading || op == "fs.list"))) Denied();
+  const auto root = resolve(area, !(reading || directory_operation || copying || op == "fs.stat"));
   Directory parent;
-  parent.Open(root, parts, op == "fs.list" ? parts.size() : parts.size() - 1);
+  parent.Open(root, parts, directory_operation || parts.empty() ? parts.size() : parts.size() - 1);
   Check(cancelled);
   if (op == "fs.list") return Listing(parent.List());
+  if (op == "fs.getSpace") return parent.Space();
+  if (parts.empty()) return StatReply(true, 0);
   const auto& name = parts.back();
-  parent.CheckEntry(name, !reading && op != "fs.rename");
+  parent.CheckEntry(name, op == "fs.write" || op == "fs.writeText" || op == "fs.mkdir");
+  if (op == "fs.stat") return parent.Stat(name);
+  if (op == "fs.unlink") {
+    if (!parent.Remove(name)) OsError();
+    return {};
+  }
   if (reading) {
     OwnedServiceFile file{parent.Read(name)};
     std::array<uint8_t, 16384> chunk;
@@ -316,27 +382,48 @@ MuonServiceIoReply RunMuonServiceFile(const std::string& directory, const std::s
     parent.Move(name, to, target.back());
     return {};
   }
-  if (op != "fs.write" && op != "fs.writeText") Denied();
+  Directory destination;
+  auto* target = &parent;
+  std::string output = name;
+  if (copying) {
+    const auto to = Parts(Text(yyjson_obj_get(options, "destination")), false);
+    destination.Open(resolve(destination_area, true), to, to.size() - 1);
+    destination.CheckEntry(to.back(), true);
+    target = &destination;
+    output = to.back();
+  } else if (op != "fs.write" && op != "fs.writeText") Denied();
   const auto text = op == "fs.writeText" ? Text(yyjson_obj_get(options, "value")) : std::string{};
   const auto size = op == "fs.writeText" ? text.size() : request.body.size();
   if (size > limit) throw MuonServiceIoError("size-limit", "Service file exceeds 1 MiB");
   const auto* bytes = op == "fs.writeText" ? reinterpret_cast<const uint8_t*>(text.data()) : request.body.data();
   std::random_device random;
   const auto temporary = ".muon-tmp-" + std::to_string(random()) + "-" + std::to_string(random());
-  auto opened = parent.Temporary(temporary);
+  auto opened = target->Temporary(temporary);
   try {
     {
       OwnedServiceFile file{opened};
-      for (size_t offset = 0; offset < size;) {
-        Check(cancelled);
-        const auto count = WriteChunk(file.file, bytes + offset, std::min<size_t>(16384, size - offset));
-        if (!count) throw MuonServiceIoError("io-error", "Short service file write");
-        offset += count;
-      }
+      const auto write = [&](const uint8_t* data, size_t length) {
+        for (size_t offset = 0; offset < length;) {
+          Check(cancelled);
+          const auto count = WriteChunk(file.file, data + offset, std::min<size_t>(16384, length - offset));
+          if (!count) throw MuonServiceIoError("io-error", "Short service file write");
+          offset += count;
+        }
+      };
+      if (copying) {
+        OwnedServiceFile source{parent.Read(name)};
+        std::array<uint8_t, 65536> buffer;
+        for (;;) {
+          Check(cancelled);
+          const auto count = ReadChunk(source.file, buffer.data(), buffer.size());
+          if (!count) break;
+          write(buffer.data(), count);
+        }
+      } else write(bytes, size);
       Flush(file.file);
     }
     Check(cancelled);
-    parent.Move(temporary, parent, name);
-  } catch (...) { parent.Remove(temporary); throw; }
+    target->Move(temporary, *target, output);
+  } catch (...) { target->Remove(temporary); throw; }
   return {};
 }

@@ -49,6 +49,8 @@ static bool TestBrowserFunctionDefinitions() {
       "__setTrayIcon",
       "__setTrayTooltip",
       "__removeTray",
+      "__getFileDragCapabilities",
+      "__watchFileDrops",
       "__close",         "__shutdown",     "__recycle",
   };
   const auto expected_kinds = std::vector<MuonBuiltinBrowserFunctionKind>{
@@ -78,6 +80,8 @@ static bool TestBrowserFunctionDefinitions() {
       MuonBuiltinBrowserFunctionKind::SetTrayIcon,
       MuonBuiltinBrowserFunctionKind::SetTrayTooltip,
       MuonBuiltinBrowserFunctionKind::RemoveTray,
+      MuonBuiltinBrowserFunctionKind::GetFileDragCapabilities,
+      MuonBuiltinBrowserFunctionKind::WatchFileDrops,
       MuonBuiltinBrowserFunctionKind::Close,
       MuonBuiltinBrowserFunctionKind::Shutdown,
       MuonBuiltinBrowserFunctionKind::Recycle,
@@ -112,6 +116,16 @@ static bool TestBrowserFunctionDefinitions() {
   const auto set_tray_icon = definitions[23];
   const auto set_tray_tooltip = definitions[24];
   const auto remove_tray = definitions[25];
+  const auto drag = definitions[26];
+  const auto drops = definitions[27];
+  if (!Expect(drag.filter_name && std::string(drag.filter_name) == "getFileDragCapabilities" &&
+                  drag.arg_count == 0 && drag.return_type.type == MUON_TYPE_STRING,
+              "unexpected drag capability query") ||
+      !Expect(drops.filter_name && std::string(drops.filter_name) == "watchFileDrops" &&
+                  drops.arg_count == 0 && drops.return_type.type == MUON_TYPE_VOID,
+              "unexpected drop subscription check")) {
+    return false;
+  }
   const auto shutdown = definitions[expected_names.size() - 2];
   const auto recycle = definitions.back();
   if (!Expect(set_title_bar_visibility.arg_count == 1,

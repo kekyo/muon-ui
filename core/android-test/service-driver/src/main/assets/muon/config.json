@@ -11,6 +11,9 @@
       "muon.services.release",
       "muon.services.getState",
       "muon.services.setAutostart",
+      "muon.services.requestHttpOrigin",
+      "muon.services.getApprovedHttpOrigins",
+      "muon.services.revokeHttpOrigin",
       "muon.services.watchState",
       "muon.services.rpc"
     ]
@@ -84,6 +87,7 @@
       "asset": "muon/services/httpQuick.js",
       "io": {
         "http": {
+          "userApprovedOrigins": { "enabled": true, "httpsOnly": true },
           "origins": ["http://127.0.0.1:49206", "https://127.0.0.1:49207"]
         }
       },

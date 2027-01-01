@@ -240,6 +240,7 @@ typedef struct {
   size_t category_count;
   int startup_notify;
   int notifications_enabled;
+  char *activation_types;
   char *icon_file_name;
 } MuonDesktopConfig;
 
@@ -499,6 +500,9 @@ static char *create_desktop_entry_content(const MuonDesktopConfig *desktop,
   }
   if (string_builder_append(&builder, "Exec=") != 0 ||
       string_builder_append(&builder, exec) != 0 ||
+      (desktop->activation_types[0] &&
+       (string_builder_append(&builder, " --muon-open -- %U\nMimeType=") != 0 ||
+        string_builder_append(&builder, desktop->activation_types) != 0)) ||
       string_builder_append_char(&builder, '\n') != 0 ||
       append_desktop_entry_key_value(&builder, "TryExec", try_exec) != 0 ||
       append_desktop_entry_key_value(&builder, "Icon", icon) != 0 ||
@@ -530,7 +534,7 @@ static char *create_desktop_entry_content(const MuonDesktopConfig *desktop,
     return NULL;
   }
   if (desktop->notifications_enabled &&
-      (string_builder_append(&builder, "DBusActivatable=true\n") != 0 ||
+      ((!desktop->activation_types[0] && string_builder_append(&builder, "DBusActivatable=true\n") != 0) ||
        append_desktop_entry_key_value(&builder, "X-muon-AppId", app_id) != 0 ||
        append_desktop_entry_key_value(&builder, "X-muon-Launcher", launcher_path) != 0)) {
     string_builder_free(&builder);
@@ -566,6 +570,7 @@ static void desktop_config_free(MuonDesktopConfig *config) {
   free(config->name);
   free(config->comment);
   muon_free_string_array(config->categories, config->category_count);
+  free(config->activation_types);
   free(config->icon_file_name);
   desktop_config_init(config);
 }
@@ -714,7 +719,10 @@ static int read_desktop_config(const char *runtime_dir,
                                         &config->startup_notify) ||
                read_optional_bool_field(root, "notificationsEnabled", 0,
                                         &config->notifications_enabled) ||
+               read_optional_string_field(root, "activationTypes", "", 1, &config->activation_types) ||
                read_desktop_categories(root, config);
+  if (result == 0 && strspn(config->activation_types,
+      "abcdefghijklmnopqrstuvwxyz0123456789.-+/;") != strlen(config->activation_types)) result = 1;
   yyjson_doc_free(document);
   if (result != 0 ||
       !is_safe_desktop_file_name(config->desktop_id) ||

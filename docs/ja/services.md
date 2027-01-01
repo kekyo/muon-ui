@@ -331,6 +331,12 @@ auto result = co_await muon::request_service_io(*context->io, request);
 }
 ```
 
+[ファイル転送のサンプル](../../sdk/examples/services/file-transfer.ts) では、`context.fs.stat(path, { area: 'input' })` で入力ファイルの大きさを調べ、`context.fs.getSpace()` で専用領域の空き容量を確認します。バイト数は `bigint` で、不明なら `null` です。`getSpace` の第1引数にディレクトリを指定でき、省略時は領域のルートを調べます。
+
+`context.fs.copyFile(source, destination, { area: 'input', destinationArea: 'data', signal })` はファイルを分割してコピーします。1 MiBを超えるファイルも扱えます。`destinationArea` を省略するとコピー元と同じ領域に保存します。保存先に既存のファイルがあれば、コピーが完了してから置き換えます。`unlink(path)` でファイルを削除できます。コピー元の読み取りと保存先の書き込みには、それぞれ許可が必要です。
+
+C/C++やNode.jsでサービス専用のディレクトリを直接扱う場合は `context.dataDirectory` を参照します。`context.fs` には領域内の相対パスを渡します。ページの文書参照のIDを渡しても、サービスには文書の権限が移りません。
+
 - `context.fs` の `readBytes`、`writeBytes` は `Uint8Array`、`readText`、`writeText` はUTF-8テキストを扱います。ファイル名は領域内の相対パスです。既定の領域 `data` はサービス専用で、書き込みはファイルを原子的に置き換えます。置き換え前に失敗すると元の内容が残ります。`mkdir`、`list`、`rename` も使えます。ファイル1件の上限は1 MiBです。
 - `context.fs.readBytes('initial', { area: 'assets' })` で同梱した初期値を読みます。`assets` のキーが論理名、値がプロジェクト内のファイルです。追加の領域は `fs.directories` に名前ごとに `{"path":"/absolute/path","access":"read"}` のように指定します。`read-write` は書き込みも許可します。共通APIは領域の外を指すパスやリンクを拒否します。
 
@@ -343,6 +349,20 @@ auto result = co_await muon::request_service_io(*context->io, request);
   });
   await context.fs.writeBytes('state.bin', initial, { signal: call.signal });
   ```
+
+利用者が接続先を追加するサービスでは、`io.http` に `"userApprovedOrigins": { "enabled": true, "httpsOnly": true }` を指定します。固定の許可先がなければ `origins` は空配列にできます。Androidではこの設定でインターネットへの接続権限を追加します。平文HTTPの許可先は増えません。
+
+許可されたページが `await muon.services.requestHttpOrigin('worker', 'https://example.org')` を呼ぶと、OSの確認画面にサービス名と接続先が表示されます。承認すると、そのサービスから同じオリジンの全パスにアクセスできます。戻り値の `origin` は正規化した接続先、`approved` は利用者の判断、`persistent` は再起動後も有効かどうかです。画面の通信権限は変わりません。サービス自身は確認画面を開けません。
+
+確認画面で「Always allow」を選ぶと、次回の起動後も許可が続きます。Windowsでは今回の接続を許可した後に、次回以降も許可するかを確認します。今回だけ許可した場合は、サービスホストの終了時に承認が失効します。
+
+`await muon.services.getApprovedHttpOrigins('worker')` は利用者が承認した接続先を `{ origin, persistent }` の配列で返します。`await muon.services.revokeHttpOrigin('worker', 'https://example.org')` は承認を取り消すと `true` を返します。取り消しは次の要求やリダイレクトから有効です。ビルド時に許可した接続先には引き続きアクセスできます。
+
+ビルド時の `io.http.origins` には `https://*.example.org` のような指定も使えます。左端の `*` はサブドメインの1階層にだけ一致します。`https://a.example.org/api` は許可されますが、`https://example.org`、`https://a.b.example.org`、`https://a.example.org:8443`、`http://a.example.org` は拒否されます。リダイレクト先にも同じ規則を適用します。
+
+この指定は配下のサーバーをすべて信頼できる場合に限って使ってください。利用者は確認画面でワイルドカードを許可できません。
+
+[HTTPサービスのサンプル](../../sdk/examples/services/http.ts) を `worker` として登録すると、サンプル画面の「HTTP service」からURLを入力して応答を確認できます。`io.http.origins` はサービスごとの許可先です。`https://Example.org:443/` と `https://example.org` は同じオリジンです。パスやクエリーは要求ごとに変更できます。初回の送信前とリダイレクトのたびに許可先を確認し、未許可なら `permission-denied` で停止します。
 
 - `context.http.request({ url, method, headers, body, responseType, signal })` は `status`、小文字の名前を使う `headers`、`body` を返します。本文は既定でバイナリー、`responseType: 'text'` でUTF-8テキストになります。4xx・5xxもHTTP応答として読めます。リダイレクトは5回までで、移動先も許可済みオリジンに限ります。HTTPSではOSの信頼設定で証明書とホスト名を検証します。要求・応答の本文は各1 MiB、同時要求は1世代8件までです。`timeoutMs` はリダイレクトを含む期限で、既定値は30000、指定範囲は1から120000です。
 
@@ -388,6 +408,32 @@ C ABI v3では `muon_service_context.io->request` で同じ操作を開始しま
 ## 参照と自動起動
 
 画面が参照を持つ間、サービスは動作します。自動起動を有効にすると、ホストもサービスごとに常駐参照を1つ持ちます。
+
+### サービスから完了通知を送る
+
+QuickJSサービスは、画面を閉じた後も一般のローカル通知を投稿し、取り消せます。アプリの `notifications.enabled` と、対象サービスの `io.notifications.post` を両方とも `true` にしてください。OSで通知を許可する操作は画面で行います。Androidでは通知先のチャンネルを用意し、`category` またはアプリの `defaultCategory` で指定してください。
+
+```ts
+await context.notifications.post({
+  id: 'copy-1',
+  title: 'コピーが完了しました',
+  body: '1 件のファイルを保存しました。',
+  data: { job: 1 },
+})
+await context.notifications.cancel('copy-1')
+```
+
+`cancel` に渡すのは投稿時のIDです。同じIDを別のサービスで使っても、互いの通知を取り消すことはできません。Androidの前景サービスを示す継続通知はそのまま残ります。利用者が通知を操作すると、画面では `muon.notifications.watchEvents` または `getPendingEvents` で操作を受け取れます。例えば、`worker` が投稿した `copy-1` のイベントには `service:worker:copy-1` というIDが付きます。イベントの確認には `acknowledgeEvent(event.eventId)` を使います。
+
+LinuxとWindowsでは、配布用のサービスホストが画面とサービスの通知履歴を管理します。開発用の外部ホストではサービスからの通知に対応していません。通知からアプリを起動できるかどうかは、OSの登録状況と `muon.notifications.getCapabilities()` で確認してください。
+
+### コピー中に画面を閉じる
+
+次のサンプルでサービスの `config.notify` を文字列 `"true"` に設定すると、コピー完了時に通知を送ります。`dismiss` にジョブIDを渡すと取り消せます。
+
+[コピー処理のサンプル](../../sdk/examples/services/retained-copy.ts) では、`copy` は呼び出しの `signal` を使うため、画面が参照を解放すると中断します。`submit` は `retainWork()` で処理を引き受け、完了を待たずにジョブIDを返します。`cancel` にIDを渡すと、対象のコピーだけを中断できます。
+
+`progress` は処理の段階が変わるときに通知します。画面を開き直したら `snapshot` で実行中の処理と最近の結果を取得します。記録は実行中のサービス内に最大32件残ります。Androidで `config.androidForeground` を文字列 `"true"` にする場合は `dataSync` を宣言します。サンプルは処理ごとに必要な種類を集め、最後の処理が終わると空配列を渡します。昇格できなかった場合は失敗として記録し、OSの時間制限でサービスが停止した場合は実行中の入出力も終了します。
 
 QuickJS サービスは、画面が閉じた後も続ける仕事を受理した時点で `const release = context.retainWork!()` を呼べます。処理の完了時や失敗時に `release()` を呼んでください。複数の仕事を引き受けた場合は、それぞれが解放するまで同じサービスが動作します。この指定は現在の実行世代だけに有効です。対応の有無は `context.retainWork` で確認できます。
 

@@ -226,6 +226,49 @@ Lock contention yields `busy`, constraint violations yield `constraint` and SQL 
 
 A handle exposes `call(method, args, options?)`, `subscribe(event, listener)`, and `release()`. Each acquisition owns a distinct reference, also reclaimed when its page disappears. See the [service guide](services.md) for types, callback lifetime, events, and behavior after OFF.
 
+## muon.share namespace
+
+On Android, `await muon.share.send({ title, text, files })` opens the system chooser. Supply paths under the application's files directory. Recipients get temporary read access to staged copies. A `status` of `opened` reports only that the chooser was requested. Cancellation, handoff and processing by the recipient remain unknown.
+
+To receive shares, add a declaration such as `"share": { "receive": { "mimeTypes": ["text/plain", "image/*"], "multiple": true } }` to `muon.json`. The `share` event under `muon.activation` delivers `text` and up to 32 `documents`. Choose a local destination independently of the incoming display name.
+
+`getCapabilities()` reports `send` and `receive` separately. Neither is supported by the current CEF integration on Windows or Linux.
+
+## muon.activation namespace
+
+Declare supported launches in `muon.json`.
+
+```json
+{
+  "activation": {
+    "fileTypes": [{ "name": "Text", "extensions": ["txt"], "mimeTypes": ["text/plain"] }],
+    "urlSchemes": ["myeditor"]
+  }
+}
+```
+
+Linux advertises MIME types in the desktop entry. Run `Register-Muon.ps1` from a deployed Windows build to register handlers for the current user. Run it again with `-Remove` to remove owned registrations. Android generates intent filters at build time. Desktop checks extensions and Android checks provider MIME types.
+
+Call `await muon.activation.getCapabilities()` to check file and custom URL declarations (`openFiles` and `openUrl`), delivery to a running application (`whileRunning`), and starting an exited application (`launch`). With a declaration on Linux or Windows, `launch.state` is `unknown` because muon cannot verify OS registration. Pending operations expire at process exit, so `persistence.state` is `unsupported`.
+
+Subscribe with `await muon.activation.watchEvents(listener)` and read `getPendingEvents()`. Deduplicate deliveries by `eventId`. An `open-files` event contains read-only, page-scoped `documents`. Ask for a new selection if `unavailable` is true. Treat the `url` of an `open-url` event as untrusted input and validate it before navigation or network access.
+
+Choose a receiving window and call `acknowledgeEvent(eventId)` after handling the request. Repeated acknowledgments are harmless. Closing a subscription with `close()` or reloading the page preserves pending events. The process holds up to 64 entries. Release each page's references with `release()`. Include `read`, `copyTo` and `release` under `muon.activation` when granting individual document operations.
+
+## muon.app namespace
+
+`getState()` returns the total and visible window counts (`windowCount` and `visibleWindowCount`), whether at least one window is visible (`foreground`), and whether any window is active (`active`). Unknown fields are `null`.
+
+`await muon.app.watchState(({ type, state }) => …)` reports the initial snapshot and subsequent changes as `changed`. Call `close()` on the subscription to stop. Android also emits `suspending` when the last Activity stops and `resumed` when the first Activity resumes. Check `getCapabilities()` for support for these events and `memoryPressure`. Delivery before process termination is never guaranteed.
+
+## File drops
+
+`muon.browser.getFileDragCapabilities()` reports `receive` and `send` independently. CEF on Linux and Windows can receive files. Use document selection on Android and `muon.documents.exportFile()` for outbound transfers on all three platforms.
+
+`await muon.browser.watchFileDrops(({ documents, x, y }) => …)` delivers read-only document references to the page where the drop was confirmed. Coordinates are viewport-relative CSS pixels. Canceled drags, file inputs and drops already handled by the page do not trigger the listener.
+
+`read()` accepts up to 64 MiB. `copyTo()` stages a temporary file beside the destination. In validate mode, pass `{ fs }` as the second argument to `watchFileDrops` with `writeFile`, `copyFile` and `unlink` from `muon:fs`. Call `close()` on the subscription to stop delivery and `release()` on each document to free the reference.
+
 ## muon.browser namespace
 
 `window.muon.browser` controls the current muon browser window and page display.
@@ -633,7 +676,9 @@ On Windows, ordinary long paths can be used for reading, writing, enumeration, c
 | `unlink(path, options?)` | `path: string`, `options?: { signal?: AbortSignal }` | `Promise<void>` | Removes a file or symbolic link. Rejects for directories. |
 | `rmdir(path, options?)` | `path: string`, `options?: { signal?: AbortSignal }` | `Promise<void>` | Removes an empty directory. |
 | `rename(oldPath, newPath, options?)` | `oldPath: string`, `newPath: string`, `options?: { signal?: AbortSignal }` | `Promise<void>` | Renames or moves a path. |
-| `copyFile(source, destination, options?)` | `source: string`, `destination: string`, `options?: { overwrite?: boolean, signal?: AbortSignal }` | `Promise<void>` | Copies a regular file. `overwrite` defaults to `true`. |
+| `getCapabilities()` | None | `Promise<MuonFsCapabilities>` | Reports support for capacity queries, copy progress and cancellation. |
+| `getSpace(directory, options?)` | `directory: string`, `options?: MuonFsOperationOptions` | `Promise<MuonFsSpace>` | Queries the volume containing the directory. |
+| `copyFile(source, destination, options?)` | `source: string`, `destination: string`, `options?: MuonFsCopyFileOptions` | `Promise<void>` | Copies a regular file. `overwrite` defaults to `true`. |
 | `appendFile(path, data, options?)` | `path: string`, `data: BufferSource`, `options?: { signal?: AbortSignal }` | `Promise<void>` | Appends binary data to the end of a file. Creates the file if it does not exist. |
 | `appendTextFile(path, data, encoding, options?)` | `path: string`, `data: string`, `encoding: "utf8" \| "utf-8"`, `options?: { signal?: AbortSignal }` | `Promise<void>` | Appends UTF-8 text to the end of a file. Creates the file if it does not exist. |
 | `truncate(path, length?, options?)` | `path: string`, `length?: number`, `options?: { signal?: AbortSignal }` | `Promise<void>` | Truncates or extends a file to the specified byte length. `length` is a non-negative safe integer and defaults to `0`. |
@@ -643,6 +688,24 @@ On Windows, ordinary long paths can be used for reading, writing, enumeration, c
 | `symlink(target, path, type?, options?)` | `target: string`, `path: string`, `type?: "file" \| "dir" \| "junction"`, `options?: { signal?: AbortSignal }` | `Promise<void>` | Creates a symbolic link. `type` defaults to `"file"`. `"dir"` and `"junction"` create directory links. |
 | `symlink(target, path, options)` | `target: string`, `path: string`, `options: { signal?: AbortSignal }` | `Promise<void>` | Passes `options` as the third argument and creates a file link. |
 | `watch(path, listener, options?)` | `path: string`, `listener: (event: MuonFsWatchEvent) => void \| Promise<void>`, `options?: { signal?: AbortSignal }` | `Promise<MuonFsWatcher>` | Returns a watcher for the path and, for a directory, its immediate children. |
+
+On Linux, Windows and Android, `getCapabilities()` reports `state: "supported"` for `space`, `copyProgress` and `copyCancellation`.
+
+`getSpace()` returns `total` and `available` as byte counts of type `bigint`. Each unavailable count is `null`. An available capacity of `0n` means the volume is full. Handle write failures as free space can change during a copy.
+
+`copyFile()` calls `onProgress({ transferred, total })` with byte counts of type `bigint`. An unknown total is `null`. Updates can be coalesced. Await the promise to check for success, including replacement of the destination.
+
+```ts
+const controller = new AbortController()
+cancelButton.onclick = () => controller.abort()
+await muon.fs.copyFile(source, destination, {
+  overwrite: false,
+  signal: controller.signal,
+  onProgress: ({ transferred, total }) => showProgress(transferred, total),
+})
+```
+
+An overwrite replaces a local file after copying completes. Cancellation or failure before replacement leaves the old file intact. Remote destinations such as GVfs locations may contain partial data.
 
 - `readFile()` enforces a read limit per operation in the native layer. The default is 64 MiB (`67108864` bytes).
   If an explicit `length` exceeds the limit, the `Promise` is rejected before accessing the file.
@@ -724,6 +787,38 @@ const watcher = await window.muon.fs.watch("/tmp/muon-note.txt", (event) => {
 });
 await watcher.close();
 ```
+
+## muon.documents namespace
+
+Use `muon.documents` to open local files on Linux and Windows or [provider documents on Android](https://developer.android.com/training/data-storage/shared/documents-files). Each selection produces a page-owned `MuonDocument`.
+
+| Method | Resolved value | Purpose |
+| --- | --- | --- |
+| `getCapabilities()` | Feature records with `state` and `reason` | Check `open`, `multiple`, `write`, `directory`, `list`, `importFile` and `exportFile`. |
+| `open(options?)` | Document or `null` | Open an original. |
+| `openMultiple(options?)` | Document array | Dismissal returns an empty array. |
+| `openDirectory(options?)` | Directory or `null` | Call `list()` for child references. |
+| `importFile(destination, options?)` | `boolean` | Copy a selected document to the given path. |
+| `exportFile(source, options?)` | `boolean` | Copy a local file to a chosen destination. |
+
+All operations return promises. Import and export resolve to `false` on dismissal and `true` on success. Android paths must stay in the app files directory. Android creates a new document for export. An interrupted provider write may leave partial contents.
+
+```ts
+await using doc = await muon.documents.open()
+if (doc?.readable) {
+  const text = new TextDecoder().decode(await doc.read())
+  const edited = await edit(text)
+  if (doc.writable && edited !== null) {
+    await doc.write(new TextEncoder().encode(edited))
+  }
+}
+```
+
+Use `name` as a display label. `size` is a byte count of type `bigint` at selection time. Unknown sizes and MIME types are `null`. Use `list()` on items with `directory: true`. Release each reference, including children, with `release()` or `await using`. Select again after release, page destruction or permission revocation.
+
+On Android, `read()` and `write(data)` are limited to 8 MiB each. For large files use `copyTo(destination, options?)`, import or export. Pass `onProgress` and `signal` as for `muon.fs.copyFile()`. Set `overwrite: false` to prevent replacement during import.
+
+Use `window.muon.documents` in simple mode and `muon:documents` in validate mode. When granting individual permissions, allow the picker method, `muon.documents.release` and the required operations under `muon.documents`. These are `read` for reading, `write` for editing, `list` for directory enumeration, `copyTo` for import and `copyFrom` for export.
 
 ## muon.fs.dialogs namespace
 

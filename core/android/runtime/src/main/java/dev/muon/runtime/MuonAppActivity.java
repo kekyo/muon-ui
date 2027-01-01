@@ -34,6 +34,16 @@ public final class MuonAppActivity extends Activity {
         }
     }
 
+    @Override protected void onStart() {
+        super.onStart();
+        if (host != null) host.setStarted(true);
+    }
+
+    @Override protected void onStop() {
+        if (host != null) host.setStarted(false);
+        super.onStop();
+    }
+
     @Override protected void onResume() {
         super.onResume();
         if (host != null) { host.setResumed(true); }
@@ -48,6 +58,11 @@ public final class MuonAppActivity extends Activity {
     @Override protected void onPause() {
         if (host != null) { host.setResumed(false); }
         super.onPause();
+    }
+
+    @Override protected void onActivityResult(int code, int result, Intent data) {
+        if (host == null || !host.onActivityResult(code, result, data))
+            super.onActivityResult(code, result, data);
     }
 
     @Override public void onRequestPermissionsResult(int code, @NonNull String[] permissions,

@@ -6233,6 +6233,16 @@ describeMuonPluginBridge("muon plugin bridge - runtime APIs", () => {
       );
       const popupTarget = await openPopupTarget(driver, MUON_APP_URL);
       expect(popupTarget.type).toBe("page");
+      await driver.evaluate("muon.browser.hide()");
+      await expect
+        .poll(
+          async () =>
+            await driver!.evaluate(`(async () => {
+        const state = await muon.app.getState();
+        return [state.windowCount, state.visibleWindowCount, state.foreground];
+      })()`),
+        )
+        .toEqual([2, 1, true]);
       await expect(
         driver.evaluate(`(() => {
           setTimeout(() => {
@@ -6311,6 +6321,173 @@ describeMuonPluginBridge("muon plugin bridge - runtime APIs", () => {
     } finally {
       await stopMuon(running, driver);
     }
+  });
+
+  it("retains declared file and URL activations across a page reload until acknowledged", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "muon-activation-"));
+    const path = join(directory, "entry name.txt");
+    try {
+      await writeFile(path, "hello", "utf8");
+      await withMuon(
+        [],
+        async (driver) => {
+          const ids = await driver.evaluate(`(async () => {
+          const events = await muon.activation.getPendingEvents();
+          return events.map(e => e.eventId);
+        })()`);
+          expect(ids).toHaveLength(2);
+          // Capture an issued ID to check the host's page boundary independently
+          // of the JavaScript wrappers, which are discarded during navigation.
+          const grant = await driver.evaluate<string>(`(async () => {
+            const api = muon.activation;
+            const pending = JSON.parse(await api.__getPendingEvents());
+            const {id} = pending.find(event => event.type === 'open-files').documents[0];
+            const data = new TextDecoder().decode(await api.__read(id, null));
+            if (data !== 'hello') throw Error('Unexpected original document');
+            return id;
+          })()`);
+          expect(
+            await driver.evaluate("muon.activation.getCapabilities()"),
+          ).toMatchObject({
+            openFiles: { state: "supported" },
+            openUrl: { state: "supported" },
+            whileRunning: { state: "supported" },
+            launch: { state: "unknown" },
+            persistence: { state: "unsupported" },
+          });
+          await driver.navigate(
+            "data:text/html,<title>reloaded</title>",
+            cdpCommandTimeoutMs,
+          );
+          const result = await driver.evaluate(`(async () => {
+          const api = muon.activation;
+          let expired = false;
+          try { await api.__read(${JSON.stringify(grant)}, null); }
+          catch (error) { expired = String(error).includes('Document access denied or expired'); }
+          if (!expired) throw Error('A grant from the previous page must expire');
+          const seen = new Set();
+          const sub = await api.watchEvents(e => seen.add(e.eventId));
+          const events = await api.getPendingEvents();
+          const file = events.find(e => e.type === "open-files").documents[0];
+          const data = new TextDecoder().decode(await file.read());
+          await file.release();
+          for (const event of events) {
+            await api.acknowledgeEvent(event.eventId);
+            await api.acknowledgeEvent(event.eventId);
+          }
+          await sub.close();
+          return [Array.from(seen), events.map(e=>e.eventId), data,
+            events.find(e=>e.type === "open-url").url, await api.getPendingEvents()];
+        })()`);
+          expect(result).toEqual([
+            ids,
+            ids,
+            "hello",
+            "muontest://example/a?b=1",
+            [],
+          ]);
+        },
+        {},
+        {},
+        [path, "unregistered://no", "muontest://example/a?b=1", path + ".bak"],
+      );
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("observes application visibility independently of the active window", async () => {
+    await withMuon([], async (driver) => {
+      expect(
+        await driver.evaluate(`(async () => {
+        window.states = [];
+        window.observer = await muon.app.watchState(e => states.push(e.state.foreground));
+        const {windowCount, visibleWindowCount, foreground} = await muon.app.getState();
+        return [windowCount,visibleWindowCount,foreground];
+      })()`),
+      ).toEqual([1, 1, true]);
+      await driver.evaluate("muon.browser.hide()");
+      await expect
+        .poll(async () => await driver.evaluate("states.at(-1)"))
+        .toBe(false);
+      await driver.evaluate("muon.browser.show()");
+      await expect
+        .poll(async () => await driver.evaluate("states.at(-1)"))
+        .toBe(true);
+      await driver.evaluate("observer.close()");
+    });
+  });
+
+  it("delivers multiple files only when the receiving view confirms a drop", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "muon-drop-"));
+    const files = ["a.txt", "b.txt"].map((name) => join(directory, name));
+    try {
+      await writeFile(files[0]!, "alpha", "utf8");
+      await writeFile(files[1]!, "beta", "utf8");
+      await withMuon([], async (driver) => {
+        const dispatch = async (type: string) =>
+          await driver.send("Input.dispatchDragEvent", {
+            type,
+            x: 21,
+            y: 31,
+            data: { items: [], files, dragOperationsMask: 1 },
+          });
+        expect(
+          await driver.evaluate(`(async () => {
+          window.drops = [];
+          window.watcher = await muon.browser.watchFileDrops(async event => {
+            const result = [event.x,event.y];
+            for (const doc of event.documents) {
+              result.push(doc.name, new TextDecoder().decode(await doc.read()), doc.writable);
+              await doc.release();
+            }
+            window.drops.push(result);
+          });
+          return (await muon.browser.getFileDragCapabilities()).receive.state;
+        })()`),
+        ).toBe("supported");
+        await dispatch("dragEnter");
+        await dispatch("dragCancel");
+        expect(await driver.evaluate("window.drops")).toEqual([]);
+        await dispatch("dragEnter");
+        await dispatch("dragOver");
+        await dispatch("drop");
+        await expect
+          .poll(async () => await driver.evaluate("window.drops"))
+          .toEqual([[21, 31, "a.txt", "alpha", false, "b.txt", "beta", false]]);
+        await driver.evaluate("window.watcher.close()");
+      });
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("publishes page-bound document selection and denies unissued handles", async () => {
+    await withMuon([], async (driver) => {
+      expect(
+        await driver.evaluate(`(async () => {
+        const docs = window.muon.documents;
+        const capabilities = await docs.getCapabilities();
+        const controller = new AbortController();
+        controller.abort();
+        let canceled = false;
+        try { await docs.open({signal:controller.signal}); }
+        catch (error) { canceled = error.name === 'AbortError'; }
+        let denied = false;
+        try { await docs.__read('never-issued', null); }
+        catch (error) { denied = String(error).includes('Document access denied or expired'); }
+        return [capabilities.open.state, capabilities.directory.state,
+                typeof docs.openMultiple, typeof docs.read, canceled, denied];
+      })()`),
+      ).toEqual([
+        "supported",
+        "supported",
+        "function",
+        "undefined",
+        true,
+        true,
+      ]);
+    });
   });
 
   it("reads and writes files through the built-in filesystem API", async () => {

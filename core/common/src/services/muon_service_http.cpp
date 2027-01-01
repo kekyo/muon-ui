@@ -8,6 +8,7 @@
 #include <yyjson.h>
 #include <algorithm>
 #include <charconv>
+#include <fstream>
 #include <set>
 #include <string_view>
 
@@ -142,12 +143,147 @@ static std::string Redirect(const MuonServiceHttpHop& hop, const std::string& lo
   if (location.empty() || location.starts_with('#')) return hop.origin + hop.target;
   return hop.origin + path.substr(0, path.rfind('/') + 1) + location;
 }
-MuonServiceIoReply RunMuonServiceHttp(const std::string& policy, const MuonServiceIoRequest& request,
-    const MuonServiceHttpTransport& transport, MuonServiceIoCancellation& cancel) {
+static std::string NormalizeOrigin(const std::string& value) {
+  const auto origin = ParseMuonServiceHttpUrl(value);
+  const auto delimiter = value.find_first_of("/?#", value.find("://") + 3);
+  if (delimiter != std::string::npos && value.substr(delimiter) != "/") Invalid();
+  return origin.origin;
+}
+
+MuonServiceHttpApprovals::MuonServiceHttpApprovals(const std::string& policy, std::filesystem::path store)
+    : store_(std::move(store)) {
   const auto permissions = Document(policy);
-  const auto list = yyjson_obj_get(yyjson_obj_get(yyjson_doc_get_root(permissions.get()), "http"), "origins");
-  std::set<std::string> origins;
-  for (size_t i = 0; i < yyjson_arr_size(list); ++i) origins.insert(String(yyjson_arr_get(list, i)));
+  const auto http = yyjson_obj_get(yyjson_doc_get_root(permissions.get()), "http");
+  const auto user = yyjson_obj_get(http, "userApprovedOrigins");
+  enabled_ = yyjson_is_true(yyjson_obj_get(user, "enabled")) &&
+             yyjson_is_true(yyjson_obj_get(user, "httpsOnly"));
+}
+
+static std::string ApprovedOrigin(const std::string& value) {
+  auto origin = NormalizeOrigin(value);
+  if (!origin.starts_with("https://") || origin.size() > 270) Invalid();
+  return origin;
+}
+
+void MuonServiceHttpApprovals::Load() {
+  if (loaded_) return;
+  if (!store_.empty() && std::filesystem::exists(store_)) {
+    std::set<std::string> saved;
+    if (std::filesystem::file_size(store_) > 128 * 271) Invalid();
+    std::ifstream file(store_, std::ios::binary);
+    file.exceptions(std::ios::badbit);
+    std::string line;
+    while (std::getline(file, line)) {
+      if (line != ApprovedOrigin(line) || saved.size() == 128 || !saved.insert(line).second) Invalid();
+    }
+    if (!file.eof()) throw MuonServiceIoError("io-error", "Cannot read service approvals");
+    persistent_ = std::move(saved);
+    session_ = persistent_;
+  }
+  loaded_ = true;
+}
+
+void MuonServiceHttpApprovals::Save(const std::set<std::string>& origins) {
+  if (store_.empty()) throw MuonServiceIoError("unsupported", "No permission store");
+  std::filesystem::create_directories(store_.parent_path());
+  auto temporary = store_;
+  temporary += ".tmp";
+  std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
+  file.exceptions(std::ios::badbit | std::ios::failbit);
+  for (const auto& origin : origins) file << origin << '\n';
+  file.close();
+  std::filesystem::rename(temporary, store_);
+}
+
+bool MuonServiceHttpApprovals::Allows(const std::string& origin) {
+  if (!enabled_) return false;
+  std::lock_guard guard(mutex_);
+  Load();
+  return session_.contains(origin);
+}
+
+std::string MuonServiceHttpApprovals::Command(const std::string& operation, const std::string& value) {
+  if (!enabled_) throw MuonServiceIoError("permission-denied", "User approval disabled for this service");
+  std::lock_guard guard(mutex_);
+  Load();
+  if (operation == "getApprovedHttpOrigins") {
+    std::string list;
+    for (const auto& origin : session_) {
+      if (!list.empty()) list += ",";
+      list += "{\"origin\":" + Quote(origin) + ",\"persistent\":" +
+              (persistent_.contains(origin) ? "true}" : "false}");
+    }
+    return "{\"origins\":[" + list + "]}";
+  }
+  const auto origin = ApprovedOrigin(value);
+  const auto result = "{\"origin\":" + Quote(origin);
+  if (operation == "checkHttpOrigin") return result + "}";
+  const bool revoke = operation == "revokeHttpOrigin";
+  if (!revoke && operation != "approveHttpOrigin" && operation != "persistHttpOrigin") Invalid();
+  if (!revoke && !session_.contains(origin) && session_.size() >= 128)
+    throw MuonServiceIoError("resource-exhausted", "Too many approved origins");
+  if ((revoke && persistent_.contains(origin)) || operation == "persistHttpOrigin") {
+    auto next = persistent_;
+    if (revoke) next.erase(origin);
+    else next.insert(origin);
+    Save(next);
+    persistent_ = std::move(next);
+  }
+  if (revoke) return session_.erase(origin) ? R"({"revoked":true})" : R"({"revoked":false})";
+  session_.insert(origin);
+  return result + ",\"approved\":true,\"persistent\":" + (persistent_.contains(origin) ? "true}" : "false}");
+}
+
+static bool IsDnsLabel(std::string_view label) {
+  return !label.empty() && label.size() <= 63 && label.front() != '-' && label.back() != '-' &&
+         label.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-") == std::string_view::npos;
+}
+
+static bool IsDnsSuffix(std::string_view host) {
+  if (host.size() > 251 || host.find('.') == std::string_view::npos) return false;
+  for (;;) {
+    const auto dot = host.find('.');
+    if (!IsDnsLabel(host.substr(0, dot))) return false;
+    if (dot == std::string_view::npos) return host.find_first_not_of("0123456789") != std::string_view::npos;
+    host.remove_prefix(dot + 1);
+  }
+}
+
+class ServiceOrigins {
+ public:
+  explicit ServiceOrigins(yyjson_val* http) {
+    const auto list = yyjson_obj_get(http, "origins");
+    if (yyjson_arr_size(list) > 128) Invalid();
+    for (size_t i = 0; i < yyjson_arr_size(list); ++i) {
+      const auto value = String(yyjson_arr_get(list, i));
+      if (value.starts_with("https://*.")) {
+        const auto base = NormalizeOrigin("https://" + value.substr(10));
+        if (!IsDnsSuffix(ParseMuonServiceHttpUrl(base).host)) Invalid();
+        suffixes_.insert(base.substr(8));
+      } else {
+        fixed_.insert(NormalizeOrigin(value));
+      }
+    }
+  }
+
+  bool Allows(const MuonServiceHttpHop& hop) const {
+    if (fixed_.contains(hop.origin)) return true;
+    if (suffixes_.empty() || hop.scheme != "https" || hop.host.size() > 253) return false;
+    const auto dot = hop.host.find('.');
+    return dot != std::string::npos && IsDnsLabel(std::string_view(hop.host).substr(0, dot)) &&
+           suffixes_.contains(hop.origin.substr(8 + dot + 1));
+  }
+
+ private:
+  std::set<std::string> fixed_;
+  std::set<std::string> suffixes_;
+};
+
+MuonServiceIoReply RunMuonServiceHttp(const std::string& policy, const MuonServiceIoRequest& request,
+    const MuonServiceHttpTransport& transport, MuonServiceIoCancellation& cancel,
+    const std::shared_ptr<MuonServiceHttpApprovals>& approvals) {
+  const auto permissions = Document(policy);
+  const ServiceOrigins origins(yyjson_obj_get(yyjson_doc_get_root(permissions.get()), "http"));
   const auto options = Document(request.parameters);
   const auto root = yyjson_doc_get_root(options.get());
   auto hop = ParseMuonServiceHttpUrl(String(yyjson_obj_get(root, "url")));
@@ -176,7 +312,8 @@ MuonServiceIoReply RunMuonServiceHttp(const std::string& policy, const MuonServi
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(MuonServiceHttpTimeout(request.parameters));
   for (unsigned redirects = 0;; ++redirects) {
     cancel.Check();
-    if (!origins.contains(hop.origin) || !transport) throw MuonServiceIoError("permission-denied", "HTTP destination is not allowed");
+    if (!transport || (!origins.Allows(hop) && !(approvals && approvals->Allows(hop.origin))))
+      throw MuonServiceIoError("permission-denied", "HTTP destination is not allowed");
     hop.timeout_ms = static_cast<int>(std::chrono::ceil<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count());
     if (hop.timeout_ms <= 0) throw MuonServiceIoError("timeout", "HTTP deadline expired");
     const auto response = transport(hop, cancel);

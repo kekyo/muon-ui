@@ -13,6 +13,7 @@ import type { UserConfig } from "vite";
 import { buildMuonNotificationRenderer } from "../core/common/build-notification-renderer.mjs";
 import { buildMuonServerRenderer } from "../core/cef/build-server-renderer.ts";
 import {
+  buildMuonFileRendererDefines,
   buildMuonRendererSource,
   buildMuonServiceRenderer,
 } from "../core/common/build-service-renderer.mts";
@@ -51,6 +52,7 @@ export default defineConfig(async ({ mode }): Promise<UserConfig> => {
 
   return {
     define: {
+      ...(await buildMuonFileRendererDefines()),
       __MUON_PERMISSION_RENDERER_SOURCE__: JSON.stringify(
         await buildMuonRendererSource({
           target: "es2022",

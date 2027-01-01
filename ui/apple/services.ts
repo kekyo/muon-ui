@@ -45,6 +45,7 @@ export const stageAppleServices = async (
         );
       if (
         entry?.io?.http ||
+        entry?.io?.notifications ||
         entry?.io?.server ||
         (target === "ios" && entry?.io?.fs)
       )

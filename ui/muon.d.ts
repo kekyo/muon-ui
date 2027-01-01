@@ -17,6 +17,12 @@ declare global {
 
   /** Host APIs exposed by muon to the main page. */
   interface MuonApi {
+    /** Application lifecycle observations across all windows. */
+    readonly app?: MuonAppApi;
+    /** Operating system launches available to this page. */
+    readonly activation?: MuonActivationApi;
+    /** Platform sharing features. */
+    readonly share?: MuonShareApi;
     /** Browser and native window operations for the current muon window. */
     readonly browser: MuonBrowserApi;
     /** Launcher update controls exposed by muon. */
@@ -27,6 +33,8 @@ declare global {
     readonly executor: MuonExecutorApi;
     /** Filesystem operations exposed by the built-in muon filesystem plugin. */
     readonly fs: MuonFsApi;
+    /** User-selected documents, when enabled for this page. */
+    readonly documents?: MuonDocumentsApi;
     /** Application permission targets published to this page. */
     readonly permissions?: MuonPermissionsApi;
     /** Android-only operations, present when permitted by the plugin policy. */
@@ -39,6 +47,79 @@ declare global {
     readonly sqlite?: MuonSqliteApi;
     /** CEF-only page-owned loopback HTTP servers, present when permitted. */
     readonly server?: MuonServerApi;
+  }
+
+  /** A page-owned file or folder. Names are display labels, not paths. */
+  interface MuonDocument extends AsyncDisposable {
+    /** Provider display name. */
+    readonly name: string;
+    /** File size at selection, if known. */
+    readonly size: bigint | null;
+    /** Provider MIME type, if known. */
+    readonly mimeType: string | null;
+    /** Whether this item can contain children. */
+    readonly directory: boolean;
+    /** Whether reading or listing was granted on selection. */
+    readonly readable: boolean;
+    /** Whether the original file can be edited. */
+    readonly writable: boolean;
+    /** @param options Optional abort signal. @returns Bounded editor contents. */
+    read(options?: MuonFsOperationOptions): Promise<Uint8Array>;
+    /** @param data New contents. @param options Optional abort signal. */
+    write(data: BufferSource, options?: MuonFsOperationOptions): Promise<void>;
+    /** @param destination Local path. @param options Copy progress, cancellation and overwrite policy. */
+    copyTo(destination: string, options?: MuonFsCopyFileOptions): Promise<void>;
+    /** @returns Child references for a selected folder. Release each separately. */
+    list(): Promise<MuonDocument[]>;
+    /** Releases this page's reference. Safe to repeat. */
+    release(): Promise<void>;
+  }
+
+  /** Document picker preferences. */
+  interface MuonDocumentOptions extends MuonFsOperationOptions {
+    /** MIME filter for Android providers. */
+    readonly mimeType?: string;
+    /** Suggested file name for export. */
+    readonly name?: string;
+    /** Optional desktop dialog title. */
+    readonly title?: string;
+    /** Optional initial desktop file selection. */
+    readonly defaultPath?: string;
+    /** Optional desktop confirmation button label. */
+    readonly buttonLabel?: string;
+  }
+
+  /** OS file and directory selection scoped to the calling page. */
+  interface MuonDocumentsApi {
+    /** @returns Support for individual document operations. */
+    getCapabilities(): Promise<
+      Record<
+        | "open"
+        | "multiple"
+        | "write"
+        | "directory"
+        | "list"
+        | "importFile"
+        | "exportFile",
+        MuonFeatureSupport
+      >
+    >;
+    /** @param options Picker preferences. @returns The selection or null on dismissal. */
+    open(options?: MuonDocumentOptions): Promise<MuonDocument | null>;
+    /** @param options Picker preferences. @returns Selected files or an empty array. */
+    openMultiple(options?: MuonDocumentOptions): Promise<MuonDocument[]>;
+    /** @param options Picker preferences. @returns A directory or null. */
+    openDirectory(options?: MuonDocumentOptions): Promise<MuonDocument | null>;
+    /** @param destination App path. @param options Picker and copy options. @returns False on dismissal. */
+    importFile(
+      destination: string,
+      options?: MuonDocumentOptions & MuonFsCopyFileOptions,
+    ): Promise<boolean>;
+    /** @param source App path. @param options Picker and copy options. @returns False on dismissal. */
+    exportFile(
+      source: string,
+      options?: MuonDocumentOptions & Omit<MuonFsCopyFileOptions, "overwrite">,
+    ): Promise<boolean>;
   }
 
   /** A bound parameter or decoded SQLite column. */
@@ -289,6 +370,17 @@ declare global {
      * visible in getState/watchState independently of this saved preference.
      */
     readonly setAutostart: (id: string, enabled: boolean) => Promise<void>;
+    /** @param id Service ID. @param origin Individual HTTPS origin. @returns User decision for this service. */
+    readonly requestHttpOrigin: (
+      id: string,
+      origin: string,
+    ) => Promise<{ origin: string; approved: boolean; persistent: boolean }>;
+    /** @param id Service ID. @returns User grants, excluding build-time permissions. */
+    readonly getApprovedHttpOrigins: (
+      id: string,
+    ) => Promise<readonly { origin: string; persistent: boolean }[]>;
+    /** @param id Service ID. @param origin Individual HTTPS origin. @returns Whether a user grant was removed. */
+    readonly revokeHttpOrigin: (id: string, origin: string) => Promise<boolean>;
     /**
      * Observes service state without acquiring a runtime reference.
      * @param id - Logical service identity declared by the application.
@@ -1455,11 +1547,121 @@ declare global {
   type MuonBrowserTrayEvent =
     MuonBrowserTrayActivationEvent | MuonBrowserTrayMenuEvent;
 
+  /** Data supplied by an external application. Never navigate to a URL implicitly. */
+  interface MuonActivationEvent {
+    /** Stable across reloads until acknowledgment in this process. */
+    readonly eventId: string;
+    /** User operation that launched or reactivated this application. */
+    readonly type: "open-files" | "open-url" | "share";
+    /** Untrusted title offered by the sender. */
+    readonly title?: string;
+    /** Shared plain text. */
+    readonly text?: string;
+    /** Untrusted custom URL when opening a link. */
+    readonly url?: string;
+    /** Read-only grants scoped to the receiving page. */
+    readonly documents: readonly MuonDocument[];
+    /** At least one document is unavailable and may require selection. */
+    readonly unavailable?: boolean;
+  }
+
+  /** OS sharing support. */
+  interface MuonShareApi {
+    /** @returns Separate capabilities for sending and receiving. */
+    getCapabilities(): Promise<{
+      send: MuonFeatureSupport;
+      receive: MuonFeatureSupport;
+    }>;
+    /**
+     * @param options Optional title, plain text and app-local file paths.
+     * @returns Confirmation that the chooser opened. Completion by another app is unknown.
+     */
+    send(options: {
+      title?: string;
+      text?: string;
+      files?: readonly string[];
+    }): Promise<{ status: "opened" }>;
+  }
+
+  /** Launch requests independent of local notification interactions. */
+  interface MuonActivationApi {
+    /** @returns Declared operations, dispatch support and retention across process restarts. */
+    getCapabilities(): Promise<{
+      openFiles: MuonFeatureSupport;
+      openUrl: MuonFeatureSupport;
+      whileRunning: MuonFeatureSupport;
+      launch: MuonFeatureSupport;
+      persistence: MuonFeatureSupport;
+    }>;
+    /** @returns All unacknowledged requests. */
+    getPendingEvents(): Promise<readonly MuonActivationEvent[]>;
+    /** @param eventId Request that the application has handled. */
+    acknowledgeEvent(eventId: string): Promise<void>;
+    /**
+     * @param listener Receives pending and subsequently arriving events.
+     * @returns A subscription that stops on close or navigation.
+     */
+    watchEvents(
+      listener: (event: MuonActivationEvent) => void,
+    ): Promise<AsyncDisposable & { close(): Promise<void> }>;
+  }
+
+  /** Aggregated observable window state. Null means unknown. */
+  interface MuonAppState {
+    /** Whether any application window is visible. */
+    readonly foreground: boolean | null;
+    /** Whether any window is active. */
+    readonly active: boolean | null;
+    /** Number of application windows. */
+    readonly windowCount: number | null;
+    /** Number of visible, non-minimized windows. */
+    readonly visibleWindowCount: number | null;
+  }
+
+  /** Lifecycle observations with no guarantee of a final shutdown event. */
+  interface MuonAppApi {
+    /** @returns The latest aggregate state. */
+    getState(): Promise<MuonAppState>;
+    /** @returns Lifecycle events available on this platform. */
+    getCapabilities(): Promise<
+      Record<"resumed" | "suspending" | "memoryPressure", boolean>
+    >;
+    /**
+     * @param listener Receives the initial state and subsequent notifications.
+     * @returns A subscription scoped to the current page.
+     */
+    watchState(
+      listener: (event: {
+        readonly type: "changed" | "resumed" | "suspending" | "memoryPressure";
+        readonly state: MuonAppState;
+      }) => void,
+    ): Promise<AsyncDisposable & { close(): Promise<void> }>;
+  }
+
   /** Receives muon browser system tray activation and menu events. */
   type MuonBrowserTrayEventHandler = (event: MuonBrowserTrayEvent) => void;
 
   /** Browser and native window operations for the current muon window. */
   interface MuonBrowserApi {
+    /** @returns File drag support independently for each direction. */
+    getFileDragCapabilities(): Promise<{
+      receive: MuonFeatureSupport;
+      send: MuonFeatureSupport;
+    }>;
+    /**
+     * Receive confirmed OS file drops as read-only document references.
+     * @param listener Receives document references and viewport coordinates in CSS pixels.
+     * @param options Explicit authorized filesystem functions for copying in validate mode.
+     * @returns A page-owned subscription. Closing it leaves previously received files available.
+     */
+    watchFileDrops(
+      listener: (event: {
+        readonly documents: readonly MuonDocument[];
+        readonly x: number;
+        readonly y: number;
+      }) => void,
+      options?: { fs?: Pick<MuonFsApi, "writeFile" | "copyFile" | "unlink"> },
+    ): Promise<AsyncDisposable & { close(): Promise<void> }>;
     /**
      * Reload the current page.
      *
@@ -1698,6 +1900,18 @@ declare global {
    * location arguments. Other platforms accept local filesystem paths.
    */
   interface MuonFsApi {
+    /** @returns Backend support, independent of page and path permissions. */
+    readonly getCapabilities: () => Promise<MuonFsCapabilities>;
+    /**
+     * Query the volume containing an existing directory.
+     * @param directory - Directory path or supported URI.
+     * @param options - Optional abort signal.
+     * @returns A snapshot in bytes. This does not reserve space.
+     */
+    readonly getSpace: (
+      directory: string,
+      options?: MuonFsOperationOptions,
+    ) => Promise<MuonFsSpace>;
     /**
      * Read a file as binary data.
      *
@@ -1909,7 +2123,7 @@ declare global {
      *
      * @param source - Existing regular file path, or a URI on Linux.
      * @param destination - Destination file path, or a URI on Linux.
-     * @param options - Optional overwrite flag and abort signal.
+     * @param options - Overwrite flag, progress observer and abort signal.
      * @returns A promise that resolves when the copy completes.
      * @remarks Rejects when `source` is not a regular file. Existing
      * destinations are replaced unless `options.overwrite` is false.
@@ -2207,8 +2421,44 @@ declare global {
     readonly force?: boolean;
   }
 
+  /** Availability of one feature, independent of current permissions. */
+  interface MuonFeatureSupport {
+    /** Whether the implementation and environment support the feature. */
+    readonly state: "supported" | "unsupported" | "unknown";
+    /** Diagnostic reason, when known. */
+    readonly reason: string | null;
+  }
+
+  /** Filesystem features the backend can provide. */
+  interface MuonFsCapabilities {
+    /** Native byte counts for copies. */
+    readonly copyProgress: MuonFeatureSupport;
+    /** Interrupting a copy in progress. */
+    readonly copyCancellation: MuonFeatureSupport;
+    /** Volume capacity queries. */
+    readonly space: MuonFeatureSupport;
+  }
+
+  /** Byte counts for the selected filesystem. */
+  interface MuonFsSpace {
+    /** Volume capacity, or null if unavailable. */
+    readonly total: bigint | null;
+    /** Bytes currently available to the caller, or null if unavailable. */
+    readonly available: bigint | null;
+  }
+
+  /** Progress snapshot of a native copy. */
+  interface MuonCopyProgress {
+    /** Number of bytes copied. */
+    readonly transferred: bigint;
+    /** Expected byte count, or null if unknown. */
+    readonly total: bigint | null;
+  }
+
   /** Options for copying a regular file. */
   interface MuonFsCopyFileOptions extends MuonFsOperationOptions {
+    /** Receives coalesced native byte counts while the copy is active. */
+    readonly onProgress?: (progress: MuonCopyProgress) => void;
     /**
      * Replace an existing destination file.
      *

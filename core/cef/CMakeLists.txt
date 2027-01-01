@@ -858,6 +858,25 @@ add_executable(muon_service_host
   ${MUON_COMMON_ROOT}/src/services/muon_quickjs_service_plugins.cpp
   ${MUON_COMMON_ROOT}/src/services/muon_service_execution_router.cpp
   ${MUON_COMMON_ROOT}/src/muon_filesystem.cpp)
+if(NOT APPLE)
+  target_sources(muon_service_host PRIVATE
+    ../service-host/muon_service_notifications.cpp
+    src/notifications/muon_notification_service.cpp
+    src/notifications/muon_notification_model.cpp)
+  if(WIN32)
+    target_sources(muon_service_host PRIVATE
+      src/notifications/muon_notification_store_windows.cpp
+      src/notifications/muon_notification_windows.cpp
+      src/notifications/muon_notification_windows_async.cpp)
+    target_link_libraries(muon_service_host PRIVATE runtimeobject shell32 uuid propsys)
+  else()
+    target_sources(muon_service_host PRIVATE
+      src/notifications/muon_notification_store.cpp
+      src/notifications/muon_notification_linux.cpp
+      src/notifications/muon_notification_portal.cpp)
+    target_link_libraries(muon_service_host PRIVATE ${MUON_CARDIO_GLIB_TARGETS})
+  endif()
+endif()
 target_compile_features(muon_service_host PRIVATE cxx_std_20)
 target_include_directories(muon_service_host PRIVATE
   ../../node/native
@@ -1350,7 +1369,9 @@ else()
     OUTPUT "${MUON_SERVICE_RENDERER_DIR}/muon_service_renderer_generated.h"
     COMMAND npm run build:service-renderer --workspace muon-core
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../.."
-    DEPENDS renderer/services.ts renderer/launcher.ts service-renderer.vite.config.ts
+    DEPENDS renderer/services.ts renderer/launcher.ts renderer/fs-setup.js service-renderer.vite.config.ts
+      renderer/abort.js renderer/documents.ts ../common/renderer/documents.ts ../common/renderer/app-state.ts ../common/renderer/activation.ts
+      renderer/file-drops.js
       ../../sdk/src/sqlite.ts ../common/renderer/sqlite.ts
       ../common/renderer/services.ts ../common/build-service-renderer.mts
       ../../sdk/src/service-connection.ts ../../sdk/src/service-interface.ts
@@ -1368,6 +1389,11 @@ target_include_directories(${APP_NAME} PRIVATE "${MUON_SERVER_RENDERER_DIR}")
 include("${MUON_COMMON_ROOT}/cmake/MuonSqlite.cmake")
 muon_add_sqlite(muon_sqlite)
 target_sources(${APP_NAME} PRIVATE src/plugins/builtin/muon_builtin_sqlite.cpp)
+if(NOT APPLE)
+  target_sources(${APP_NAME} PRIVATE src/plugins/builtin/muon_builtin_documents.cpp)
+  set_source_files_properties(src/plugins/builtin/muon_builtin_documents.cpp
+    PROPERTIES COMPILE_OPTIONS -fexceptions)
+endif()
 foreach(target IN ITEMS ${APP_NAME} muon_service_host)
   target_sources(${target} PRIVATE
     "${MUON_COMMON_ROOT}/src/sqlite/muon_sqlite.cpp" "${MUON_COMMON_ROOT}/src/sqlite/muon_sqlite_session.cpp")
@@ -2072,8 +2098,10 @@ if(MUON_BUILD_TESTS AND NOT WIN32)
     src/browser/muon_window_title.cpp
     )
   SET_EXECUTABLE_TARGET_PROPERTIES(muon_builtin_browser_test)
+  add_dependencies(muon_builtin_browser_test muon_service_renderer)
   target_compile_features(muon_builtin_browser_test PRIVATE cxx_std_20)
   target_include_directories(muon_builtin_browser_test PRIVATE
+    "${MUON_SERVICE_RENDERER_DIR}"
     "${MUON_COMMON_ROOT}/../../sdk/include"
     src
     "${MUON_COMMON_ROOT}/src"

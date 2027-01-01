@@ -13,6 +13,9 @@ void BindMuonServiceOwner(MuonRpcCallRequest& request,
         function.public_name == "open") || (function.plugin_namespace == "muon.services" &&
         (function.public_name == "acquire" || function.public_name == "release" ||
          function.public_name == "getState" || function.public_name == "setAutostart" ||
+         function.public_name == "requestHttpOrigin" ||
+         function.public_name == "getApprovedHttpOrigins" ||
+         function.public_name == "revokeHttpOrigin" ||
          function.public_name == "watchState" || function.public_name == "rpc")))) {
       auto owner = MuonRpcValue{};
       owner.type = CreateMuonPrimitiveType(MUON_TYPE_STRING);

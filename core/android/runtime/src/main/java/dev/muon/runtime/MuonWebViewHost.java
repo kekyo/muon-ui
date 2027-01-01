@@ -247,6 +247,10 @@ final class MuonWebViewHost implements MuonRpcBridge.Listener {
 
     boolean wasPageLoadStarted() { return pageLoadStarted; }
 
+    void setStarted(boolean value) {
+        if (bridge != null) bridge.setStarted(value);
+    }
+
     void setResumed(boolean value) {
         if (permissions != null) permissions.setResumed(value);
         if (bridge != null) { bridge.setResumed(value); }
@@ -282,6 +286,10 @@ final class MuonWebViewHost implements MuonRpcBridge.Listener {
 
     void onNotificationIntent(Intent intent) {
         if (bridge != null) { bridge.onNotificationIntent(intent); }
+    }
+
+    boolean onActivityResult(int code, int result, Intent data) {
+        return bridge != null && bridge.onActivityResult(code, result, data);
     }
 
     boolean onRequestPermissionsResult(int code, @NonNull String[] permissions, @NonNull int[] results) {

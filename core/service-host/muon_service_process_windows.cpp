@@ -6,6 +6,7 @@
 #include "services/muon_service_process.h"
 #include "services/muon_service_transport.h"
 #include "muon_service_process_lock.h"
+#include "muon_service_windows_argument.h"
 #include "muon_filesystem.h"
 #include <windows.h>
 #include <objbase.h>
@@ -82,20 +83,6 @@ static Pipe CreatePipePair(PSECURITY_DESCRIPTOR security) {
   return {std::move(read), std::move(write)};
 }
 
-static std::wstring Quote(const std::wstring& argument) {
-  std::wstring result = L"\"";
-  size_t backslashes = 0;
-  for (const auto character : argument) {
-    if (character == L'\\') { ++backslashes; continue; }
-    result.append(character == L'"' ? backslashes * 2 + 1 : backslashes, L'\\');
-    result.push_back(character);
-    backslashes = 0;
-  }
-  result.append(backslashes * 2, L'\\');
-  result.push_back(L'"');
-  return result;
-}
-
 static cardio::promise<void> Detach(std::shared_ptr<Handle> input) {
   // No writes are submitted on this handle; EOF is the entire bootstrap signal.
   input->Close();
@@ -169,11 +156,11 @@ cardio::promise<MuonServiceProcess> LaunchMuonServiceProcess(
   startup.lpAttributeList = attributes;
   const auto executable = muon_internal::FilesystemPathForIo(
       muon_internal::FilesystemPathFromUtf8(options.executable), muon_internal::FilesystemIoUsage::File);
-  auto command = Quote(executable.native());
+  auto command = QuoteMuonServiceWindowsArgument(executable.native());
   for (const auto& argument : {std::string("--config"), options.registry, std::string("--endpoint"),
       options.endpoint, std::string("--data-root"), options.data_root, std::string("--bootstrap"), std::string(options.login_launch ? "login" : "stdin"),
       std::string("--startup"), options.startup})
-    command += L" " + Quote(muon_internal::FilesystemPathFromUtf8(argument).native());
+    command += L" " + QuoteMuonServiceWindowsArgument(muon_internal::FilesystemPathFromUtf8(argument).native());
   PROCESS_INFORMATION created{};
   Check(CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, TRUE,
       EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW, nullptr, nullptr,

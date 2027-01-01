@@ -195,6 +195,17 @@ public final class MuonNotificationPermissionDialogTest {
                 assertEquals(1, posted.length);
                 // ActivityScenario matches the original Intent and cannot follow setIntent on notification activation.
                 scenario.close();
+                var background = new MuonAndroidNotificationService(context, MuonAppConfig.load(context));
+                var sent = new MuonNotificationServiceTest.Result();
+                instrumentation.runOnMainSync(() -> background.serviceNotification(false,
+                        "{\"id\":\"service:worker:done\",\"title\":\"Copy\",\"body\":\"Done\"}", sent));
+                assertEquals("void", sent.await());
+                assertEquals(2, MuonNotificationObserver.awaitActive(manager, active -> active.length == 2).length);
+                instrumentation.runOnMainSync(() -> background.serviceNotification(true, "service:worker:done", sent));
+                assertEquals("void", sent.await());
+                assertEquals("event-default",
+                        MuonNotificationObserver.awaitActive(manager, active -> active.length == 1)[0].getTag());
+                instrumentation.runOnMainSync(background::close);
                 var monitor = instrumentation.addMonitor(MuonActivity.class.getName(), null, false);
                 AtomicReference<MuonActivity> currentActivity = new AtomicReference<>();
                 int originalRequestedOrientation = activity.getRequestedOrientation();

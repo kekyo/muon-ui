@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <string_view>
 
@@ -73,8 +74,11 @@ struct MuonFsRmOptions {
   bool force = false;
 };
 
+struct MuonFsCopyProgress;
+
 struct MuonFsCopyOptions {
   bool overwrite = true;
+  std::shared_ptr<MuonFsCopyProgress> progress;
 };
 
 struct MuonFsAccessOptions {

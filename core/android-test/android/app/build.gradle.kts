@@ -54,6 +54,7 @@ android {
     }
 
     sourceSets {
+        getByName("main").res.directories.add("../../../android/runtime/src/main/res")
         getByName("main").java.directories.add("../../../android/runtime/src/main/java")
         getByName("main").assets.directories.add("../../dist")
         getByName("main").assets.directories.add("../.generated/plugin-assets")

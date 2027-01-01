@@ -77,7 +77,12 @@ export const getAndroidServiceNetwork = (
     .map((origin) => new URL(origin).hostname);
   if (listens) hosts.push("127.0.0.1");
   return {
-    internet: listens || origins.length > 0,
+    internet:
+      listens ||
+      origins.length > 0 ||
+      services.some(
+        (service) => service.io?.http?.userApprovedOrigins?.enabled,
+      ),
     cleartextHosts: [...new Set(hosts)],
   };
 };

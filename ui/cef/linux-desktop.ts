@@ -3,6 +3,7 @@
 // Under MIT.
 // https://github.com/kekyo/muon-ui
 
+import { desktopMimeTypes, resolveActivation } from "../common/activation.js";
 import { constants } from "node:fs";
 import { createHash } from "node:crypto";
 import { access, readFile, writeFile } from "node:fs/promises";
@@ -72,6 +73,8 @@ export interface ResolvedMuonLinuxDesktop {
   startupNotify: boolean;
   /** Whether OS notification activation is registered by the launcher. */
   notificationsEnabled: boolean;
+  /** Declared MIME types and scheme handlers. */
+  activationTypes?: readonly string[];
   /** Resolved PNG icon file path. */
   iconPath: string;
   /** File name written into target distributions for the normalized icon. */
@@ -222,6 +225,13 @@ export const resolveMuonLinuxDesktop = async (
     categories,
     startupNotify,
     notificationsEnabled,
+    ...(input.muonConfig.activation === undefined
+      ? {}
+      : {
+          activationTypes: desktopMimeTypes(
+            resolveActivation(input.muonConfig.activation),
+          ),
+        }),
     iconPath,
     iconFileName: defaultIconFileName,
     configFileName: defaultDesktopConfigFileName,
@@ -281,6 +291,9 @@ export const writeLinuxDesktopDistributionFiles = async (
         categories: desktop.categories,
         startupNotify: desktop.startupNotify,
         notificationsEnabled: desktop.notificationsEnabled,
+        ...(desktop.activationTypes?.length
+          ? { activationTypes: desktop.activationTypes.join(";") + ";" }
+          : {}),
         iconFileName: desktop.iconFileName,
       },
       undefined,
@@ -308,7 +321,10 @@ export const createLinuxDesktopEntry = (input: {
   if (input.desktop.comment.length > 0) {
     lines.push(`Comment=${escapeDesktopString(input.desktop.comment)}`);
   }
-  lines.push(`Exec=${input.exec}`);
+  if (input.desktop.activationTypes?.length) {
+    lines.push("Exec=" + input.exec + " --muon-open -- %U");
+    lines.push("MimeType=" + input.desktop.activationTypes.join(";") + ";");
+  } else lines.push("Exec=" + input.exec);
   lines.push(`TryExec=${input.tryExec}`);
   lines.push(`Icon=${escapeDesktopString(input.icon)}`);
   lines.push(`Terminal=false`);
@@ -323,7 +339,8 @@ export const createLinuxDesktopEntry = (input: {
     input.appId !== undefined &&
     input.launcherPath !== undefined
   ) {
-    lines.push("DBusActivatable=true");
+    if (!input.desktop.activationTypes?.length)
+      lines.push("DBusActivatable=true");
     lines.push(`X-muon-AppId=${escapeDesktopString(input.appId)}`);
     lines.push(`X-muon-Launcher=${escapeDesktopString(input.launcherPath)}`);
   }

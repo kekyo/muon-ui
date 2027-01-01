@@ -227,7 +227,8 @@ final class MuonServiceProcess {
                         try {
                             nativeHandle = nativeCreate(this, context.getAssets(), ids, runtimes, libraries, directories, ioPolicies,
                                     autostarts, overrides, configurations, pluginGrants, pluginRegistry,
-                                    context.getDatabasePath("muon-sqlite-notes.db").getParent());
+                                    context.getDatabasePath("muon-sqlite-notes.db").getParent(),
+                                    context.getNoBackupFilesDir().getAbsolutePath());
                         } catch (RuntimeException failure) {
                             initializationError = failure.getMessage();
                         }
@@ -361,6 +362,20 @@ final class MuonServiceProcess {
                 reply(client, request, new JSONObject().put("released", released), null);
             } else if ("getState".equals(operation)) {
                 reply(client, request, snapshot(id), null);
+            } else if ("checkHttpOrigin".equals(operation) || "approveHttpOrigin".equals(operation)
+                    || "persistHttpOrigin".equals(operation) || "getApprovedHttpOrigins".equals(operation)
+                    || "revokeHttpOrigin".equals(operation)) {
+                String origin = "getApprovedHttpOrigins".equals(operation) ? "" : command.getString("origin");
+                java.util.concurrent.ForkJoinPool.commonPool().execute(() -> {
+                    String value = nativeHttpOrigin(nativeHandle, id, operation, origin);
+                    handler.post(() -> {
+                        if (owners.get(client.owner) != client) return;
+                        try {
+                            if (value == null) reply(client, request, null, "HTTP origin is unavailable for this service");
+                            else reply(client, request, new JSONObject(value), null);
+                        } catch (JSONException failure) { reply(client, request, null, failure.toString()); }
+                    });
+                });
             } else if ("setAutostart".equals(operation)) {
                 Object enabled = command.get("enabled");
                 if (!(enabled instanceof Boolean)) throw new IllegalArgumentException("Autostart must be boolean");
@@ -465,6 +480,21 @@ final class MuonServiceProcess {
     }
 
     // Called by JNI on the owner Looper. No native callback is invoked inline.
+    private MuonAndroidNotificationService notifications;
+
+    private void serviceNotification(long task, boolean cancel, String input) {
+        try {
+            if (notifications == null)
+                notifications = new MuonAndroidNotificationService(context, MuonAppConfig.load(context));
+            notifications.serviceNotification(cancel, input, new MuonAndroidPlatformService.Completion() {
+                @Override public void completeVoid() { nativeNotificationDone(nativeHandle, task, null); }
+                @Override public void completeBoolean(boolean value) { completeVoid(); }
+                @Override public void completeString(String value) { completeVoid(); }
+                @Override public void fail(String error) { nativeNotificationDone(nativeHandle, task, error); }
+            });
+        } catch (RuntimeException error) { nativeNotificationDone(nativeHandle, task, error.toString()); }
+    }
+
     private void submitFileWork(long work) {
         java.util.concurrent.ForkJoinPool.commonPool().execute(() -> nativeFileWork(work));
     }
@@ -626,13 +656,16 @@ final class MuonServiceProcess {
 
     private static native long nativeCreate(MuonServiceProcess owner, AssetManager assets, String[] ids, String[] runtimes,
             String[] libraries, String[] directories, String[] ioPolicies, boolean[] autostarts, int[] overrides,
-            String[][] configurations, String[][] pluginGrants, String pluginRegistry, String databaseDirectory);
+            String[][] configurations, String[][] pluginGrants, String pluginRegistry, String databaseDirectory,
+            String approvalsDirectory);
     private static native void nativeFileWork(long work);
     private static native void nativeRunTask(long handle, long task);
     private static native void nativeActivate(long handle);
     private static native void nativeRetryResidentStart(long handle, String id, long generation);
+    private static native String nativeHttpOrigin(long handle, String id, String operation, String origin);
     private static native String nativeSetAutostart(long handle, String id, boolean enabled);
     private static native void nativeSaved(long handle, long task, String error);
+    private static native void nativeNotificationDone(long handle, long task, String error);
     private static native String nativeAcquire(long handle, String id, String owner);
     private static native boolean nativeRelease(long handle, String id, String owner, String reference, String generation);
     private static native void nativeReleaseOwner(long handle, String owner);

@@ -84,10 +84,23 @@ public final class MuonActivity extends Activity {
             if (getIntent().getBooleanExtra("validate-permissions", false)) {
                 config.getJSONObject("plugin").put("mode", "validate");
             }
+            config.put("share", new JSONObject("{\"receive\":{\"mimeTypes\":[\"text/plain\",\"image/*\"],\"multiple\":true}}"));
+            config.put("activation", new JSONObject("{\"urlSchemes\":[\"muontest\"]," +
+                    "\"fileTypes\":[{\"mimeTypes\":[\"text/plain\"]}]}"));
             host.start("", new MuonAppConfig(config));
         } catch (JSONException error) {
             throw new IllegalStateException("Invalid test host configuration", error);
         }
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        if (host != null) host.setStarted(true);
+    }
+
+    @Override protected void onStop() {
+        if (host != null) host.setStarted(false);
+        super.onStop();
     }
 
     @Override protected void onResume() {
@@ -121,6 +134,11 @@ public final class MuonActivity extends Activity {
     @Override protected void onPause() {
         if (host != null) { host.setResumed(false); }
         super.onPause();
+    }
+
+    @Override protected void onActivityResult(int code, int result, Intent data) {
+        if (host == null || !host.onActivityResult(code, result, data))
+            super.onActivityResult(code, result, data);
     }
 
     @Override public void onRequestPermissionsResult(int code, @NonNull String[] permissions,

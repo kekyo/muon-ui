@@ -3,6 +3,48 @@
 // Under MIT.
 // https://github.com/kekyo/muon-ui
 
+declare module "muon:share" {
+  /** Check sharing support. */
+  export const getCapabilities: MuonShareApi["getCapabilities"];
+  /** Share plain text and app-local files. */
+  export const send: MuonShareApi["send"];
+}
+
+declare module "muon:activation" {
+  /** Check file and URL handling and launch support. */
+  export const getCapabilities: MuonActivationApi["getCapabilities"];
+  /** Get pending launch requests. */
+  export const getPendingEvents: MuonActivationApi["getPendingEvents"];
+  /** Subscribe to launch requests. */
+  export const watchEvents: MuonActivationApi["watchEvents"];
+  /** Mark a launch request as handled. */
+  export const acknowledgeEvent: MuonActivationApi["acknowledgeEvent"];
+}
+
+declare module "muon:app" {
+  /** Inspect lifecycle notifications. */
+  export const getCapabilities: MuonAppApi["getCapabilities"];
+  /** Read the current application state. */
+  export const getState: MuonAppApi["getState"];
+  /** Monitor application state. */
+  export const watchState: MuonAppApi["watchState"];
+}
+
+declare module "muon:documents" {
+  /** Inspect individual document features. */
+  export const getCapabilities: MuonDocumentsApi["getCapabilities"];
+  /** Pick one file. */
+  export const open: MuonDocumentsApi["open"];
+  /** Pick one or more files. */
+  export const openMultiple: MuonDocumentsApi["openMultiple"];
+  /** Pick a directory. */
+  export const openDirectory: MuonDocumentsApi["openDirectory"];
+  /** Copy a selected document into local storage. */
+  export const importFile: MuonDocumentsApi["importFile"];
+  /** Save an app file to a selected destination. */
+  export const exportFile: MuonDocumentsApi["exportFile"];
+}
+
 declare module "muon:launcher" {
   /** Read effective launcher settings. */
   export const getSettings: MuonLauncherApi["getSettings"];
@@ -31,6 +73,10 @@ declare module "muon:services" {
   export const getState: MuonServicesApi["getState"];
   /** Save the autostart preference while preserving other pages' references. */
   export const setAutostart: MuonServicesApi["setAutostart"];
+  /** Request user approval for a single service origin. */
+  export const requestHttpOrigin: MuonServicesApi["requestHttpOrigin"];
+  export const getApprovedHttpOrigins: MuonServicesApi["getApprovedHttpOrigins"];
+  export const revokeHttpOrigin: MuonServicesApi["revokeHttpOrigin"];
   /** Observe initial and changed state without keeping the service running. */
   export const watchState: MuonServicesApi["watchState"];
 }
@@ -128,6 +174,10 @@ declare module "muon:fs" {
   export const rename: MuonFsApi["rename"];
   /** Copy a file. */
   export const copyFile: MuonFsApi["copyFile"];
+  /** Query storage capacity. */
+  export const getSpace: MuonFsApi["getSpace"];
+  /** Inspect filesystem support. */
+  export const getCapabilities: MuonFsApi["getCapabilities"];
   /** Append bytes to a file. */
   export const appendFile: MuonFsApi["appendFile"];
   /** Append text to a file. */
@@ -145,6 +195,10 @@ declare module "muon:fs" {
 }
 
 declare module "muon:browser" {
+  /** Inspect inbound and outbound file drag support. */
+  export const getFileDragCapabilities: MuonBrowserApi["getFileDragCapabilities"];
+  /** Subscribe to confirmed file drops in this view. */
+  export const watchFileDrops: MuonBrowserApi["watchFileDrops"];
   /** Reload the current page. */
   export const reload: () => Promise<void>;
   /** Reload the current page while ignoring cached data. */

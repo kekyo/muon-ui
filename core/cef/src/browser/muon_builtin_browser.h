@@ -16,6 +16,9 @@
  */
 enum class MuonBuiltinBrowserFunctionKind {
   None,
+  AppGetCapabilities,
+  AppGetState,
+  AppWatchState,
   Reload,
   HardReload,
   ToggleFullscreen,
@@ -34,6 +37,8 @@ enum class MuonBuiltinBrowserFunctionKind {
   SetTitleBarVisibility,
   SetTitleBarIcon,
   GetWindowBounds,
+  GetFileDragCapabilities,
+  WatchFileDrops,
   SetWindowBounds,
   SetContextMenuItems,
   ClearContextMenuItems,

@@ -267,6 +267,12 @@ Give each service its own `io` grants in `muon.json`. Page permissions apply sep
 }
 ```
 
+The [file transfer example](../../sdk/examples/services/file-transfer.ts) checks `context.fs.stat(path, { area: 'input' })` and `context.fs.getSpace()` before copying. Byte counts are `bigint` or `null` when unknown. The first argument to `getSpace` is a directory and defaults to the root of the selected area.
+
+`context.fs.copyFile(source, destination, { area: 'input', destinationArea: 'data', signal })` copies files in chunks, including files larger than 1 MiB. The destination area defaults to the source area. An existing destination is replaced only after the copy completes. Use `unlink(path)` to remove a file. Source read and destination write permissions are checked separately.
+
+Native or Node.js services can refer to their private directory via `context.dataDirectory`. Pass area-relative paths to `context.fs`. Sending a page's document ID to a service grants no document access.
+
 - Use `context.fs.readBytes` and `writeBytes` for `Uint8Array` data, or `readText` and `writeText` for UTF-8. Paths are relative to an area. The default area, `data`, is private to the service. A write replaces the destination atomically. Failure before replacement preserves its previous contents. The API also provides `mkdir`, `list` and `rename`. Each file is limited to 1 MiB.
 - Read the packaged initial value with `context.fs.readBytes('initial', { area: 'assets' })`. An asset key is its logical name and the value is its project-relative source. To grant another directory, add a named entry such as `{"path":"/absolute/path","access":"read"}` to `fs.directories`. Use `read-write` to allow writes. The API rejects paths and links outside the granted area.
 
@@ -279,6 +285,20 @@ Give each service its own `io` grants in `muon.json`. Page permissions apply sep
   });
   await context.fs.writeBytes('state.bin', initial, { signal: call.signal });
   ```
+
+To let users register destinations, set `"userApprovedOrigins": { "enabled": true, "httpsOnly": true }` under the service's `io.http`. The fixed `origins` list can be empty. Android adds the Internet permission without extending cleartext access.
+
+When a permitted page calls `await muon.services.requestHttpOrigin('worker', 'https://example.org')`, a native confirmation identifies the service and the normalized destination. Approval permits all paths on the origin for this service. The result contains `origin`, `approved` and `persistent`, indicating whether permission survives restart. Page network access stays unchanged. Services cannot open the prompt themselves.
+
+Choose “Always allow” to keep a grant across restarts. On Windows a second confirmation offers this choice. Session grants expire when the service host exits.
+
+`await muon.services.getApprovedHttpOrigins('worker')` returns an array of `{ origin, persistent }` entries for user grants. `await muon.services.revokeHttpOrigin('worker', 'https://example.org')` returns `true` if it removed a grant. The next request or redirect sees the change. Build-time permissions remain in effect.
+
+In `io.http.origins`, `https://*.example.org` grants access to exactly one subdomain label over HTTPS. It allows `https://a.example.org/api` and excludes `https://example.org`, `https://a.b.example.org`, `https://a.example.org:8443` and `http://a.example.org`. Redirect targets follow the same rules.
+
+Use this build-time pattern only if you trust every matching server. Users cannot approve a wildcard at runtime.
+
+Register the [HTTP example](../../sdk/examples/services/http.ts) as `worker` to enter a URL and inspect its response in the sample's HTTP service panel. `io.http.origins` applies per service. `https://Example.org:443/` and `https://example.org` represent the same origin. Request paths and queries can vary. The host checks the initial destination and each redirect before sending and stops with `permission-denied` if the destination is unauthorized.
 
 - `context.http.request({ url, method, headers, body, responseType, signal })` returns `status`, lowercase `headers` and `body`. The default body is binary. Select `responseType: 'text'` for UTF-8. Responses with a 4xx or 5xx status carry ordinary response data. Each redirect must target an allowed origin, with a maximum of five redirects. HTTPS uses the operating system's certificate trust and hostname checks. The request and response body limits are each 1 MiB. A generation can have eight requests in flight. `timeoutMs` covers the whole request including redirects. It defaults to 30000 and accepts values from 1 through 120000.
 
@@ -324,6 +344,32 @@ With C ABI v3, start the same operations through `muon_service_context.io->reque
 ## References and autostart
 
 A page reference keeps the service running. When autostart is enabled, the host also holds one resident reference per service.
+
+### Send completion notifications from a service
+
+A QuickJS service can post and cancel local notifications after the window closes. Set both the application's `notifications.enabled` and the service's `io.notifications.post` to `true`. Request OS permission from the UI. On Android configure a channel and select it through `category` or the application's `defaultCategory`.
+
+```ts
+await context.notifications.post({
+  id: 'copy-1',
+  title: 'Copy complete',
+  body: 'One file saved.',
+  data: { job: 1 },
+})
+await context.notifications.cancel('copy-1')
+```
+
+Use the original ID for `cancel`. Services have independent IDs. Android's foreground status notification remains active. Handle interactions with `muon.notifications.watchEvents` or `getPendingEvents`. For example, when `worker` posts `copy-1`, the event ID field `id` is `service:worker:copy-1`. Acknowledge the interaction with `acknowledgeEvent(event.eventId)`.
+
+On Linux and Windows the packaged service host owns notification history for the UI and services. Service notifications are unavailable with the external development host. Check OS registration and `muon.notifications.getCapabilities()` for launch support.
+
+### Close the window during a copy
+
+Set the service's `config.notify` to the string `"true"` in the following example to post after a successful copy. Pass the job ID to `dismiss` to cancel the notification.
+
+In the [retained copy example](../../sdk/examples/services/retained-copy.ts), `copy` takes the invocation's `signal` and is canceled when the page releases the reference. `submit` takes a work lease with `retainWork()` and returns a job ID before the copy completes. Pass that ID to `cancel` to interrupt only that copy.
+
+`progress` reports phase changes. Reopen the page and call `snapshot` to retrieve active jobs and recent results. The live service retains up to 32 entries. On Android set `config.androidForeground` to the string `"true"` and declare `dataSync`. The example combines purposes across active jobs and passes an empty list after the last job. Promotion failures are recorded. An OS time limit can stop the service and interrupt outstanding I/O.
 
 When a QuickJS service accepts work that must continue after the page closes, call `const release = context.retainWork!()`. Call `release()` when that job completes or fails. Each job has its own release function. The last release lets the host stop the service once its other references are gone. A job retains only the current generation. Check `context.retainWork` for host support.
 

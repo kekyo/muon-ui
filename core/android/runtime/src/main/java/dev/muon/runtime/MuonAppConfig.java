@@ -27,6 +27,8 @@ final class MuonAppConfig {
     final boolean pluginEnabled;
     final boolean notificationsEnabled;
     final boolean servicesConfigured;
+    final JSONObject share;
+    final JSONObject activation;
     final JSONObject notifications;
     final JSONObject androidNotifications;
     final String[] internalAllow;
@@ -43,6 +45,8 @@ final class MuonAppConfig {
         JSONObject services = config.optJSONObject("services");
         servicesConfigured = services != null && services.length() != 0;
         systemBars = config.has("systemBars") ? config.getJSONObject("systemBars") : new JSONObject();
+        share = config.optJSONObject("share");
+        activation = config.optJSONObject("activation");
         notifications = config.has("notifications") ? config.getJSONObject("notifications") : new JSONObject();
         androidNotifications = config.has("androidNotifications")
                 ? config.getJSONObject("androidNotifications") : new JSONObject();

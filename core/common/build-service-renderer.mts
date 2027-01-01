@@ -3,6 +3,7 @@
 // Under MIT.
 // https://github.com/kekyo/muon-ui
 
+import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { build, type BuildOptions } from 'vite';
 
@@ -42,3 +43,24 @@ export const buildMuonRendererSource = async (options: BuildOptions): Promise<st
 /** Build the services facade used by native setup and capability imports. */
 export const buildMuonServiceRenderer = async (): Promise<string> =>
   await buildMuonRendererSource(muonServiceRendererBuildOptions);
+
+/**
+ * @returns The same file operation scripts for the native and virtual CEF namespaces.
+ */
+export const readMuonFileRenderers = async () => ({
+  drops: await readFile(new URL('../cef/renderer/file-drops.js', import.meta.url), 'utf8'),
+  abort: await readFile(new URL('../cef/renderer/abort.js', import.meta.url), 'utf8'),
+  fs: await readFile(new URL('../cef/renderer/fs-setup.js', import.meta.url), 'utf8'),
+});
+
+/**
+ * @returns Vite definitions required whenever the capability resolver builds CEF imports.
+ */
+export const buildMuonFileRendererDefines = async () => {
+  const { drops, abort, fs } = await readMuonFileRenderers();
+  return {
+    __MUON_FILE_DROPS_SOURCE__: JSON.stringify(drops),
+    __MUON_ABORT_SOURCE__: JSON.stringify(abort),
+    __MUON_FS_SETUP_SOURCE__: JSON.stringify(fs),
+  };
+};

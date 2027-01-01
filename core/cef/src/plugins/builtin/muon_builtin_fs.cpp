@@ -7,6 +7,7 @@
 #include "plugins/builtin/muon_builtin_fs.h"
 
 #include "muon_json_helpers.h"
+#include "muon_service_renderer_generated.h"
 #include "muon_cardio_post.h"
 #include "log/muon_close_debug_log.h"
 #include "plugins/builtin/muon_builtin_completion.h"
@@ -22,7 +23,9 @@
 #include <cardio.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -34,6 +37,7 @@
 #include <fstream>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -129,6 +133,55 @@ static const muon_function_signature abort_watcher_signature = {
 static const muon_type_descriptor type_abort_watcher_function = {
     MUON_TYPE_FUNCTION,
     &abort_watcher_signature,
+};
+
+// The OS may report every block on an I/O thread. Only one delivery may be
+// queued at a time and it must not extend the native callback's lifetime.
+struct MuonFsCopyProgress : std::enable_shared_from_this<MuonFsCopyProgress> {
+  cardio::dispatcher* dispatcher = nullptr;
+  muon_native_function callback = nullptr;
+  std::mutex mutex;
+  uint64_t transferred = 0;
+  std::optional<uint64_t> total;
+  std::chrono::steady_clock::time_point next;
+  bool queued = false;
+  bool closed = false;
+  bool dirty = true;
+
+  void Update(uint64_t bytes, std::optional<uint64_t> size) {
+    {
+      const auto now = std::chrono::steady_clock::now();
+      auto lock = std::lock_guard(mutex);
+      if (closed || bytes < transferred) return;
+      dirty = dirty || bytes != transferred || size != total;
+      transferred = bytes;
+      total = size;
+      if (queued || now < next || !dirty || (total && transferred == *total)) return;
+      queued = true;
+      next = now + std::chrono::milliseconds(50);
+    }
+    FireAndForgetOnDispatcher(dispatcher, [weak = weak_from_this()] {
+      if (const auto progress = weak.lock()) progress->Send();
+    });
+  }
+
+  std::string Snapshot(bool final) {
+    auto lock = std::lock_guard(mutex);
+    if (closed) return {};
+    queued = false;
+    closed = final;
+    if (!final && (!dirty || (total && *total == transferred))) return {};
+    dirty = false;
+    return "{\"transferred\":\"" + std::to_string(transferred) +
+           "\",\"total\":" + (total ? "\"" + std::to_string(*total) + "\"" : "null") + "}";
+  }
+
+  void Send() {
+    const auto json = Snapshot(false);
+    if (json.empty()) return;
+    using Notify = void (*)(muon_completion_func, const char*);
+    reinterpret_cast<Notify>(callback)(nullptr, json.c_str());
+  }
 };
 
 struct MuonFsBufferResult {
@@ -1309,6 +1362,7 @@ struct MuonFsGBytes {
 };
 
 static constexpr char kMuonFsGFileInfoAttributes[] =
+    G_FILE_ATTRIBUTE_ID_FILE ","
     G_FILE_ATTRIBUTE_STANDARD_NAME ","
     G_FILE_ATTRIBUTE_STANDARD_TYPE ","
     G_FILE_ATTRIBUTE_STANDARD_SIZE ","
@@ -1497,16 +1551,17 @@ static cardio::promise<void> MakeDirectoryAsync(
 
 static cardio::promise<void> MoveFileAsync(GFile* source,
                                            GFile* destination,
-                                           cardio::cancellation cancellation) {
+                                           cardio::cancellation cancellation,
+                                           GFileCopyFlags flags = G_FILE_COPY_OVERWRITE) {
   return cardio::gio::submit<void>(
-      [source, destination](
+      [source, destination, flags](
           GCancellable* cancellable,
           GAsyncReadyCallback callback,
           gpointer user_data) {
         g_file_move_async(
             source,
             destination,
-            G_FILE_COPY_OVERWRITE,
+            flags,
             G_PRIORITY_DEFAULT,
             cancellable,
             nullptr,
@@ -1526,6 +1581,13 @@ static cardio::promise<void> MoveFileAsync(GFile* source,
       std::move(cancellation));
 }
 
+static void ReportGioCopy(goffset bytes, goffset total, gpointer data) {
+  if (bytes >= 0) {
+    static_cast<MuonFsCopyProgress*>(data)->Update(
+        bytes, total >= bytes ? std::optional<uint64_t>(total) : std::nullopt);
+  }
+}
+
 static cardio::promise<void> CopyFileContentsAsync(
     GFile* source,
     GFile* destination,
@@ -1534,7 +1596,7 @@ static cardio::promise<void> CopyFileContentsAsync(
   const auto flags = options.overwrite ? G_FILE_COPY_OVERWRITE
                                        : G_FILE_COPY_NONE;
   return cardio::gio::submit<void>(
-      [source, destination, flags](
+      [source, destination, flags, progress = options.progress.get()](
           GCancellable* cancellable,
           GAsyncReadyCallback callback,
           gpointer user_data) {
@@ -1544,8 +1606,8 @@ static cardio::promise<void> CopyFileContentsAsync(
             flags,
             G_PRIORITY_DEFAULT,
             cancellable,
-            nullptr,
-            nullptr,
+            progress ? ReportGioCopy : nullptr,
+            progress,
             callback,
             user_data);
       },
@@ -2277,6 +2339,20 @@ static cardio::promise<void> RenameAsync(MuonFsIoContext& context,
       });
 }
 
+struct WindowsCopyState {
+  cardio::cancellation cancellation;
+  std::shared_ptr<MuonFsCopyProgress> progress;
+};
+
+static DWORD CALLBACK ReportWindowsCopy(
+    LARGE_INTEGER total, LARGE_INTEGER bytes, LARGE_INTEGER, LARGE_INTEGER,
+    DWORD, DWORD, HANDLE, HANDLE, LPVOID data) {
+  auto& state = *static_cast<WindowsCopyState*>(data);
+  if (state.cancellation.is_cancellation_requested()) return PROGRESS_CANCEL;
+  if (state.progress) state.progress->Update(bytes.QuadPart, total.QuadPart);
+  return PROGRESS_CONTINUE;
+}
+
 static cardio::promise<std::string> CopyFileAsync(
     MuonFsIoContext& context,
     std::string source,
@@ -2294,14 +2370,42 @@ static cardio::promise<std::string> CopyFileAsync(
           const auto source_path = CreateLocalFilesystemIoPath(source, LocalFilesystemIoUsage::File);
           ThrowIfNotRegularFile(source_path, "Source is not a regular file");
           const auto destination_path = CreateLocalFilesystemIoPath(destination, LocalFilesystemIoUsage::File);
-          const auto flags = options.overwrite ? DWORD{0} : DWORD{COPY_FILE_FAIL_IF_EXISTS};
-          if (!CopyFileExW(source_path.c_str(), destination_path.c_str(),
-                           nullptr, nullptr, nullptr, flags)) {
+          auto ec = std::error_code{};
+          if (std::filesystem::equivalent(source_path, destination_path, ec)) {
+            return std::string{"Source and destination are the same file"};
+          }
+          if (!options.overwrite && std::filesystem::exists(destination_path, ec)) {
+            return std::string{"Destination already exists"};
+          }
+          auto state = WindowsCopyState{cancellation, options.progress};
+          // The temporary name can cross MAX_PATH even when the destination fits.
+          const auto temporary = CreateLocalFilesystemIoPath(
+              PathToUtf8String(destination_path.parent_path() /
+                  (L".muon-copy-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+                   std::to_wstring(++g_muon_fs_operation_sequence))),
+              LocalFilesystemIoUsage::File);
+          if (!CopyFileExW(source_path.c_str(), temporary.c_str(),
+                           ReportWindowsCopy, &state, nullptr, COPY_FILE_FAIL_IF_EXISTS)) {
             const auto error = GetLastError();
+            cancellation.throw_if_cancellation_requested();
+            ThrowWindowsFilesystemError("copyFile", source_path, error);
+          }
+          // CopyFileEx may report only the stream start for a small file.
+          // Observe the completed file before publishing the replacement.
+          if (state.progress) {
+            const auto bytes = std::filesystem::file_size(temporary, ec);
+            if (!ec) state.progress->Update(bytes, bytes);
+          }
+          if (cancellation.is_cancellation_requested() ||
+              !MoveFileExW(temporary.c_str(), destination_path.c_str(),
+                           options.overwrite ? MOVEFILE_REPLACE_EXISTING : 0)) {
+            const auto error = GetLastError();
+            DeleteFileW(temporary.c_str());
+            cancellation.throw_if_cancellation_requested();
             if (!options.overwrite && (error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS)) {
               return std::string{"Destination already exists"};
             }
-            ThrowWindowsFilesystemError("copyFile", source_path, error);
+            ThrowWindowsFilesystemError("copyFile", destination_path, error);
           }
         } catch (const std::exception& error) {
           return std::string{error.what()};
@@ -2792,8 +2896,52 @@ static cardio::promise<void> CopyFileAsync(MuonFsIoContext& context,
   if (!GFileInfoIsRegularFile(info.get())) {
     throw std::runtime_error("Source is not a regular file");
   }
-  co_await CopyFileContentsAsync(
-      source_file.get(), destination_file.get(), options, cancellation);
+  auto existing = MuonGObjectPtr<GFileInfo>();
+  try {
+    existing.Reset(co_await QueryInfoAsync(destination_file.get(), true, cancellation));
+  } catch (const cardio::gio::gio_error&) {
+    cancellation.throw_if_cancellation_requested();
+  }
+  const auto id = g_file_info_get_attribute_string(info.get(), G_FILE_ATTRIBUTE_ID_FILE);
+  if (g_file_equal(source_file.get(), destination_file.get()) ||
+      (id && existing.get() && g_strcmp0(id, g_file_info_get_attribute_string(
+          existing.get(), G_FILE_ATTRIBUTE_ID_FILE)) == 0)) {
+    throw std::runtime_error("Source and destination are the same file");
+  }
+  if (existing.get() && !options.overwrite) {
+    throw std::runtime_error("Destination already exists");
+  }
+  if (!g_file_is_native(destination_file.get())) {
+    co_await CopyFileContentsAsync(
+        source_file.get(), destination_file.get(), options, cancellation);
+    co_return;
+  }
+  auto parent = MuonGObjectPtr<GFile>(g_file_get_parent(destination_file.get()));
+  if (!parent.get()) throw std::runtime_error("Invalid destination");
+  const auto uuid = std::unique_ptr<gchar, decltype(&g_free)>(g_uuid_string_random(), g_free);
+  auto temporary = MuonGObjectPtr<GFile>(g_file_get_child(
+      parent.get(), (std::string(".muon-copy-") + uuid.get()).c_str()));
+  const auto overwrite = options.overwrite;
+  options.overwrite = false;
+  auto failure = std::exception_ptr{};
+  try {
+    co_await CopyFileContentsAsync(
+        source_file.get(), temporary.get(), options, cancellation);
+    cancellation.throw_if_cancellation_requested();
+    co_await MoveFileAsync(temporary.get(), destination_file.get(), cancellation,
+                           overwrite ? G_FILE_COPY_OVERWRITE : G_FILE_COPY_NONE);
+  } catch (...) {
+    failure = std::current_exception();
+  }
+  if (failure) {
+    try {
+      co_await DeleteFileAsync(temporary.get(), {});
+    } catch (const cardio::gio::gio_error&) {
+      // GIO may already have removed the partial file.
+    }
+    std::rethrow_exception(failure);
+  }
+  co_return;
 }
 
 static cardio::promise<void> AppendBytesAsync(
@@ -2976,6 +3124,45 @@ static cardio::promise<std::string> WatchSnapshotAsync(
 
 #endif
 
+static cardio::promise<std::string> GetSpaceAsync(
+    std::string path, cardio::cancellation cancellation) {
+#if defined(__linux__)
+  auto file = MuonFsGFile(path);
+  auto query = cardio::gio::submit<GFileInfo*>(
+      [target = file.get()](GCancellable* cancel, GAsyncReadyCallback done, gpointer data) {
+        g_file_query_filesystem_info_async(target,
+            G_FILE_ATTRIBUTE_FILESYSTEM_SIZE "," G_FILE_ATTRIBUTE_FILESYSTEM_FREE,
+            G_PRIORITY_DEFAULT, cancel, done, data);
+      },
+      [](GObject* source, GAsyncResult* result, GError** error) {
+        return g_file_query_filesystem_info_finish(G_FILE(source), result, error);
+      }, cancellation);
+  auto info = MuonGObjectPtr<GFileInfo>(co_await query);
+  const auto value = [&](const char* key) {
+    return g_file_info_has_attribute(info.get(), key)
+        ? "\"" + std::to_string(g_file_info_get_attribute_uint64(info.get(), key)) + "\""
+        : std::string("null");
+  };
+  co_return "{\"total\":" + value(G_FILE_ATTRIBUTE_FILESYSTEM_SIZE) +
+            ",\"available\":" + value(G_FILE_ATTRIBUTE_FILESYSTEM_FREE) + "}";
+#elif defined(_WIN32)
+  return RunWindowsBlockingFsAsync([path = std::move(path), cancellation] {
+    cancellation.throw_if_cancellation_requested();
+    const auto directory = CreateLocalFilesystemIoPath(path, LocalFilesystemIoUsage::Tree);
+    ULARGE_INTEGER total{}, available{};
+    if (!GetDiskFreeSpaceExW(directory.c_str(), &available, &total, nullptr)) {
+      ThrowWindowsFilesystemError("getSpace", directory, GetLastError());
+    }
+    return "{\"total\":\"" + std::to_string(total.QuadPart) +
+           "\",\"available\":\"" + std::to_string(available.QuadPart) + "\"}";
+  });
+#else
+  (void)path;
+  (void)cancellation;
+  throw std::runtime_error("getSpace is unsupported");
+#endif
+}
+
 static bool RegisterAbortWatcher(
     const muon_plugin_helpers* helpers,
     muon_native_function abort_watcher,
@@ -3041,6 +3228,10 @@ class MuonBuiltinFsRuntime final {
         context_(std::make_shared<MuonFsIoContext>()),
         completion_dispatcher_(cardio::unsafe_get_current_dispatcher()),
         completions_enabled_(std::make_shared<std::atomic_bool>(false)) {}
+
+  cardio::dispatcher* CompletionDispatcher() const {
+    return completion_dispatcher_;
+  }
 
   ~MuonBuiltinFsRuntime() {
     Stop();
@@ -3690,6 +3881,37 @@ extern "C" void muon_builtin_fs_write_text_file(
       });
 }
 
+extern "C" void muon_builtin_fs_get_space(
+    muon_completion_func completion,
+    const char* path,
+    muon_native_function abort_watcher) {
+  auto directory = std::string{};
+  if (!ValidatePathArgument(completion, path, &directory)) return;
+  const auto runtime = GetRuntime();
+  if (!runtime) {
+    CompleteMuonError(completion, kMuonBuiltinFsUnavailableError);
+    return;
+  }
+  runtime->SubmitOperation<std::string>(
+      completion, abort_watcher,
+      [directory = std::move(directory)](MuonFsIoContext&, cardio::cancellation c) mutable {
+        return GetSpaceAsync(std::move(directory), c);
+      },
+      [completion](std::string value) {
+        CompleteMuonString(completion, std::move(value));
+      });
+}
+
+extern "C" void muon_builtin_fs_get_capabilities(muon_completion_func completion) {
+#if defined(__APPLE__)
+  const auto support = std::string(R"({"state":"unsupported","reason":"Not implemented on macOS"})");
+#else
+  const auto support = std::string(R"({"state":"supported","reason":null})");
+#endif
+  CompleteMuonString(completion, "{\"space\":" + support +
+      ",\"copyProgress\":" + support + ",\"copyCancellation\":" + support + "}");
+}
+
 extern "C" void muon_builtin_fs_stat(
     muon_completion_func completion,
     const char* path,
@@ -4047,6 +4269,7 @@ extern "C" void muon_builtin_fs_copy_file(
     const char* source,
     const char* destination,
     const char* options_json,
+    muon_native_function progress,
     muon_native_function abort_watcher) {
   auto source_path = std::string{};
   auto destination_path = std::string{};
@@ -4065,6 +4288,15 @@ extern "C" void muon_builtin_fs_copy_file(
     CompleteMuonError(completion, kMuonBuiltinFsUnavailableError);
     return;
   }
+#if !defined(__APPLE__)
+  if (progress) {
+    options.progress = std::make_shared<MuonFsCopyProgress>();
+    options.progress->dispatcher = runtime->CompletionDispatcher();
+    options.progress->callback = progress;
+  }
+#else
+  (void)progress;
+#endif
 #if defined(_WIN32)
   runtime->SubmitOperation<std::string>(
       completion,
@@ -4077,9 +4309,11 @@ extern "C" void muon_builtin_fs_copy_file(
             context, std::move(source_path), std::move(destination_path),
             options, cancellation);
       },
-      [completion](std::string error) {
+      [completion, observer = options.progress](std::string error) {
         if (error.empty()) {
-          CompleteMuonVoid(completion);
+          // Renderer callback delivery may race the RPC completion. Include
+          // the final counts in the result before releasing callback leases.
+          CompleteMuonString(completion, observer ? observer->Snapshot(true) : "");
         } else {
           CompleteMuonError(completion, error);
         }
@@ -4096,8 +4330,8 @@ extern "C" void muon_builtin_fs_copy_file(
             context, std::move(source_path), std::move(destination_path),
             options, cancellation);
       },
-      [completion]() {
-        CompleteMuonVoid(completion);
+      [completion, observer = options.progress]() {
+        CompleteMuonString(completion, observer ? observer->Snapshot(true) : "");
       });
 #endif
 }
@@ -4420,10 +4654,13 @@ static const muon_type_descriptor two_path_abort_args[] = {
     type_abort_watcher_function,
 };
 
+static const muon_function_signature copy_progress_signature = {1, &type_string, &type_void};
+
 static const muon_type_descriptor two_path_options_abort_args[] = {
     type_string,
     type_string,
     type_string,
+    {MUON_TYPE_FUNCTION, &copy_progress_signature},
     type_abort_watcher_function,
 };
 
@@ -4453,728 +4690,6 @@ static const muon_type_descriptor symlink_args[] = {
     type_abort_watcher_function,
 };
 
-static constexpr char fs_setup_script[] = R"JS(
-const createAbortReason = (signal) => {
-  if ("reason" in signal && signal.reason !== undefined) {
-    return signal.reason;
-  }
-  if (typeof globalThis.DOMException === "function") {
-    return new globalThis.DOMException(
-      "The operation was aborted",
-      "AbortError",
-    );
-  }
-  const error = new Error("The operation was aborted");
-  error.name = "AbortError";
-  return error;
-};
-
-const getAbortSignal = (options) => {
-  if (options === undefined || options === null) {
-    return null;
-  }
-  if (typeof options !== "object") {
-    throw new TypeError("options must be an object");
-  }
-  const signal = options.signal;
-  if (signal === undefined || signal === null) {
-    return null;
-  }
-  if (
-    typeof signal.aborted !== "boolean" ||
-    typeof signal.addEventListener !== "function" ||
-    typeof signal.removeEventListener !== "function"
-  ) {
-    throw new TypeError("options.signal must be an AbortSignal");
-  }
-  return signal;
-};
-
-const runAbortable = async (options, nativeCall) => {
-  const signal = getAbortSignal(options);
-  if (signal === null) {
-    return await nativeCall(null);
-  }
-  if (signal.aborted) {
-    throw createAbortReason(signal);
-  }
-
-  const nativeCancelRecords = new Map();
-  let aborted = false;
-  let settled = false;
-  let rejectAbort = null;
-  const abortPromise = new Promise((_resolve, reject) => {
-    rejectAbort = reject;
-  });
-
-  const invokeNativeCancel = async (record) => {
-    try {
-      await record.cancel();
-    } catch (_error) {
-    }
-  };
-  const requestNativeCancel = async (record) => {
-    if (record.released) {
-      return;
-    }
-    if (record.cancelPromise === null) {
-      record.cancelPromise = invokeNativeCancel(record);
-    }
-    await record.cancelPromise;
-  };
-  const releaseNativeCancel = async (record, shouldCancel) => {
-    if (record.released) {
-      return;
-    }
-    if (shouldCancel) {
-      await requestNativeCancel(record);
-    }
-    try {
-      record.cancel.release();
-    } catch (_error) {
-    }
-    record.released = true;
-    nativeCancelRecords.delete(record.cancel);
-  };
-  const getNativeCancelRecord = (cancel) => {
-    const existing = nativeCancelRecords.get(cancel);
-    if (existing !== undefined) {
-      return existing;
-    }
-    const record = {
-      cancel,
-      cancelPromise: null,
-      released: false,
-    };
-    nativeCancelRecords.set(cancel, record);
-    return record;
-  };
-  const onAbort = async () => {
-    if (aborted) {
-      return;
-    }
-    aborted = true;
-    rejectAbort(createAbortReason(signal));
-    const records = Array.from(nativeCancelRecords.values());
-    for (const record of records) {
-      await requestNativeCancel(record);
-    }
-  };
-  signal.addEventListener("abort", onAbort, { once: true });
-
-  const abortWatcher = async (cancel) => {
-    const record = getNativeCancelRecord(cancel);
-    if (settled) {
-      await releaseNativeCancel(record, aborted || signal.aborted);
-      return;
-    }
-    if (aborted || signal.aborted) {
-      await requestNativeCancel(record);
-    }
-  };
-
-  const invokeNative = async () => {
-    await Promise.resolve();
-    if (aborted || signal.aborted) {
-      throw createAbortReason(signal);
-    }
-    return await nativeCall(abortWatcher);
-  };
-  const nativePromise = invokeNative();
-  try {
-    return await Promise.race([nativePromise, abortPromise]);
-  } finally {
-    settled = true;
-    signal.removeEventListener("abort", onAbort);
-    const shouldCancel = aborted || signal.aborted;
-    const records = Array.from(nativeCancelRecords.values());
-    for (const record of records) {
-      await releaseNativeCancel(record, shouldCancel);
-    }
-  }
-};
-
-const parseNativeJson = async (source) => JSON.parse(await source);
-
-const getOptionsObject = (options) => {
-  if (options === undefined || options === null) {
-    return {};
-  }
-  if (typeof options !== "object") {
-    throw new TypeError("options must be an object");
-  }
-  return options;
-};
-
-const validateSafeUint = (value, name) => {
-  if (!Number.isSafeInteger(value) || value < 0) {
-    throw new RangeError(name + " must be a non-negative safe integer");
-  }
-  return value;
-};
-
-const normalizeReadOptions = (options) => {
-  const source = getOptionsObject(options);
-  const target = {};
-  if (source.position !== undefined && source.position !== null) {
-    target.position = validateSafeUint(source.position, "options.position");
-  }
-  if (source.length !== undefined && source.length !== null) {
-    target.length = validateSafeUint(source.length, "options.length");
-  }
-  return target;
-};
-
-const normalizeWriteOptions = (options) => {
-  const source = getOptionsObject(options);
-  const target = {};
-  if (source.position !== undefined && source.position !== null) {
-    target.position = validateSafeUint(source.position, "options.position");
-  }
-  return target;
-};
-
-const normalizeBooleanOptions = (options, keys) => {
-  const source = getOptionsObject(options);
-  const target = {};
-  for (const key of keys) {
-    if (source[key] !== undefined && source[key] !== null) {
-      if (typeof source[key] !== "boolean") {
-        throw new TypeError("options." + key + " must be a boolean");
-      }
-      target[key] = source[key];
-    }
-  }
-  return target;
-};
-
-const normalizeAccessOptions = (options) => {
-  const source = getOptionsObject(options);
-  const target = {};
-  if (source.mode !== undefined && source.mode !== null) {
-    if (!Array.isArray(source.mode)) {
-      throw new TypeError("options.mode must be an array");
-    }
-    target.mode = source.mode.map((entry) => {
-      if (entry !== "read" && entry !== "write" && entry !== "execute") {
-        throw new TypeError(
-          "options.mode entries must be read, write, or execute",
-        );
-      }
-      return entry;
-    });
-  }
-  return target;
-};
-
-const addTypeMethods = (value) => {
-  Object.defineProperties(value, {
-    isFile: {
-      value: () => value.type === "file",
-    },
-    isDirectory: {
-      value: () => value.type === "directory",
-    },
-    isSymbolicLink: {
-      value: () => value.type === "symlink",
-    },
-  });
-  return value;
-};
-
-const parseStats = async (source) => addTypeMethods(await parseNativeJson(source));
-
-const parseDirents = async (source, withFileTypes) => {
-  const entries = await parseNativeJson(source);
-  return withFileTypes ? entries.map(addTypeMethods) : entries;
-};
-
-const emitWatchEvent = (listener, event) => {
-  try {
-    Promise.resolve(listener(event)).catch(() => undefined);
-  } catch (_error) {
-  }
-};
-
-const normalizeWatchSnapshot = (snapshot) => {
-  snapshot.root = addTypeMethods(snapshot.root);
-  snapshot.entries = snapshot.entries.map(addTypeMethods).sort((a, b) =>
-    a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
-  );
-  return snapshot;
-};
-
-const statusKey = (entry) =>
-  [entry.type, entry.size, entry.mtimeMs, entry.readonly].join(":");
-
-const emitWatchDiff = (previous, next, listener) => {
-  if (statusKey(previous.root) !== statusKey(next.root)) {
-    emitWatchEvent(listener, { eventType: "change", filename: null });
-  }
-  const previousEntries = new Map(
-    previous.entries.map((entry) => [entry.name, entry]),
-  );
-  const nextEntries = new Map(next.entries.map((entry) => [entry.name, entry]));
-  for (const [name, entry] of previousEntries) {
-    const nextEntry = nextEntries.get(name);
-    if (nextEntry === undefined) {
-      emitWatchEvent(listener, { eventType: "rename", filename: name });
-    } else if (statusKey(entry) !== statusKey(nextEntry)) {
-      emitWatchEvent(listener, { eventType: "change", filename: name });
-    }
-  }
-  for (const name of nextEntries.keys()) {
-    if (!previousEntries.has(name)) {
-      emitWatchEvent(listener, { eventType: "rename", filename: name });
-    }
-  }
-};
-
-const properties = {};
-if (isAllowed("readFile")) {
-  properties.readFile = {
-    enumerable: true,
-    configurable: false,
-    writable: false,
-    value: (path, options) =>
-      runAbortable(options, (abortWatcher) => {
-        const nativeOptions = normalizeReadOptions(options);
-        return namespace.__readFile(
-          path,
-          JSON.stringify(nativeOptions),
-          abortWatcher,
-        );
-      }),
-  };
-}
-if (isAllowed("writeFile")) {
-  properties.writeFile = {
-    enumerable: true,
-    configurable: false,
-    writable: false,
-    value: (path, data, options) =>
-      runAbortable(options, (abortWatcher) => {
-        const nativeOptions = normalizeWriteOptions(options);
-        return namespace.__writeFile(
-          path,
-          data,
-          JSON.stringify(nativeOptions),
-          abortWatcher,
-        );
-      }),
-  };
-}
-if (isAllowed("readTextFile")) {
-  properties.readTextFile = {
-    enumerable: true,
-    configurable: false,
-    writable: false,
-    value: (path, encoding, options) =>
-      runAbortable(options, (abortWatcher) =>
-        namespace.__readTextFile(path, encoding, abortWatcher),
-      ),
-  };
-}
-if (isAllowed("writeTextFile")) {
-  properties.writeTextFile = {
-    enumerable: true,
-    configurable: false,
-    writable: false,
-    value: (path, data, encoding, options) =>
-      runAbortable(options, (abortWatcher) =>
-        namespace.__writeTextFile(path, data, encoding, abortWatcher),
-      ),
-  };
-}
-if (isAllowed("stat")) {
-  properties.stat = {
-    enumerable: true,
-    configurable: false,
-    writable: false,
-    value: (path, options) =>
-      runAbortable(options, (abortWatcher) =>
-        parseStats(namespace.__stat(path, abortWatcher)),
-      ),
-  };
-}
-if (isAllowed("lstat")) {
-  properties.lstat = {
-    enumerable: true,
-    configurable: false,
-    writable: false,
-    value: (path, options) =>
-      runAbortable(options, (abortWatcher) =>
-        parseStats(namespace.__lstat(path, abortWatcher)),
-      ),
-  };
-}
-if (isAllowed("exists")) {
-  properties.exists = {
-    enumerable: true,
-    configurable: false,
-    writable: false,
-    value: (path, options) =>
-      runAbortable(options, (abortWatcher) =>
-        namespace.__exists(path, abortWatcher),
-      ),
-  };
-}
-if (isAllowed("access")) {
-  properties.access = {
-    enumerable: true,
-    configurable: false,
-    writable: false,
-    value: (path, options) =>
-      runAbortable(options, (abortWatcher) =>
-        namespace.__access(
-          path,
-          JSON.stringify(normalizeAccessOptions(options)),
-          abortWatcher,
-        ),
-      ),
-  };
-}
-if (isAllowed("readdir")) {
-  properties.readdir = {
-    enumerable: true,
-    configurable: false,
-    writable: false,
-    value: (path, options) =>
-      runAbortable(options, (abortWatcher) => {
-        const nativeOptions = normalizeBooleanOptions(options, [
-          "withFileTypes",
-        ]);
-        return parseDirents(
-          namespace.__readdir(
-            path,
-            JSON.stringify(nativeOptions),
-            abortWatcher,
-          ),
-          nativeOptions.withFileTypes === true,
-        );
-      }),
-  };
-}
-if (isAllowed("mkdir")) {
-  properties.mkdir = {
-    enumerable: true,
-    configurable: false,
-    writable: false,
-    value: (path, options) =>
-      runAbortable(options, (abortWatcher) =>
-        namespace.__mkdir(
-          path,
-          JSON.stringify(normalizeBooleanOptions(options, ["recursive"])),
-          abortWatcher,
-        ),
-      ),
-  };
-}
-if (isAllowed("rm")) {
-  properties.rm = {
-    enumerable: true,
-    configurable: false,
-    writable: false,
-    value: (path, options) =>
-      runAbortable(options, (abortWatcher) =>
-        namespace.__rm(
-          path,
-          JSON.stringify(normalizeBooleanOptions(options, [
-            "recursive",
-            "force",
-          ])),
-          abortWatcher,
-        ),
-      ),
-  };
-}
-if (isAllowed("unlink")) {
-  properties.unlink = {
-    enumerable: true,
-    configurable: false,
-    writable: false,
-    value: (path, options) =>
-      runAbortable(options, (abortWatcher) =>
-        namespace.__unlink(path, abortWatcher),
-      ),
-  };
-}
-if (isAllowed("rmdir")) {
-  properties.rmdir = {
-    enumerable: true,
-    configurable: false,
-    writable: false,
-    value: (path, options) =>
-      runAbortable(options, (abortWatcher) =>
-        namespace.__rmdir(path, abortWatcher),
-      ),
-  };
-}
-if (isAllowed("rename")) {
-  properties.rename = {
-    enumerable: true,
-    configurable: false,
-    writable: false,
-    value: (oldPath, newPath, options) =>
-      runAbortable(options, (abortWatcher) =>
-        namespace.__rename(oldPath, newPath, abortWatcher),
-      ),
-  };
-}
-if (isAllowed("copyFile")) {
-  properties.copyFile = {
-    enumerable: true,
-    configurable: false,
-    writable: false,
-    value: (source, destination, options) =>
-      runAbortable(options, (abortWatcher) =>
-        namespace.__copyFile(
-          source,
-          destination,
-          JSON.stringify(normalizeBooleanOptions(options, ["overwrite"])),
-          abortWatcher,
-        ),
-      ),
-  };
-}
-if (isAllowed("appendFile")) {
-  properties.appendFile = {
-    enumerable: true,
-    configurable: false,
-    writable: false,
-    value: (path, data, options) =>
-      runAbortable(options, (abortWatcher) =>
-        namespace.__appendFile(path, data, abortWatcher),
-      ),
-  };
-}
-if (isAllowed("appendTextFile")) {
-  properties.appendTextFile = {
-    enumerable: true,
-    configurable: false,
-    writable: false,
-    value: (path, data, encoding, options) =>
-      runAbortable(options, (abortWatcher) =>
-        namespace.__appendTextFile(path, data, encoding, abortWatcher),
-      ),
-  };
-}
-if (isAllowed("truncate")) {
-  properties.truncate = {
-    enumerable: true,
-    configurable: false,
-    writable: false,
-    value: (path, length, options) => {
-      let nativeLength = 0;
-      let operationOptions = options;
-      if (length !== undefined && length !== null && typeof length === "object") {
-        operationOptions = length;
-      } else if (length !== undefined && length !== null) {
-        nativeLength = validateSafeUint(length, "length");
-      }
-      return runAbortable(operationOptions, (abortWatcher) =>
-        namespace.__truncate(
-          path,
-          JSON.stringify({ length: nativeLength }),
-          abortWatcher,
-        ),
-      );
-    },
-  };
-}
-if (isAllowed("realpath")) {
-  properties.realpath = {
-    enumerable: true,
-    configurable: false,
-    writable: false,
-    value: (path, options) =>
-      runAbortable(options, (abortWatcher) =>
-        namespace.__realpath(path, abortWatcher),
-      ),
-  };
-}
-if (isAllowed("readlink")) {
-  properties.readlink = {
-    enumerable: true,
-    configurable: false,
-    writable: false,
-    value: (path, options) =>
-      runAbortable(options, (abortWatcher) =>
-        namespace.__readlink(path, abortWatcher),
-      ),
-  };
-}
-if (isAllowed("symlink")) {
-  properties.symlink = {
-    enumerable: true,
-    configurable: false,
-    writable: false,
-    value: (target, path, type, options) => {
-      let linkType = "file";
-      let operationOptions = options;
-      if (type !== undefined && type !== null && typeof type === "object") {
-        operationOptions = type;
-      } else if (type !== undefined && type !== null) {
-        if (type !== "file" && type !== "dir" && type !== "junction") {
-          throw new TypeError("type must be file, dir, or junction");
-        }
-        linkType = type;
-      }
-      return runAbortable(operationOptions, (abortWatcher) =>
-        namespace.__symlink(target, path, linkType, abortWatcher),
-      );
-    },
-  };
-}
-if (isAllowed("watch")) {
-  properties.watch = {
-    enumerable: true,
-    configurable: false,
-    writable: false,
-    value: async (path, listener, options) => {
-      if (typeof listener !== "function") {
-        throw new TypeError("listener must be a function");
-      }
-      const signal = getAbortSignal(options);
-      if (signal !== null && signal.aborted) {
-        throw createAbortReason(signal);
-      }
-      const runWatchRpc = async (request, operationOptions) =>
-        await runAbortable(operationOptions, (abortWatcher) =>
-          parseNativeJson(
-            namespace.__watchRpc(JSON.stringify(request), 0, abortWatcher),
-          ),
-        );
-      const lease = await runWatchRpc({ operation: "acquire" }, undefined);
-      const leaseToken = lease.token;
-      let released = false;
-      const releaseLease = async () => {
-        if (released) {
-          return;
-        }
-        released = true;
-        try {
-          await runWatchRpc(
-            { operation: "release", token: leaseToken },
-            undefined,
-          );
-        } catch (_error) {}
-      };
-      if (signal !== null && signal.aborted) {
-        await releaseLease();
-        throw createAbortReason(signal);
-      }
-      let snapshot;
-      try {
-        snapshot = normalizeWatchSnapshot(
-          await runWatchRpc(
-            { operation: "snapshot", path, token: leaseToken },
-            options,
-          ),
-        );
-      } catch (error) {
-        await releaseLease();
-        throw error;
-      }
-      let closed = false;
-      let polling = false;
-      let pollPromise = null;
-      let timer = null;
-      let closePromise = null;
-      const beginClose = async (waitForPoll) => {
-        if (closePromise !== null) {
-          await closePromise;
-          return;
-        }
-        const pendingPoll = waitForPoll ? pollPromise : null;
-        closePromise = (async () => {
-          if (closed) {
-            return;
-          }
-          closed = true;
-          if (timer !== null) {
-            clearInterval(timer);
-            timer = null;
-          }
-          if (signal !== null) {
-            signal.removeEventListener("abort", onAbort);
-          }
-          if (pendingPoll !== null) {
-            try {
-              await pendingPoll;
-            } catch (_error) {}
-          }
-          await releaseLease();
-        })();
-        await closePromise;
-      };
-      const close = async () => {
-        await beginClose(true);
-      };
-      const onAbort = () => {
-        void close();
-      };
-      const runPoll = async () => {
-        try {
-          const next = normalizeWatchSnapshot(
-            await runWatchRpc(
-              { operation: "snapshot", path, token: leaseToken },
-              undefined,
-            ),
-          );
-          if (closed) {
-            return;
-          }
-          emitWatchDiff(snapshot, next, listener);
-          snapshot = next;
-        } catch (error) {
-          if (closed) {
-            return;
-          }
-          emitWatchEvent(listener, {
-            eventType: "error",
-            filename: null,
-            message: String(error && error.message ? error.message : error),
-          });
-          await beginClose(false);
-        }
-      };
-      const poll = async () => {
-        if (closed) {
-          return;
-        }
-        if (polling) {
-          return;
-        }
-        polling = true;
-        const currentPoll = runPoll();
-        pollPromise = currentPoll;
-        try {
-          await currentPoll;
-        } finally {
-          if (pollPromise === currentPoll) {
-            pollPromise = null;
-          }
-          polling = false;
-        }
-      };
-      timer = setInterval(() => {
-        void poll();
-      }, 100);
-      if (signal !== null) {
-        signal.addEventListener("abort", onAbort, { once: true });
-        if (signal.aborted) {
-          await close();
-          throw createAbortReason(signal);
-        }
-      }
-      return { close };
-    },
-  };
-}
-Object.defineProperties(namespace, properties);
-)JS";
-
 static const muon_plugin_function_metadata fs_functions[] = {
     {
         "__readFile",
@@ -5201,6 +4716,18 @@ static const muon_plugin_function_metadata fs_functions[] = {
             &muon_builtin_fs_write_text_file),
         {4, write_text_file_args, &type_void},
         "writeTextFile",
+    },
+    {
+        "__getCapabilities",
+        reinterpret_cast<muon_native_function>(&muon_builtin_fs_get_capabilities),
+        {0, nullptr, &type_string},
+        "getCapabilities",
+    },
+    {
+        "__getSpace",
+        reinterpret_cast<muon_native_function>(&muon_builtin_fs_get_space),
+        {2, path_abort_args, &type_string},
+        "getSpace",
     },
     {
         "__stat",
@@ -5265,7 +4792,7 @@ static const muon_plugin_function_metadata fs_functions[] = {
     {
         "__copyFile",
         reinterpret_cast<muon_native_function>(&muon_builtin_fs_copy_file),
-        {4, two_path_options_abort_args, &type_void},
+        {5, two_path_options_abort_args, &type_string},
         "copyFile",
     },
     {
@@ -5313,38 +4840,14 @@ static const muon_plugin_function_metadata fs_functions[] = {
     },
 };
 
-static const muon_plugin_function_metadata* const fs_function_pointers[] = {
-    &fs_functions[0],
-    &fs_functions[1],
-    &fs_functions[2],
-    &fs_functions[3],
-    &fs_functions[4],
-    &fs_functions[5],
-    &fs_functions[6],
-    &fs_functions[7],
-    &fs_functions[8],
-    &fs_functions[9],
-    &fs_functions[10],
-    &fs_functions[11],
-    &fs_functions[12],
-    &fs_functions[13],
-    &fs_functions[14],
-    &fs_functions[15],
-    &fs_functions[16],
-    &fs_functions[17],
-    &fs_functions[18],
-    &fs_functions[19],
-    &fs_functions[20],
-    &fs_functions[21],
-    nullptr,
-};
+static constexpr auto fs_function_pointers = MuonFileFunctionPointers(fs_functions);
 
 }  // namespace muon_internal
 
 const muon_plugin_namespace kMuonBuiltinFsNamespace = {
     "muon.fs",
-    muon_internal::fs_setup_script,
-    muon_internal::fs_function_pointers,
+    kMuonFsSetupScript,
+    muon_internal::fs_function_pointers.data(),
 };
 
 static const muon_plugin_namespace* const fs_namespaces[] = {

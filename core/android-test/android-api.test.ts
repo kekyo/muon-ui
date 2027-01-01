@@ -13,6 +13,18 @@ import {
 import type { MuonWebViewRpcClient } from '../android/renderer/webview-rpc.js';
 
 const expectedFunctionPaths = [
+  'muon.share.getCapabilities',
+  'muon.share.send',
+  'muon.activation.getCapabilities',
+  'muon.activation.getPendingEvents',
+  'muon.activation.watchEvents',
+  'muon.activation.acknowledgeEvent',
+  'muon.activation.read',
+  'muon.activation.copyTo',
+  'muon.activation.release',
+  'muon.app.getCapabilities',
+  'muon.app.getState',
+  'muon.app.watchState',
   'muon.browser.reload',
   'muon.browser.toggleFullscreen',
   'muon.browser.enterFullscreen',
@@ -21,6 +33,7 @@ const expectedFunctionPaths = [
   'muon.browser.zoomOut',
   'muon.browser.resetZoom',
   'muon.browser.close',
+  'muon.browser.getFileDragCapabilities',
   'muon.environments.getVariables',
   'muon.environments.getConfigValues',
   'muon.environments.getProcessId',
@@ -39,6 +52,8 @@ const expectedFunctionPaths = [
   'muon.fs.unlink',
   'muon.fs.rmdir',
   'muon.fs.rename',
+  'muon.fs.getCapabilities',
+  'muon.fs.getSpace',
   'muon.fs.copyFile',
   'muon.fs.appendFile',
   'muon.fs.appendTextFile',
@@ -47,6 +62,18 @@ const expectedFunctionPaths = [
   'muon.fs.readlink',
   'muon.fs.symlink',
   'muon.fs.watch',
+  'muon.documents.getCapabilities',
+  'muon.documents.open',
+  'muon.documents.openMultiple',
+  'muon.documents.openDirectory',
+  'muon.documents.importFile',
+  'muon.documents.exportFile',
+  'muon.documents.read',
+  'muon.documents.write',
+  'muon.documents.copyTo',
+  'muon.documents.copyFrom',
+  'muon.documents.list',
+  'muon.documents.release',
   'muon.android.systemBars.configure',
   'muon.android.systemBars.getState',
   'muon.android.systemBars.getInsets',
@@ -67,6 +94,9 @@ const expectedFunctionPaths = [
   'muon.services.release',
   'muon.services.getState',
   'muon.services.setAutostart',
+  'muon.services.requestHttpOrigin',
+  'muon.services.getApprovedHttpOrigins',
+  'muon.services.revokeHttpOrigin',
   'muon.services.watchState',
   'muon.services.rpc',
   'muon.sqlite.open',
@@ -92,6 +122,7 @@ describe('muon Android API metadata', () => {
       'muon.browser.zoomOut',
       'muon.browser.resetZoom',
       'muon.browser.close',
+      'muon.browser.getFileDragCapabilities',
       'muon.environments.getProcessId',
     ]);
     expect(() =>
@@ -121,9 +152,13 @@ describe('muon Android API metadata', () => {
     });
 
     expect(Object.keys(api)).toEqual([
+      'share',
+      'activation',
+      'app',
       'browser',
       'environments',
       'fs',
+      'documents',
       'services',
       'sqlite',
       'notifications',
@@ -138,6 +173,7 @@ describe('muon Android API metadata', () => {
       'zoomOut',
       'resetZoom',
       'close',
+      'getFileDragCapabilities',
     ]);
     expect(Reflect.has(api.browser, 'hardReload')).toBe(false);
     expect(Reflect.has(api, 'launcher')).toBe(false);
@@ -148,6 +184,29 @@ describe('muon Android API metadata', () => {
         .map((path) => path.slice('muon.fs.'.length))
     );
     expect(Reflect.has(api.fs, 'dialogs')).toBe(false);
+
+    call.mockResolvedValueOnce(
+      '{"files":false,"urls":true,"launch":"supported"}'
+    );
+    await expect(api.activation.getCapabilities()).resolves.toMatchObject({
+      openFiles: { state: 'unsupported' },
+      openUrl: { state: 'supported', reason: null },
+      launch: { state: 'supported' },
+      whileRunning: { state: 'supported' },
+      persistence: { state: 'unsupported' },
+    });
+    expect(call).toHaveBeenCalledWith(
+      'activation-capability',
+      'muon.activation.getCapabilities',
+      [{}]
+    );
+    call.mockResolvedValueOnce(
+      '{"files":false,"urls":false,"launch":"unsupported"}'
+    );
+    await expect(api.activation.getCapabilities()).resolves.toMatchObject({
+      launch: { state: 'unsupported' },
+      whileRunning: { state: 'unsupported' },
+    });
 
     await expect(api.browser.reload()).resolves.toBeUndefined();
     expect(call).toHaveBeenCalledWith(
@@ -232,6 +291,11 @@ describe('muon Android API metadata', () => {
     expect(stats.isFile()).toBe(true);
     expect(stats.isDirectory()).toBe(false);
     expect(stats.isSymbolicLink()).toBe(false);
+    call.mockResolvedValueOnce('{"total":"9007199254740993","available":"0"}');
+    expect(await api.fs.getSpace('/data')).toEqual({
+      total: 9007199254740993n,
+      available: 0n,
+    });
   });
 
   it('rejects Android-inapplicable symbolic link types before RPC', async () => {

@@ -18,6 +18,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -98,10 +99,10 @@ class MuonApp final : public CefApp,
   void OnContextInitialized() override;
 
   /**
-   * Keeps notification activation on the existing application instance.
+   * Keeps notification and explicit OS launches on the existing application instance.
    * @param command_line Read-only arguments from the additional process.
    * @param current_directory Working directory of that process.
-   * @return true for notification launches; ordinary launches keep CEF behavior.
+   * @return true for handled launch requests. Ordinary launches keep CEF behavior.
    */
   bool OnAlreadyRunningAppRelaunch(CefRefPtr<CefCommandLine> command_line,
                                   const CefString& current_directory) override;
@@ -160,6 +161,9 @@ class MuonApp final : public CefApp,
 
  private:
   MuonConfig config_;
+#if !defined(__APPLE__)
+  std::function<void()> signal_activation_;
+#endif
   std::filesystem::path cef_log_path_;
   std::vector<std::filesystem::path> config_paths_;
   cardio::dispatcher* dispatcher_ = nullptr;

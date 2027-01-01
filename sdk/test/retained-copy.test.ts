@@ -12,6 +12,7 @@ it('holds overlapping copies until completion and restores the remaining Android
   const { default: service } = await import(example);
   const history: boolean[] = [];
   const purposes: unknown[] = [];
+  const notifications: unknown[] = [];
   const finish = new Map<string, () => void>();
   const runtime = createServiceRuntime(service, {
     setWorkActive: (active) => history.push(active),
@@ -20,7 +21,9 @@ it('holds overlapping copies until completion and restores the remaining Android
     },
     emit: () => {},
     io: async (operation, args, body, signal) => {
-      if (operation === 'android.setForegroundServiceTypes')
+      if (operation.startsWith('notifications.'))
+        notifications.push([operation, args.id]);
+      else if (operation === 'android.setForegroundServiceTypes')
         purposes.push(args.types);
       else if (operation === 'fs.copyFile') {
         await new Promise<void>((resolve, reject) => {
@@ -38,7 +41,7 @@ it('holds overlapping copies until completion and restores the remaining Android
   await runtime.start({
     id: 'jobs',
     generation: '1',
-    config: { androidForeground: 'true' },
+    config: { androidForeground: 'true', notify: 'true' },
     dataDirectory: '/private',
     startReason: 'acquire',
   });
@@ -60,6 +63,11 @@ it('holds overlapping copies until completion and restores the remaining Android
   await runtime.invoke('4', 'cancel', ['2']);
   await vi.waitFor(() => expect(history).toEqual([true, false]));
   expect(purposes).toEqual([['dataSync'], ['dataSync'], ['dataSync'], []]);
+  await runtime.invoke('6', 'dismiss', ['1']);
+  expect(notifications).toEqual([
+    ['notifications.post', 'copy-1'],
+    ['notifications.cancel', 'copy-1'],
+  ]);
   expect(JSON.stringify(await runtime.invoke('5', 'snapshot', []))).toContain(
     'cancelled'
   );

@@ -75,6 +75,9 @@ it.each(["simple", "validate"] as const)(
     let client: Client | undefined;
     let closeMcp: (() => Promise<void>) | undefined;
     let hostPid: number | undefined;
+    let notificationsSource = "";
+    let serverProcess: ChildProcess | undefined;
+    const deliveries: { type: string; title?: string; id: number }[] = [];
     const web = createServer((request, response) => {
       const url = new URL(request.url ?? "/", "http://localhost");
       response.setHeader("Cache-Control", "no-store");
@@ -85,7 +88,9 @@ it.each(["simple", "validate"] as const)(
             ? moduleSource
             : url.pathname === "/environments.mjs"
               ? environmentsSource
-              : browserSource,
+              : url.pathname === "/notifications.mjs"
+                ? notificationsSource
+                : browserSource,
         );
       } else if (url.pathname === "/ready") {
         response.end("ok");
@@ -103,6 +108,7 @@ it.each(["simple", "validate"] as const)(
           globalThis.serviceApi = ${mode === "simple" ? "window.muon?.services" : "await import('/services.mjs')"};
           globalThis.browserApi = ${mode === "simple" ? "window.muon?.browser" : "await import('/browser.mjs')"};
           globalThis.settingsApi = ${mode === "simple" ? "window.muon?.environments" : "await import('/environments.mjs')"};
+          globalThis.notificationsApi = ${mode === "simple" ? "window.muon.notifications" : "await import('/notifications.mjs')"};
           if (typeof serviceApi?.acquire !== 'function') throw new Error('Missing service acquire API');
           const ui = document.querySelector('#ui-autostart');
           const service = document.querySelector('#service-autostart');
@@ -164,6 +170,9 @@ it.each(["simple", "validate"] as const)(
         "muon.services.revokeHttpOrigin",
         "muon.services.watchState",
         "muon.services.rpc",
+        "muon.notifications.watchEvents",
+        "muon.notifications.getPendingEvents",
+        "muon.notifications.acknowledgeEvent",
         "muon.environments.getAutostart",
         "muon.environments.setAutostart",
         "muon.browser.close",
@@ -183,11 +192,44 @@ it.each(["simple", "validate"] as const)(
       environmentsSource = resolver.load(
         resolver.resolveId("muon:environments", join(directory, "main.ts"))!.id,
       )!;
+      notificationsSource = resolver.load(
+        resolver.resolveId("muon:notifications", join(directory, "main.ts"))!
+          .id,
+      )!;
       const script = join(directory, "quickjs-service.mjs");
       await execute(process.execPath, [
         "../../sdk/scripts/build-service-runtime-fixture.mjs",
         script,
       ]);
+      const notice = join(directory, "notice.mjs");
+      await writeFile(
+        notice,
+        await buildMuonQuickJsService(
+          resolve("../common-test/services/notification-service.ts"),
+          [],
+        ),
+      );
+      serverProcess = spawn(
+        resolve(
+          "../cef/.build/test/linux-amd64",
+          runtime.endsWith("release") ? "release" : "debug",
+          "muon_notification_test_server",
+        ),
+        [],
+        { stdio: ["ignore", "pipe", "pipe"] },
+      );
+      const busReady = once(events, "bus-ready", {
+        signal: AbortSignal.timeout(15000),
+      });
+      createInterface({ input: serverProcess.stdout! }).on("line", (line) => {
+        const item = JSON.parse(line);
+        if (item.type === "ready") events.emit("bus-ready");
+        else {
+          deliveries.push(item);
+          if (deliveries.length === 3) events.emit("notified");
+        }
+      });
+      await busReady;
       const nativeScript = join(directory, "native-script.mjs");
       await writeFile(nativeScript, nativeBundle);
       const nativePlugin = nativeLibrary;
@@ -208,6 +250,12 @@ it.each(["simple", "validate"] as const)(
             },
           ],
           services: {
+            notice: {
+              runtime: "quickjs",
+              script: notice,
+              autostart: true,
+              io: { notifications: { post: true } },
+            },
             nativeScript: {
               runtime: "quickjs",
               script: nativeScript,
@@ -240,6 +288,7 @@ it.each(["simple", "validate"] as const)(
         JSON.stringify({
           launcher: { appId: `dev.muon.services.${mode}.${process.pid}` },
           serviceHost: { registry },
+          notifications: { enabled: true },
           browser: {
             startPage: origin,
             profilePath: join(directory, "profile"),
@@ -354,7 +403,48 @@ it.each(["simple", "validate"] as const)(
       );
       diagnostic += login.stdout + login.stderr;
       const atLogin = await probe();
+      if (deliveries.length < 3) {
+        await once(events, "notified", { signal: AbortSignal.timeout(15000) });
+      }
+      expect(
+        deliveries.map((item) => item.type),
+        diagnostic,
+      ).toEqual(["notify", "close", "notify"]);
+      expect(deliveries[2]?.title).toBe("Background result");
       await start(false);
+      await evaluate(`
+        globalThis.interaction = new Promise(resolve => globalThis.acceptNotification = resolve);
+        globalThis.notices = await notificationsApi.watchEvents(acceptNotification);
+        return true;
+      `);
+      await execute(
+        "gdbus",
+        [
+          "call",
+          "--session",
+          "--dest",
+          "dev.muon.NotificationTest",
+          "--object-path",
+          "/dev/muon/NotificationTest",
+          "--method",
+          "dev.muon.NotificationTest.Activate",
+          String(deliveries[2]!.id),
+          "default",
+        ],
+        { timeout: 10000 },
+      );
+      expect(
+        await evaluate(`
+        const event = await interaction;
+        await notices.close();
+        await notificationsApi.acknowledgeEvent(event.eventId);
+        return event;
+      `),
+      ).toMatchObject({
+        id: "service:notice:done",
+        type: "activate",
+        data: { job: 1 },
+      });
       const decide = async (keys: string[]) => {
         await evaluate(
           "globalThis.decision = serviceApi.requestHttpOrigin('resident','https://Example.org:443/');return true;",
@@ -724,6 +814,11 @@ it.each(["simple", "validate"] as const)(
       ]);
       expect(application!.exitCode, diagnostic).toBe(0);
     } finally {
+      if (serverProcess && serverProcess.exitCode === null) {
+        const closed = once(serverProcess, "close");
+        serverProcess.kill("SIGTERM");
+        await closed;
+      }
       await disconnect();
       if (
         application &&

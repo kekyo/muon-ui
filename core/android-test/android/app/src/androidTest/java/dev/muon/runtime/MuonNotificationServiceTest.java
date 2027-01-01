@@ -30,7 +30,7 @@ import java.util.concurrent.atomic.AtomicReference;
 /** Exercises OS notification behavior without requiring a current WebView. */
 @RunWith(AndroidJUnit4.class)
 public final class MuonNotificationServiceTest {
-    private static final class Result implements MuonAndroidPlatformService.Completion {
+    static final class Result implements MuonAndroidPlatformService.Completion {
         final LinkedBlockingQueue<String> values = new LinkedBlockingQueue<>();
         @Override public void completeVoid() { values.add("void"); }
         @Override public void completeString(@NonNull String value) { values.add(value); }

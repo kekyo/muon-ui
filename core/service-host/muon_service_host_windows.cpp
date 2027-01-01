@@ -8,6 +8,7 @@
 #include "muon_service_policy.h"
 #include "muon_runtime_lease.h"
 #include "muon_service_io_desktop.h"
+#include "muon_service_notifications.h"
 #include "sqlite/muon_sqlite_session.h"
 #include "muon_service_startup.h"
 #include "muon_service_plugins.h"
@@ -171,6 +172,7 @@ class ServiceProcess final {
       listener_ = NewPipe(true);
       MakeDirectory(data_root_);
       MakeDirectory(data_root_ / ".autostart");
+      notifications_.Start(startup, std::filesystem::path(data_root_).parent_path());
       const auto contents = config.empty() ? std::string(R"({"services":{}})") : co_await ReadServiceFile(config, {});
       if (session_ending_) { FinishLoop(); co_return; }
       auto document = std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)>(
@@ -216,6 +218,7 @@ class ServiceProcess final {
         spec.io = CreateDesktopMuonServiceIo(yyjson_obj_get(value, "io"),
             std::filesystem::path(data_root_) / ".http-origins" / (id + ".origins"));
         http_approvals_.services.emplace(id, spec.io.http_approvals);
+        notifications_.Bind(id, spec.io);
         ConfigureMuonServiceSqlite(spec.io, std::filesystem::path(data_root_).parent_path() / "muon-sqlite", "");
         if (runtime == "node") nodes_.emplace(id, MuonNodeServiceSpec{
             id, library, StringValue(yyjson_obj_get(value, "entry")),
@@ -292,12 +295,12 @@ class ServiceProcess final {
           [this](const std::string& id) { return nodes_.contains(id) ? size_t{2} : scripts_.contains(id) ? size_t{1} : size_t{0}; }));
       protocol_ = std::make_unique<MuonServiceProtocol>(*controller_,
           [this](const std::string& owner, const std::string& json) { Send(owner, json); },
-          MuonServiceUiPolicy{[this] { return login_->UiEnabled(); },
+          notifications_.Connect(MuonServiceUiPolicy{[this] { return login_->UiEnabled(); },
             [this](bool enabled, auto complete) {
               cardio::fire_and_forget(SavePolicy("", enabled, std::move(complete)));
             }, [this](std::string startup, auto complete) {
               cardio::fire_and_forget(ConfigureStartup(std::move(startup), std::move(complete)));
-            }, http_approvals_}, MuonServiceCommunication{
+            }, http_approvals_}), MuonServiceCommunication{
             [this](const auto& reference, const auto& action, const auto& payload, auto reply) {
               broker_->Request(reference, action, payload, std::move(reply));
             }, [this](const auto& reference) { broker_->Release(reference); },
@@ -626,6 +629,10 @@ class ServiceProcess final {
         peers.push_back(peer);
       }
       for (const auto& peer : peers) ClosePeer(peer);
+      if (!notifications_.Drain([this] { Post([this] { MaybeFinish(); }); })) {
+        finishing_ = false;
+        return;
+      }
       if (io_count_ == 0 && posted_.empty()) FinishLoop();
     }
     finishing_ = false;
@@ -640,6 +647,7 @@ class ServiceProcess final {
   std::shared_ptr<Handle> listener_;
   std::shared_ptr<Handle> bootstrap_;
   DesktopMuonHttpApprovals http_approvals_;
+  MuonServiceNotifications notifications_;
   std::map<std::string, MuonNativeServiceSpec> specs_;
   std::map<std::string, MuonQuickJsServiceSpec> scripts_;
   std::map<std::string, MuonNodeServiceSpec> nodes_;

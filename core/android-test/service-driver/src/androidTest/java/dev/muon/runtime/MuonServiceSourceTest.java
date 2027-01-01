@@ -68,6 +68,9 @@ public final class MuonServiceSourceTest {
         final AtomicInteger timers = new AtomicInteger();
         long handle, lastTimer;
         void submitFileWork(long task) { reads.add(task); }
+        void serviceNotification(long task, boolean cancel, String command) {
+            throw new AssertionError("The source fixture has no notification permission");
+        }
         void postTask(long task) { handler.post(() -> invoke("nativeRunTask", handle, task)); }
         void delayTask(long task, long milliseconds) { lastTimer = task; timers.incrementAndGet(); }
         void cancelTask(long task) {}

@@ -109,6 +109,32 @@ int main() {
     pump(); assert(calls == 1);
     return result;
   };
+  assert(request({"notifications.post", R"({"id":"done","title":"Copy","body":"Done"})", {}}).code ==
+         "permission-denied");
+  const auto notify = [&](const std::string& policy, const std::string& operation) {
+    MuonServiceIoSettings settings;
+    settings.policy = policy;
+    settings.service_id = "worker";
+    settings.notification = [](bool cancel, std::string arguments, auto complete) {
+      assert(arguments.find("service:worker:done") != std::string::npos);
+      if (cancel) assert(arguments == "service:worker:done");
+      complete(MuonServiceIoReply{});
+    };
+    MuonServiceIo io("", std::move(settings), post);
+    MuonServiceIoReply result;
+    int completed = 0;
+    io.Run({operation, R"({"id":"done","title":"Copy","body":"Done"})", {}},
+        [&](auto reply) { ++completed; result = std::move(reply); });
+    assert(completed == 0);
+    pump();
+    assert(completed == 1);
+    return result.code;
+  };
+  const auto grant = R"({"notifications":{"post":true}})";
+  assert(notify(grant, "notifications.post").empty());
+  assert(notify(grant, "notifications.cancel").empty());
+  assert(notify("{}", "notifications.post") == "permission-denied");
+  assert(notify("{}", "notifications.cancel") == "permission-denied");
   auto initial = request({"fs.read", R"({"area":"assets","path":"initial"})", {}});
   assert(request({"android.setForegroundServiceTypes", R"({"types":["camera"]})", {}}).code == "permission-denied");
   assert(initial.code.empty() && (initial.body == std::vector<uint8_t>{0, 255}));

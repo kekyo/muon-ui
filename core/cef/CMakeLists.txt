@@ -858,6 +858,25 @@ add_executable(muon_service_host
   ${MUON_COMMON_ROOT}/src/services/muon_quickjs_service_plugins.cpp
   ${MUON_COMMON_ROOT}/src/services/muon_service_execution_router.cpp
   ${MUON_COMMON_ROOT}/src/muon_filesystem.cpp)
+if(NOT APPLE)
+  target_sources(muon_service_host PRIVATE
+    ../service-host/muon_service_notifications.cpp
+    src/notifications/muon_notification_service.cpp
+    src/notifications/muon_notification_model.cpp)
+  if(WIN32)
+    target_sources(muon_service_host PRIVATE
+      src/notifications/muon_notification_store_windows.cpp
+      src/notifications/muon_notification_windows.cpp
+      src/notifications/muon_notification_windows_async.cpp)
+    target_link_libraries(muon_service_host PRIVATE runtimeobject shell32 uuid propsys)
+  else()
+    target_sources(muon_service_host PRIVATE
+      src/notifications/muon_notification_store.cpp
+      src/notifications/muon_notification_linux.cpp
+      src/notifications/muon_notification_portal.cpp)
+    target_link_libraries(muon_service_host PRIVATE ${MUON_CARDIO_GLIB_TARGETS})
+  endif()
+endif()
 target_compile_features(muon_service_host PRIVATE cxx_std_20)
 target_include_directories(muon_service_host PRIVATE
   ../../node/native

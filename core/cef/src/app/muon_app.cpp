@@ -742,8 +742,8 @@ void MuonApp::OnContextInitialized() {
   const auto marker = std::find(startup.begin(), startup.end(), "--muon-open");
   if (marker != startup.end() && marker + 1 != startup.end() && marker[1] == "--")
     QueueMuonActivation(config_, std::vector<std::string>(marker + 2, startup.end()));
-  InitializeMuonBuiltinNotifications(config_);
   InitializeMuonBuiltinServices(config_, config_paths_);
+  InitializeMuonBuiltinNotifications(config_, GetMuonServiceNotificationTransport(config_));
   InitializeMuonBuiltinSqlite(config_);
   const auto rpc_bridge = CreateMuonCefRpcBridge();
   const auto plugin_runtime =

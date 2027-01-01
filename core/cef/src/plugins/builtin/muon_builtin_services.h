@@ -6,11 +6,14 @@
 #pragma once
 #include <cardio.h>
 #include "muon_plugin_api.h"
+#include "plugins/builtin/muon_builtin_notifications.h"
 #include <filesystem>
 #include <memory>
 #include <vector>
 struct MuonConfig;
 class MuonServiceSession;
+/** @param config Application configuration. @return Native notification transport for installed services. */
+MuonNotificationHostCall GetMuonServiceNotificationTransport(const MuonConfig& config);
 /** @param config Resolves app/profile identity and starts a non-owning connection.
  *  @param config_paths Absolute configuration files to retain in login startup. */
 void InitializeMuonBuiltinServices(const MuonConfig& config,

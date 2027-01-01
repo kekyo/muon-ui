@@ -409,6 +409,28 @@ C ABI v3では `muon_service_context.io->request` で同じ操作を開始しま
 
 画面が参照を持つ間、サービスは動作します。自動起動を有効にすると、ホストもサービスごとに常駐参照を1つ持ちます。
 
+### サービスから完了通知を送る
+
+QuickJSサービスは、画面を閉じた後も一般のローカル通知を投稿し、取り消せます。アプリの `notifications.enabled` と、対象サービスの `io.notifications.post` を両方とも `true` にしてください。OSで通知を許可する操作は画面で行います。Androidでは通知先のチャンネルを用意し、`category` またはアプリの `defaultCategory` で指定してください。
+
+```ts
+await context.notifications.post({
+  id: 'copy-1',
+  title: 'コピーが完了しました',
+  body: '1 件のファイルを保存しました。',
+  data: { job: 1 },
+})
+await context.notifications.cancel('copy-1')
+```
+
+`cancel` に渡すのは投稿時のIDです。同じIDを別のサービスで使っても、互いの通知を取り消すことはできません。Androidの前景サービスを示す継続通知はそのまま残ります。利用者が通知を操作すると、画面では `muon.notifications.watchEvents` または `getPendingEvents` で操作を受け取れます。例えば、`worker` が投稿した `copy-1` のイベントには `service:worker:copy-1` というIDが付きます。イベントの確認には `acknowledgeEvent(event.eventId)` を使います。
+
+LinuxとWindowsでは、配布用のサービスホストが画面とサービスの通知履歴を管理します。開発用の外部ホストではサービスからの通知に対応していません。通知からアプリを起動できるかどうかは、OSの登録状況と `muon.notifications.getCapabilities()` で確認してください。
+
+### コピー中に画面を閉じる
+
+次のサンプルでサービスの `config.notify` を文字列 `"true"` に設定すると、コピー完了時に通知を送ります。`dismiss` にジョブIDを渡すと取り消せます。
+
 [コピー処理のサンプル](../../sdk/examples/services/retained-copy.ts) では、`copy` は呼び出しの `signal` を使うため、画面が参照を解放すると中断します。`submit` は `retainWork()` で処理を引き受け、完了を待たずにジョブIDを返します。`cancel` にIDを渡すと、対象のコピーだけを中断できます。
 
 `progress` は処理の段階が変わるときに通知します。画面を開き直したら `snapshot` で実行中の処理と最近の結果を取得します。記録は実行中のサービス内に最大32件残ります。Androidで `config.androidForeground` を文字列 `"true"` にする場合は `dataSync` を宣言します。サンプルは処理ごとに必要な種類を集め、最後の処理が終わると空配列を渡します。昇格できなかった場合は失敗として記録し、OSの時間制限でサービスが停止した場合は実行中の入出力も終了します。

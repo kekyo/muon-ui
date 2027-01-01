@@ -286,6 +286,20 @@ static std::string StartupMetadata(const MuonConfig& config,
   yyjson_mut_obj_add_strcpy(document.get(), root, "source", options.launch_source.c_str());
   yyjson_mut_obj_add_strcpy(document.get(), root, "id", options.appimage_id.c_str());
   yyjson_mut_obj_add_bool(document.get(), root, "refresh", refresh);
+  if (config.notifications.enabled && !config.service_registry.empty()) {
+    auto* settings = yyjson_mut_obj(document.get());
+    yyjson_mut_obj_add_val(document.get(), root, "notifications", settings);
+    const auto add = [&](const char* key, const std::string& value) {
+      yyjson_mut_obj_add_strcpy(document.get(), settings, key, value.c_str());
+    };
+    add("appId", config.app_id);
+    add("desktopId", config.desktop_id);
+    add("category", config.notifications.default_category);
+    add("launcher", muon_internal::FilesystemPathToUtf8(config.launcher_path));
+    add("displayName", config.notifications.windows_display_name);
+    add("icon", muon_internal::FilesystemPathToUtf8(config.notifications.windows_icon_path));
+    add("activator", config.notifications.windows_activator_clsid);
+  }
   auto* arguments = yyjson_mut_arr(document.get());
   yyjson_mut_obj_add_val(document.get(), root, "arguments", arguments);
   yyjson_mut_arr_add_str(document.get(), arguments, "--muon-autostart");
@@ -365,6 +379,19 @@ std::shared_ptr<MuonServiceSession> CreateMuonBuiltinServiceSession(const MuonCo
       muon_internal::FilesystemPathToUtf8(executable),
       muon_internal::FilesystemPathToUtf8(config.service_registry), endpoint,
       muon_internal::FilesystemPathToUtf8(config.browser.profile / "services"), startup, false, login_launch});
+}
+
+MuonNotificationHostCall GetMuonServiceNotificationTransport(const MuonConfig& config) {
+#if defined(__APPLE__)
+  (void)config;
+  return {};
+#else
+  if (!session || !config.notifications.enabled || config.service_development || config.service_registry.empty())
+    return {};
+  return [state = session](std::string owner, std::string json) {
+    return state->Call(std::move(owner), "notification", std::move(json));
+  };
+#endif
 }
 
 void InitializeMuonBuiltinServices(const MuonConfig& config,

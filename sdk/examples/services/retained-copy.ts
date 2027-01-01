@@ -31,6 +31,7 @@ export default defineService({
         errors: [],
       },
       cancel: { parameters: ['string'], returns: 'void', errors: [] },
+      dismiss: { parameters: ['string'], returns: 'void', errors: [] },
       snapshot: { parameters: [], returns: 'string', errors: [] },
     },
     events: { progress: 'string' },
@@ -77,6 +78,18 @@ export default defineService({
         report(job);
         await context.fs.copyFile(source, destination, { signal });
         job.state = 'completed';
+        if (context.config.notify === 'true') {
+          try {
+            await context.notifications.post({
+              id: 'copy-' + job.id,
+              title: 'Copy completed',
+              body: job.bytes + ' bytes copied',
+              data: { job: job.id },
+            });
+          } catch (error) {
+            job.error = 'Notification: ' + String(error);
+          }
+        }
       } catch (error) {
         job.state =
           signal.aborted || context.signal.aborted ? 'cancelled' : 'failed';
@@ -145,6 +158,8 @@ export default defineService({
         cancel: (_call, id) => {
           jobs.get(id)?.cancel();
         },
+        dismiss: async (_call, id) =>
+          await context.notifications.cancel('copy-' + id),
         snapshot: () => JSON.stringify([...jobs.values()]),
       },
       stop: async () => {

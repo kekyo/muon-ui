@@ -5,11 +5,15 @@
  */
 #pragma once
 #include "muon_plugin_api.h"
+#include <cardio.h>
 #include <functional>
 #include <string>
 struct MuonConfig;
-/** Creates app-owned notification state from configuration without synchronous I/O. */
-void InitializeMuonBuiltinNotifications(const MuonConfig& config);
+/** Relays notification operations using a trusted page owner and a native-only request. */
+using MuonNotificationHostCall = std::function<cardio::promise<std::string>(std::string, std::string)>;
+/** @param config Application notification settings.
+ * @param host Shared persistent notification owner when services can outlive the UI. */
+void InitializeMuonBuiltinNotifications(const MuonConfig& config, MuonNotificationHostCall host = {});
 /** Sets application presentation after a durably accepted notification interaction. */
 void SetMuonBuiltinNotificationActivationHandler(std::function<void(std::string)> callback);
 /** Returns enabled Linux/Windows notification metadata, or nullptr when disabled. */

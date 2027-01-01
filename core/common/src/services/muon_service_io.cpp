@@ -5,6 +5,8 @@
 #include "services/muon_service_io.h"
 #include "services/muon_service_files.h"
 #include "services/muon_service_http.h"
+#include <yyjson.h>
+#include <cstdlib>
 #include <set>
 
 struct MuonServiceIoState {
@@ -35,20 +37,78 @@ static void Drained(const std::shared_ptr<MuonServiceIoState>& state) {
   for (auto& waiter : waiters) waiter();
 }
 
+static std::string NotificationCommand(const MuonServiceIoSettings& settings, const MuonServiceIoRequest& request) {
+  const auto parse = [](const std::string& value) {
+    return std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)>(
+        yyjson_read(value.data(), value.size(), 0), yyjson_doc_free);
+  };
+  const auto grants = parse(settings.policy);
+  const auto permission = yyjson_obj_get(yyjson_doc_get_root(grants.get()), "notifications");
+  if (settings.service_id.empty() || !yyjson_is_true(yyjson_obj_get(permission, "post")))
+    throw MuonServiceIoError("permission-denied", "Notification access is disabled for this service");
+  if (!settings.notification) throw MuonServiceIoError("unsupported", "Notifications are unavailable");
+  if (!request.body.empty() || request.parameters.size() > 65536)
+    throw MuonServiceIoError("invalid-input", "Invalid notification payload");
+  const auto input = parse(request.parameters);
+  const auto root = yyjson_doc_get_root(input.get());
+  const auto value = yyjson_obj_get(root, "id");
+  if (!yyjson_is_str(value) || !yyjson_get_len(value))
+    throw MuonServiceIoError("invalid-input", "A service notification requires an ID");
+  size_t index, total;
+  yyjson_val *key, *field;
+  yyjson_obj_foreach(root, index, total, key, field) {
+    if (field != value && std::string_view(yyjson_get_str(key), yyjson_get_len(key)) == "id")
+      throw MuonServiceIoError("invalid-input", "Duplicate notification ID");
+  }
+  const auto id = "service:" + settings.service_id + ":" + std::string(yyjson_get_str(value), yyjson_get_len(value));
+  if (id.find('\0') != std::string::npos) throw MuonServiceIoError("invalid-input", "Invalid notification ID");
+  if (request.operation == "notifications.cancel") return id;
+  const auto copy = std::unique_ptr<yyjson_mut_doc, decltype(&yyjson_mut_doc_free)>(
+      yyjson_doc_mut_copy(input.get(), nullptr), yyjson_mut_doc_free);
+  if (!copy || !yyjson_mut_obj_replace(yyjson_mut_doc_get_root(copy.get()),
+      yyjson_mut_str(copy.get(), "id"), yyjson_mut_str(copy.get(), id.c_str()))) throw std::bad_alloc();
+  const auto json = std::unique_ptr<char, decltype(&std::free)>(yyjson_mut_write(copy.get(), 0, nullptr), std::free);
+  if (!json) throw std::bad_alloc();
+  return json.get();
+}
+
 std::function<void()> MuonServiceIo::Run(MuonServiceIoRequest request, std::function<void(MuonServiceIoReply)> complete) {
   const auto state = state_;
   const bool http = request.operation == "http.request";
   const bool foreground = request.operation == "android.setForegroundServiceTypes";
+  const bool notification = request.operation == "notifications.post" || request.operation == "notifications.cancel";
   const auto cancel = std::make_shared<MuonServiceIoCancellation>();
   const auto reply = std::make_shared<MuonServiceIoReply>();
   const bool sqlite = request.operation.starts_with("sqlite.");
   const bool cleanup = request.operation == "sqlite.close" || request.operation == "sqlite.release";
   const bool full = (!cleanup && state->pending.size() >= 64) || (http && state->active_http >= 8);
-  if (state->closed || full || (foreground ? !state->settings.set_foreground_types : !state->settings.submit)) {
+  if (state->closed || full || (!notification && (foreground ? !state->settings.set_foreground_types : !state->settings.submit))) {
     reply->code = state->closed ? "cancelled" : full ? "resource-exhausted" : "permission-denied";
     reply->message = "Service I/O admission is closed";
     state->post([reply, complete = std::move(complete)] { complete(std::move(*reply)); });
     return [] {};
+  }
+  if (notification) {
+    state->pending.insert(cancel);
+    const auto finish = [state, cancel, complete = std::move(complete)](MuonServiceIoReply result) {
+      state->post([state, cancel, complete, result = std::move(result)]() mutable {
+        if (!state->pending.erase(cancel)) return;
+        complete(std::move(result));
+        Drained(state);
+      });
+    };
+    state->post([state, cancel, request = std::move(request), finish] {
+      if (cancel->cancelled.load()) return finish({"null", {}, "cancelled", "Notification cancelled"});
+      try {
+        auto command = NotificationCommand(state->settings, request);
+        state->settings.notification(request.operation == "notifications.cancel", std::move(command), finish);
+      } catch (const MuonServiceIoError& error) {
+        finish({"null", {}, error.code, error.what()});
+      } catch (const std::exception& error) {
+        finish({"null", {}, "io-error", error.what()});
+      }
+    });
+    return [cancel] { cancel->Cancel(); };
   }
   if (foreground) {
     state->pending.insert(cancel);

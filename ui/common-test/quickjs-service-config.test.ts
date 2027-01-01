@@ -390,6 +390,22 @@ it("packages declared binary assets by logical name and observes changes to thei
   ).rejects.toThrow(/outside|escapes/iu);
 });
 
+it("requires an explicit boolean service notification grant", async () => {
+  const { resolveServiceIo } = await import("../common/service-io.ts");
+  const policy = { notifications: { post: true } };
+  expect(await resolveServiceIo(policy, ".", undefined, "worker")).toEqual(
+    policy,
+  );
+  await expect(
+    resolveServiceIo(
+      { notifications: { post: "yes" } },
+      ".",
+      undefined,
+      "worker",
+    ),
+  ).rejects.toThrow();
+});
+
 it("allows a service to request only explicit HTTPS approvals without fixed grants", async () => {
   const { resolveServiceIo } = await import("../common/service-io.ts");
   const userApprovedOrigins = { enabled: true, httpsOnly: true };

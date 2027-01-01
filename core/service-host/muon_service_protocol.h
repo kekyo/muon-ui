@@ -42,6 +42,11 @@ struct MuonServiceUiPolicy {
   /** Manages service-specific HTTP approvals from the UI control connection only. */
   std::function<void(std::string, std::string, std::string,
       std::function<void(std::string, std::string)>)> http{};
+  /** Routes the existing UI notification API through the single owner of the durable event queue. */
+  std::function<void(std::string, std::string, std::string,
+      std::function<void(std::string, std::string)>)> notification{};
+  /** Releases any notification observations tied to the closing transport. */
+  std::function<void(const std::string&)> release_notifications{};
 };
 
 /** Typed communication backend sharing the controller's authenticated references. */

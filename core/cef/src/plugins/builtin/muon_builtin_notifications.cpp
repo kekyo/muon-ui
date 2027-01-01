@@ -14,6 +14,8 @@
 #include "notifications/muon_notification_linux.h"
 #endif
 #include "plugins/builtin/muon_builtin_completion.h"
+#include <yyjson.h>
+#include <array>
 #include "muon_notification_renderer_generated.h"
 #include <chrono>
 #include <cstdio>
@@ -23,15 +25,42 @@
 
 using muon_internal::MuonNotificationService;
 static std::shared_ptr<MuonNotificationService> notification_service;
+static MuonNotificationHostCall notification_host;
+
+static cardio::promise<void> ReceivePresentations(MuonNotificationHostCall host,
+                                                 std::function<void(std::string)> present) {
+  try {
+    while (notification_host) {
+      const auto result = co_await host("@notification-activation", R"({"action":"awaitActivation","value":"{}"})");
+      const auto document = std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)>(
+          yyjson_read(result.data(), result.size(), 0), yyjson_doc_free);
+      const auto identifier = yyjson_doc_get_root(document.get());
+      if (!yyjson_is_str(identifier)) throw std::runtime_error("Invalid notification activation");
+      if (notification_host) present(std::string(yyjson_get_str(identifier), yyjson_get_len(identifier)));
+    }
+  } catch (const std::exception& error) {
+    if (notification_host) std::fprintf(stderr, "Notification host disconnected: %s\n", error.what());
+  }
+}
 
 // Arguments and shared service ownership remain in the coroutine until the
 // native completion is called, including event waits that outlive a page.
 template <typename Result, typename... Arguments>
 static cardio::promise<void> InvokeNotification(
     std::shared_ptr<MuonNotificationService> service,
+    const char* action,
     cardio::promise<Result> (MuonNotificationService::*method)(Arguments...),
     muon_completion_func completion, Arguments... arguments) {
   try {
+    if (notification_host) {
+      const std::array<std::string, sizeof...(Arguments)> args{arguments...};
+      const auto json = "{\"action\":\"" + std::string(action) + "\",\"value\":" +
+          muon_internal::QuoteMuonNotificationString(args.empty() ? "{}" : args.front()) + "}";
+      const auto result = co_await notification_host(args.size() == 2 ? args.back() : "@notifications", json);
+      if constexpr (std::is_void_v<Result>) muon_internal::CompleteMuonVoid(completion);
+      else muon_internal::CompleteMuonString(completion, result);
+      co_return;
+    }
     if (!service) throw std::runtime_error("Notifications are disabled");
     if constexpr (std::is_void_v<Result>) {
       co_await ((*service).*method)(std::move(arguments)...);
@@ -47,31 +76,31 @@ static cardio::promise<void> InvokeNotification(
   }
 }
 static void Post(muon_completion_func completion, const char* json) {
-  cardio::fire_and_forget(InvokeNotification(notification_service,
+  cardio::fire_and_forget(InvokeNotification(notification_service, "post",
       &MuonNotificationService::Post, completion, std::string(json == nullptr ? "" : json)));
 }
 static void Cancel(muon_completion_func completion, const char* id) {
-  cardio::fire_and_forget(InvokeNotification(notification_service,
+  cardio::fire_and_forget(InvokeNotification(notification_service, "cancel",
       &MuonNotificationService::Cancel, completion, std::string(id == nullptr ? "" : id)));
 }
 static void GetStatus(muon_completion_func completion, const char* json) {
-  cardio::fire_and_forget(InvokeNotification(notification_service,
+  cardio::fire_and_forget(InvokeNotification(notification_service, "getStatus",
       &MuonNotificationService::GetStatus, completion, std::string(json == nullptr ? "" : json)));
 }
 static void GetCapabilities(muon_completion_func completion) {
-  cardio::fire_and_forget(InvokeNotification(notification_service,
+  cardio::fire_and_forget(InvokeNotification(notification_service, "getCapabilities",
       &MuonNotificationService::GetCapabilities, completion));
 }
 static void GetPendingEvents(muon_completion_func completion) {
-  cardio::fire_and_forget(InvokeNotification(notification_service,
+  cardio::fire_and_forget(InvokeNotification(notification_service, "getPendingEvents",
       &MuonNotificationService::GetPendingEvents, completion));
 }
 static void AcknowledgeEvent(muon_completion_func completion, const char* token) {
-  cardio::fire_and_forget(InvokeNotification(notification_service,
+  cardio::fire_and_forget(InvokeNotification(notification_service, "acknowledgeEvent",
       &MuonNotificationService::AcknowledgeEvent, completion, std::string(token == nullptr ? "" : token)));
 }
 static void WatchEvents(muon_completion_func completion, const char* json, const char* owner) {
-  cardio::fire_and_forget(InvokeNotification(notification_service,
+  cardio::fire_and_forget(InvokeNotification(notification_service, "watchEvents",
       &MuonNotificationService::WatchEvents, completion, std::string(json == nullptr ? "" : json), std::string(owner == nullptr ? "" : owner)));
 }
 static cardio::promise<void> StopAsync(std::shared_ptr<MuonNotificationService> service,
@@ -83,6 +112,7 @@ static cardio::promise<void> StopAsync(std::shared_ptr<MuonNotificationService> 
   completion(data);
 }
 static void Stop(muon_plugin_stop_completion completion, void* data) {
+  notification_host = {};
   cardio::fire_and_forget(StopAsync(notification_service, completion, data));
 }
 static void ReleaseOwner(const char* owner) {
@@ -114,9 +144,11 @@ static const muon_plugin_namespace* const namespaces[] = {&notification_namespac
 static const muon_plugin_metadata metadata = {namespaces, &Stop, &ReleaseOwner};
 #endif
 
-void InitializeMuonBuiltinNotifications(const MuonConfig& config) {
+void InitializeMuonBuiltinNotifications(const MuonConfig& config, MuonNotificationHostCall host) {
 #if defined(__linux__) || defined(_WIN32)
   notification_service.reset();
+  notification_host = std::move(host);
+  if (notification_host) return;
   if (config.notifications.enabled) {
 #if defined(_WIN32)
     const auto path = muon_internal::FilesystemPathToUtf8(
@@ -140,17 +172,20 @@ void InitializeMuonBuiltinNotifications(const MuonConfig& config) {
   }
 #else
   (void)config;
+  (void)host;
 #endif
 }
 const muon_plugin_metadata* GetMuonBuiltinNotificationsMetadata() {
 #if defined(__linux__) || defined(_WIN32)
-  return notification_service ? &metadata : nullptr;
+  return (notification_service || notification_host) ? &metadata : nullptr;
 #else
   return nullptr;
 #endif
 }
 void SetMuonBuiltinNotificationActivationHandler(std::function<void(std::string)> callback) {
 #if defined(__linux__) || defined(_WIN32)
+  if (notification_host && callback)
+    cardio::fire_and_forget(ReceivePresentations(notification_host, std::move(callback)));
   if (notification_service)
     notification_service->SetActivationHandler(std::move(callback));
 #else
@@ -159,6 +194,7 @@ void SetMuonBuiltinNotificationActivationHandler(std::function<void(std::string)
 }
 void ShutdownMuonBuiltinNotifications() {
 #if defined(__linux__) || defined(_WIN32)
+  notification_host = {};
   notification_service.reset();
 #endif
 }

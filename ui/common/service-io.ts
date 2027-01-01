@@ -9,6 +9,8 @@ import type { MuonServiceInputObserver } from "./service-inputs.ts";
 
 /** Normalized per-service grants and the contents of explicitly packaged files. */
 export interface MuonServiceIoPolicy {
+  /** Allow posting and cancelling this service's local notifications. */
+  readonly notifications?: { readonly post: boolean };
   /** Application databases explicitly granted to this service. */
   readonly sqlite?: Readonly<Record<string, "read" | "read-write">>;
   /** Permission to bind a loopback listener. */ readonly server?: {
@@ -98,7 +100,20 @@ export const resolveServiceIo = async (
   databases: ReadonlySet<string> = new Set(),
 ): Promise<MuonServiceIoPolicy | undefined> => {
   if (input === undefined) return undefined;
-  const io = object(input, label, ["fs", "http", "server", "sqlite"]);
+  const io = object(input, label, [
+    "fs",
+    "http",
+    "server",
+    "sqlite",
+    "notifications",
+  ]);
+  let notifications: MuonServiceIoPolicy["notifications"];
+  if (io.notifications !== undefined) {
+    const grant = object(io.notifications, label + ".notifications", ["post"]);
+    if (typeof grant.post !== "boolean")
+      throw new Error(label + ".notifications.post must be boolean");
+    notifications = { post: grant.post };
+  }
   const sqlite: Record<string, "read" | "read-write"> = Object.create(null);
   if (io.sqlite !== undefined) {
     for (const [name, mode] of Object.entries(
@@ -171,6 +186,7 @@ export const resolveServiceIo = async (
     server = { listen: grant.listen };
   }
   const grants = {
+    ...(notifications ? { notifications } : {}),
     ...(io.sqlite !== undefined ? { sqlite } : {}),
     ...(http ? { http } : {}),
     ...(server ? { server } : {}),

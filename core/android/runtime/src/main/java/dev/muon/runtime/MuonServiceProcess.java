@@ -480,6 +480,21 @@ final class MuonServiceProcess {
     }
 
     // Called by JNI on the owner Looper. No native callback is invoked inline.
+    private MuonAndroidNotificationService notifications;
+
+    private void serviceNotification(long task, boolean cancel, String input) {
+        try {
+            if (notifications == null)
+                notifications = new MuonAndroidNotificationService(context, MuonAppConfig.load(context));
+            notifications.serviceNotification(cancel, input, new MuonAndroidPlatformService.Completion() {
+                @Override public void completeVoid() { nativeNotificationDone(nativeHandle, task, null); }
+                @Override public void completeBoolean(boolean value) { completeVoid(); }
+                @Override public void completeString(String value) { completeVoid(); }
+                @Override public void fail(String error) { nativeNotificationDone(nativeHandle, task, error); }
+            });
+        } catch (RuntimeException error) { nativeNotificationDone(nativeHandle, task, error.toString()); }
+    }
+
     private void submitFileWork(long work) {
         java.util.concurrent.ForkJoinPool.commonPool().execute(() -> nativeFileWork(work));
     }
@@ -650,6 +665,7 @@ final class MuonServiceProcess {
     private static native String nativeHttpOrigin(long handle, String id, String operation, String origin);
     private static native String nativeSetAutostart(long handle, String id, boolean enabled);
     private static native void nativeSaved(long handle, long task, String error);
+    private static native void nativeNotificationDone(long handle, long task, String error);
     private static native String nativeAcquire(long handle, String id, String owner);
     private static native boolean nativeRelease(long handle, String id, String owner, String reference, String generation);
     private static native void nativeReleaseOwner(long handle, String owner);

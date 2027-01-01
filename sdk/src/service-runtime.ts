@@ -86,6 +86,24 @@ export interface ServiceInvocationContext {
   /** Aborted when cancellation or service stop begins. */ readonly signal: ServiceCancellationSignal;
 }
 
+/** Local notifications use the application's existing notification events. */
+export interface ServiceNotifications {
+  /** @param options Notification with an ID scoped to this service. @returns After the OS accepts the notification. */
+  readonly post: (options: {
+    readonly id: string;
+    readonly title: string;
+    readonly body: string;
+    readonly category?: string;
+    readonly data?: unknown;
+    readonly actions?: readonly {
+      readonly id: string;
+      readonly title: string;
+    }[];
+  }) => Promise<void>;
+  /** @param id Service-local ID. @returns After cancellation completes. */
+  readonly cancel: (id: string) => Promise<void>;
+}
+
 /** Android foreground purposes accepted by the service configuration. */
 export type AndroidForegroundServiceType =
   | 'camera'
@@ -130,6 +148,8 @@ export interface ServiceStartContext<
   /** Named WAL databases owned by this service generation. */ readonly sqlite: MuonSqliteApi;
   /** Local listeners and connections owned by this generation. */ readonly server: ServiceServer;
   /** Outbound HTTP and HTTPS with per-origin permissions. */ readonly http: ServiceHttpClient;
+  /** General notifications independent of Android foreground service status. */
+  readonly notifications: ServiceNotifications;
   /** Permission-checked files, private to the service unless explicitly shared. */ readonly fs: ServiceFileSystem;
   /** Aborted when service shutdown begins, including shutdown during start. */ readonly signal: ServiceCancellationSignal;
   /**
@@ -525,6 +545,24 @@ export const createServiceRuntime = <const Definition extends ServiceInterface>(
           ),
           server: createServiceServer(io, source.signal),
           http: createServiceHttp(io, source.signal),
+          notifications: {
+            post: async (options) => {
+              await io(
+                'notifications.post',
+                { ...options },
+                new Uint8Array(),
+                source.signal
+              );
+            },
+            cancel: async (id) => {
+              await io(
+                'notifications.cancel',
+                { id },
+                new Uint8Array(),
+                source.signal
+              );
+            },
+          } satisfies ServiceNotifications,
           fs: createServiceFiles(io, source.signal),
           emit: (
             event: keyof Definition['events'] & string,

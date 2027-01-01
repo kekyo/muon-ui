@@ -8,6 +8,7 @@ package dev.muon.runtime;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.ComponentName;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -65,11 +66,11 @@ final class MuonAndroidNotificationService implements AutoCloseable {
         }
     }
 
-    MuonAndroidNotificationService(@NonNull Activity activity, @NonNull MuonAppConfig config) {
-        this.activity = activity;
-        manager = activity.getSystemService(NotificationManager.class);
+    MuonAndroidNotificationService(@NonNull Context owner, @NonNull MuonAppConfig config) {
+        this.activity = owner instanceof Activity ? (Activity) owner : null;
+        manager = owner.getSystemService(NotificationManager.class);
         enabled = config.notificationsEnabled;
-        context = activity.getApplicationContext();
+        context = owner.getApplicationContext();
         runtime = enabled ? MuonNotificationRuntime.get(context) : null;
         if (!enabled) { return; }
         try {
@@ -80,12 +81,12 @@ final class MuonAndroidNotificationService implements AutoCloseable {
             if (!iconName.equals("muon_notification_small")) {
                 throw new IllegalArgumentException("Unsupported notification small icon resource name");
             }
-            var application = activity.getPackageManager().getApplicationInfo(
-                    activity.getPackageName(), PackageManager.GET_META_DATA);
+            var application = context.getPackageManager().getApplicationInfo(
+                    context.getPackageName(), PackageManager.GET_META_DATA);
             smallIcon = application.metaData == null ? 0
                     : application.metaData.getInt("dev.muon.notifications.smallIcon", 0);
-            if (smallIcon == 0 || !activity.getResources().getResourceTypeName(smallIcon).equals("drawable")
-                    || !activity.getResources().getResourceEntryName(smallIcon).equals(iconName)) {
+            if (smallIcon == 0 || !context.getResources().getResourceTypeName(smallIcon).equals("drawable")
+                    || !context.getResources().getResourceEntryName(smallIcon).equals(iconName)) {
                 throw new IllegalStateException("The notification small icon resource is unavailable");
             }
             JSONArray channels = config.androidNotifications.has("channels")
@@ -111,7 +112,7 @@ final class MuonAndroidNotificationService implements AutoCloseable {
             if (!enabled) { throw new IllegalStateException("Android notifications are disabled"); }
             switch (path) {
                 case "muon.notifications.post":
-                    post(callId, current, objectArgument(arguments), completion);
+                    post(callId, current.getComponentName(), objectArgument(arguments), completion);
                     return;
                 case "muon.notifications.cancel": {
                     String id = stringArgument(arguments, "id");
@@ -183,7 +184,27 @@ final class MuonAndroidNotificationService implements AutoCloseable {
         }
     }
 
-    private void post(int callId, Activity current, JSONObject options,
+    private int nextServiceCall;
+
+    /** Runs on the service process main looper, without an Activity or a WebView. */
+    void serviceNotification(boolean cancel, String input, MuonAndroidPlatformService.Completion completion) {
+        try {
+            if (!enabled) throw new IllegalStateException("Android notifications are disabled");
+            int callId = ++nextServiceCall;
+            if (cancel) {
+                String id = identifier(input, "id");
+                execute(callId, store -> { store.cancel(id, () -> manager.cancel(id, NOTIFICATION_ID)); return null; },
+                        completion, value -> completion.completeVoid());
+                return;
+            }
+            Intent launch = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
+            if (launch == null || launch.getComponent() == null)
+                throw new IllegalStateException("Notification activity is unavailable");
+            post(callId, launch.getComponent(), new JSONObject(input), completion);
+        } catch (JSONException | RuntimeException error) { completion.fail(error.toString()); }
+    }
+
+    private void post(int callId, ComponentName target, JSONObject options,
             MuonAndroidPlatformService.Completion completion) throws JSONException {
         keys(options, "id", "title", "body", "category", "data", "actions");
         String id = identifier(options.get("id"), "id");
@@ -199,7 +220,7 @@ final class MuonAndroidNotificationService implements AutoCloseable {
         if (dataJson.getBytes(StandardCharsets.UTF_8).length > 16384) {
             throw new IllegalArgumentException("Notification data exceeds 16384 UTF-8 bytes");
         }
-        JSONObject app = appStatus(current);
+        JSONObject app = appStatus(context);
         if (app.getString("state").equals("disabled")) {
             throw new IllegalStateException(app.getString("reason"));
         }
@@ -216,7 +237,6 @@ final class MuonAndroidNotificationService implements AutoCloseable {
             text(action.get("title"), "action title", 128, true);
             if (!actionIds.add(actionId)) { throw new IllegalArgumentException("Notification action ids must be unique"); }
         }
-        Class<? extends Activity> target = current.getClass();
         execute(callId, store -> {
             JSONObject status = appStatus(context);
             if (status.getString("state").equals("disabled")) { throw new IllegalStateException(status.getString("reason")); }
@@ -229,7 +249,7 @@ final class MuonAndroidNotificationService implements AutoCloseable {
         }, completion, value -> completion.completeVoid());
     }
 
-    private Notification createNotification(Class<? extends Activity> target, String token,
+    private Notification createNotification(ComponentName target, String token,
             String title, String body, String category, JSONArray actions) {
         var builder = new NotificationCompat.Builder(context, category)
                 .setSmallIcon(smallIcon).setContentTitle(title).setContentText(body)
@@ -249,12 +269,12 @@ final class MuonAndroidNotificationService implements AutoCloseable {
         return builder.build();
     }
 
-    private PendingIntent operationIntent(Class<? extends Activity> target, String token, @Nullable String actionId) {
+    private PendingIntent operationIntent(ComponentName target, String token, @Nullable String actionId) {
         Uri.Builder uri = new Uri.Builder().scheme("muon-notification").authority(context.getPackageName())
                 .appendPath(token).appendPath(actionId == null ? "activate" : "action");
         if (actionId != null) { uri.appendPath(actionId); }
         // Extras do not distinguish PendingIntents. Revision and action belong in the data URI.
-        Intent intent = new Intent(context, target).setData(uri.build())
+        Intent intent = new Intent().setComponent(target).setData(uri.build())
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }

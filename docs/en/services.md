@@ -345,6 +345,28 @@ With C ABI v3, start the same operations through `muon_service_context.io->reque
 
 A page reference keeps the service running. When autostart is enabled, the host also holds one resident reference per service.
 
+### Send completion notifications from a service
+
+A QuickJS service can post and cancel local notifications after the window closes. Set both the application's `notifications.enabled` and the service's `io.notifications.post` to `true`. Request OS permission from the UI. On Android configure a channel and select it through `category` or the application's `defaultCategory`.
+
+```ts
+await context.notifications.post({
+  id: 'copy-1',
+  title: 'Copy complete',
+  body: 'One file saved.',
+  data: { job: 1 },
+})
+await context.notifications.cancel('copy-1')
+```
+
+Use the original ID for `cancel`. Services have independent IDs. Android's foreground status notification remains active. Handle interactions with `muon.notifications.watchEvents` or `getPendingEvents`. For example, when `worker` posts `copy-1`, the event ID field `id` is `service:worker:copy-1`. Acknowledge the interaction with `acknowledgeEvent(event.eventId)`.
+
+On Linux and Windows the packaged service host owns notification history for the UI and services. Service notifications are unavailable with the external development host. Check OS registration and `muon.notifications.getCapabilities()` for launch support.
+
+### Close the window during a copy
+
+Set the service's `config.notify` to the string `"true"` in the following example to post after a successful copy. Pass the job ID to `dismiss` to cancel the notification.
+
 In the [retained copy example](../../sdk/examples/services/retained-copy.ts), `copy` takes the invocation's `signal` and is canceled when the page releases the reference. `submit` takes a work lease with `retainWork()` and returns a job ID before the copy completes. Pass that ID to `cancel` to interrupt only that copy.
 
 `progress` reports phase changes. Reopen the page and call `snapshot` to retrieve active jobs and recent results. The live service retains up to 32 entries. On Android set `config.androidForeground` to the string `"true"` and declare `dataSync`. The example combines purposes across active jobs and passes an empty list after the last job. Promotion failures are recorded. An OS time limit can stop the service and interrupt outstanding I/O.

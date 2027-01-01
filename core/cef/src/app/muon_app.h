@@ -161,7 +161,9 @@ class MuonApp final : public CefApp,
 
  private:
   MuonConfig config_;
+#if !defined(__APPLE__)
   std::function<void()> signal_activation_;
+#endif
   std::filesystem::path cef_log_path_;
   std::vector<std::filesystem::path> config_paths_;
   cardio::dispatcher* dispatcher_ = nullptr;

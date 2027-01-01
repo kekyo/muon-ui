@@ -52,6 +52,7 @@ extern const muon_plugin_namespace kMuonBuiltinFsNamespace;
  */
 const muon_plugin_metadata* GetMuonBuiltinFsPluginMetadata();
 
+#if !defined(__APPLE__)
 /** @return The page-scoped native document picker and file operations. */
 const muon_plugin_metadata* GetMuonBuiltinDocumentsMetadata();
 
@@ -60,6 +61,7 @@ struct MuonConfig;
 void InitializeMuonBuiltinActivation(const MuonConfig& config);
 /** Validate a launcher request and enqueue its accepted files and URLs. */
 bool QueueMuonActivation(const MuonConfig& config, const std::vector<std::string>& args);
+#endif
 
 namespace muon_internal {
 /** Shared file operation entry points for host-authorized paths. */

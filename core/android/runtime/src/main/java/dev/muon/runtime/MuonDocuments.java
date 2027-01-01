@@ -128,6 +128,31 @@ final class MuonDocuments {
         });
     }
 
+    private static Intent picker(String name, JSONObject options) {
+        if (name.equals("openDirectory")) return new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        boolean save = name.equals("exportFile");
+        Intent intent = new Intent(save ? Intent.ACTION_CREATE_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType(options.optString("mimeType", "*/*"));
+        if (name.equals("openMultiple")) intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        if (save) intent.putExtra(Intent.EXTRA_TITLE, options.optString("defaultName", "document"));
+        return intent;
+    }
+
+    private String pickerSupport(String name) {
+        return picker(name, new JSONObject()).resolveActivity(activity.getPackageManager()) == null
+                ? "unsupported" : "supported";
+    }
+
+    private String capabilities() throws org.json.JSONException {
+        String open = pickerSupport("open");
+        String directory = pickerSupport("openDirectory");
+        return new JSONObject().put("open", open).put("multiple", open).put("importFile", open)
+                .put("directory", directory).put("list", directory)
+                .put("write", "supported".equals(directory) ? directory : open)
+                .put("exportFile", pickerSupport("exportFile")).toString();
+    }
+
     void invoke(int id, String name, JSONArray args, Completion completion) {
         try {
             if (args.length() != 1) throw new IllegalArgumentException("Invalid document request");
@@ -177,12 +202,6 @@ final class MuonDocuments {
                 });
                 return;
             }
-            if (name.equals("getCapabilities")) {
-                completion.completeString("{\"open\":\"supported\",\"multiple\":\"supported\"," +
-                        "\"write\":\"supported\",\"directory\":\"supported\",\"list\":\"supported\"," +
-                        "\"importFile\":\"supported\",\"exportFile\":\"supported\"}");
-                return;
-            }
             if (name.equals("release")) {
                 grants.remove(options.getString("id"));
                 completion.completeVoid();
@@ -190,19 +209,14 @@ final class MuonDocuments {
             }
             Call call = new Call(id, name, options, completion);
             calls.put(id, call);
+            if (name.equals("getCapabilities")) {
+                submit(call, this::capabilities);
+                return;
+            }
             if (name.equals("open") || name.equals("openMultiple") || name.equals("openDirectory") ||
                     name.equals("importFile") || name.equals("exportFile")) {
                 if (!pickers.isEmpty()) throw new IllegalStateException("A document picker is already open");
-                boolean folder = name.equals("openDirectory");
-                boolean save = name.equals("exportFile");
-                Intent intent = new Intent(folder ? Intent.ACTION_OPEN_DOCUMENT_TREE :
-                        save ? Intent.ACTION_CREATE_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT);
-                if (!folder) {
-                    intent.addCategory(Intent.CATEGORY_OPENABLE);
-                    intent.setType(options.optString("mimeType", "*/*"));
-                    if (name.equals("openMultiple")) intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-                    if (save) intent.putExtra(Intent.EXTRA_TITLE, options.optString("defaultName", "document"));
-                }
+                Intent intent = picker(name, options);
                 // A result from a destroyed page cannot satisfy a later request.
                 if (++nextCode > 0x7fff) nextCode = 0x4400;
                 pickers.put(nextCode, call);

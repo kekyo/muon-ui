@@ -31,6 +31,40 @@ import java.util.concurrent.atomic.AtomicReference;
 @RunWith(AndroidJUnit4.class)
 public final class MuonFilesystemTest {
     @Test
+    public void reportsAvailableDocumentPickersWithoutOpeningThem() throws Exception {
+        try (ActivityScenario<MuonActivity> scenario = ActivityScenario.launch(MuonActivity.class)) {
+            AtomicReference<MuonActivity> current = new AtomicReference<>();
+            scenario.onActivity(current::set);
+            MuonActivity activity = current.get();
+            assertTrue(activity.awaitPageReadyForTest(30, TimeUnit.SECONDS));
+            boolean folder = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                    .resolveActivity(activity.getPackageManager()) != null;
+            boolean open = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("*/*").resolveActivity(activity.getPackageManager()) != null;
+            boolean save = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("*/*").resolveActivity(activity.getPackageManager()) != null;
+            scenario.onActivity(value -> value.getWebViewForTest().evaluateJavascript("""
+                (async () => {
+                  const support = await muon.documents.getCapabilities();
+                  muonAndroidTest.postMessage(JSON.stringify(support));
+                })().catch(e => muonAndroidTest.postMessage(String(e)));
+                """, null));
+            JSONObject capabilities = new JSONObject(activity.awaitTestMessage(15, TimeUnit.SECONDS));
+            for (String name : new String[]{"directory", "list", "open", "multiple", "importFile", "write", "exportFile"}) {
+                boolean supported = switch (name) {
+                    case "directory", "list" -> folder;
+                    case "write" -> open || folder;
+                    case "exportFile" -> save;
+                    default -> open;
+                };
+                JSONObject entry = capabilities.getJSONObject(name);
+                assertEquals(name, supported ? "supported" : "unsupported", entry.getString("state"));
+                assertEquals(name, supported, entry.isNull("reason"));
+            }
+        }
+    }
+
+    @Test
     public void sendsAnAndroidChooserAndReceivesSharedTextAndMultipleDocuments() throws Exception {
         Instrumentation runner = InstrumentationRegistry.getInstrumentation();
         try (ActivityScenario<MuonActivity> scenario = ActivityScenario.launch(MuonActivity.class)) {

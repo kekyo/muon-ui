@@ -6313,6 +6313,50 @@ describeMuonPluginBridge("muon plugin bridge - runtime APIs", () => {
     }
   });
 
+  it("delivers multiple files only when the receiving view confirms a drop", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "muon-drop-"));
+    const files = ["a.txt", "b.txt"].map((name) => join(directory, name));
+    try {
+      await writeFile(files[0]!, "alpha", "utf8");
+      await writeFile(files[1]!, "beta", "utf8");
+      await withMuon([], async (driver) => {
+        const dispatch = async (type: string) =>
+          await driver.send("Input.dispatchDragEvent", {
+            type,
+            x: 21,
+            y: 31,
+            data: { items: [], files, dragOperationsMask: 1 },
+          });
+        expect(
+          await driver.evaluate(`(async () => {
+          window.drops = [];
+          window.watcher = await muon.browser.watchFileDrops(async event => {
+            const result = [event.x,event.y];
+            for (const doc of event.documents) {
+              result.push(doc.name, new TextDecoder().decode(await doc.read()), doc.writable);
+              await doc.release();
+            }
+            window.drops.push(result);
+          });
+          return (await muon.browser.getFileDragCapabilities()).receive.state;
+        })()`),
+        ).toBe("supported");
+        await dispatch("dragEnter");
+        await dispatch("dragCancel");
+        expect(await driver.evaluate("window.drops")).toEqual([]);
+        await dispatch("dragEnter");
+        await dispatch("dragOver");
+        await dispatch("drop");
+        await expect
+          .poll(async () => await driver.evaluate("window.drops"))
+          .toEqual([[21, 31, "a.txt", "alpha", false, "b.txt", "beta", false]]);
+        await driver.evaluate("window.watcher.close()");
+      });
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("publishes page-bound document selection and denies unissued handles", async () => {
     await withMuon([], async (driver) => {
       expect(

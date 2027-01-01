@@ -86,7 +86,18 @@ declare global {
   /** OS file and directory selection scoped to the calling page. */
   interface MuonDocumentsApi {
     /** @returns Support for individual document operations. */
-    getCapabilities(): Promise<Record<"open" | "multiple" | "write" | "directory" | "list" | "importFile" | "exportFile", MuonFeatureSupport>>;
+    getCapabilities(): Promise<
+      Record<
+        | "open"
+        | "multiple"
+        | "write"
+        | "directory"
+        | "list"
+        | "importFile"
+        | "exportFile",
+        MuonFeatureSupport
+      >
+    >;
     /** @param options Picker preferences. @returns The selection or null on dismissal. */
     open(options?: MuonDocumentOptions): Promise<MuonDocument | null>;
     /** @param options Picker preferences. @returns Selected files or an empty array. */
@@ -94,9 +105,15 @@ declare global {
     /** @param options Picker preferences. @returns A directory or null. */
     openDirectory(options?: MuonDocumentOptions): Promise<MuonDocument | null>;
     /** @param destination App path. @param options Picker and copy options. @returns False on dismissal. */
-    importFile(destination: string, options?: MuonDocumentOptions & MuonFsCopyFileOptions): Promise<boolean>;
+    importFile(
+      destination: string,
+      options?: MuonDocumentOptions & MuonFsCopyFileOptions,
+    ): Promise<boolean>;
     /** @param source App path. @param options Picker and copy options. @returns False on dismissal. */
-    exportFile(source: string, options?: MuonDocumentOptions & Omit<MuonFsCopyFileOptions, "overwrite">): Promise<boolean>;
+    exportFile(
+      source: string,
+      options?: MuonDocumentOptions & Omit<MuonFsCopyFileOptions, "overwrite">,
+    ): Promise<boolean>;
   }
 
   /** A bound parameter or decoded SQLite column. */
@@ -1518,6 +1535,25 @@ declare global {
 
   /** Browser and native window operations for the current muon window. */
   interface MuonBrowserApi {
+    /** @returns File drag support independently for each direction. */
+    getFileDragCapabilities(): Promise<{
+      receive: MuonFeatureSupport;
+      send: MuonFeatureSupport;
+    }>;
+    /**
+     * Receive confirmed OS file drops as read-only document references.
+     * @param listener Receives document references and viewport coordinates in CSS pixels.
+     * @param options Explicit authorized filesystem functions for copying in validate mode.
+     * @returns A page-owned subscription. Closing it leaves previously received files available.
+     */
+    watchFileDrops(
+      listener: (event: {
+        readonly documents: readonly MuonDocument[];
+        readonly x: number;
+        readonly y: number;
+      }) => void,
+      options?: { fs?: Pick<MuonFsApi, "writeFile" | "copyFile" | "unlink"> },
+    ): Promise<AsyncDisposable & { close(): Promise<void> }>;
     /**
      * Reload the current page.
      *

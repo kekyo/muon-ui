@@ -21,6 +21,7 @@ const expectedFunctionPaths = [
   'muon.browser.zoomOut',
   'muon.browser.resetZoom',
   'muon.browser.close',
+  'muon.browser.getFileDragCapabilities',
   'muon.environments.getVariables',
   'muon.environments.getConfigValues',
   'muon.environments.getProcessId',
@@ -106,6 +107,7 @@ describe('muon Android API metadata', () => {
       'muon.browser.zoomOut',
       'muon.browser.resetZoom',
       'muon.browser.close',
+      'muon.browser.getFileDragCapabilities',
       'muon.environments.getProcessId',
     ]);
     expect(() =>
@@ -153,6 +155,7 @@ describe('muon Android API metadata', () => {
       'zoomOut',
       'resetZoom',
       'close',
+      'getFileDragCapabilities',
     ]);
     expect(Reflect.has(api.browser, 'hardReload')).toBe(false);
     expect(Reflect.has(api, 'launcher')).toBe(false);

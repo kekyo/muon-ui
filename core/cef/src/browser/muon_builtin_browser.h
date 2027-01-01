@@ -34,6 +34,8 @@ enum class MuonBuiltinBrowserFunctionKind {
   SetTitleBarVisibility,
   SetTitleBarIcon,
   GetWindowBounds,
+  GetFileDragCapabilities,
+  WatchFileDrops,
   SetWindowBounds,
   SetContextMenuItems,
   ClearContextMenuItems,

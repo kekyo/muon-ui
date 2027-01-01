@@ -8,6 +8,27 @@ import { createMuonCapabilityModuleResolver } from "../common/capability.ts";
 
 afterEach(() => vi.unstubAllGlobals());
 
+it("checks the page policy before subscribing to drops in validate mode", async () => {
+  const resolver = createMuonCapabilityModuleResolver("/app", {
+    backend: "cef",
+    imports: [{ sources: ["src/**"], allow: ["muon.browser.watchFileDrops"] }],
+  });
+  const id = resolver.resolveId("muon:browser", "/app/src/main.ts")!.id;
+  const check = vi.fn(async () => {
+    throw new Error("Not permitted");
+  });
+  vi.stubGlobal("__muon_plugin_call", check);
+  const api = await import(
+    "data:text/javascript," + encodeURIComponent(resolver.load(id)!)
+  );
+  await expect(api.watchFileDrops(() => {})).rejects.toThrow("Not permitted");
+  expect(check).toHaveBeenCalledWith(
+    expect.any(String),
+    "muon.browser.watchFileDrops",
+    [],
+  );
+});
+
 it("binds document grants to allowed virtual module methods", async () => {
   const resolver = createMuonCapabilityModuleResolver("/app", {
     backend: "cef",

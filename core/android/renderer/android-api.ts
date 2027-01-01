@@ -71,7 +71,10 @@ export interface MuonAndroidCapabilityIds {
 
 /** Android browser functions available in simple mode. */
 export type MuonAndroidBrowserApi = Readonly<
-  Record<(typeof browserFunctionNames)[number], () => Promise<void>>
+  Record<(typeof browserFunctionNames)[number], () => Promise<void>> & {
+    /** @returns Drag support for the active WebView host. */
+    getFileDragCapabilities: () => Promise<Record<'receive' | 'send', {state: string; reason: string | null}>>;
+  }
 >;
 
 /** Runtime information reported by the Android WebView backend. */
@@ -982,12 +985,12 @@ export const createMuonAndroidSimpleApi = (
   allowed?: ReadonlySet<string>
 ): MuonAndroidSimpleApi =>
   Object.freeze({
-    browser: createVoidNamespace(
-      client,
-      capabilityIds['muon.browser'],
-      'muon.browser',
-      browserFunctionNames
-    ),
+    browser: Object.freeze({
+      ...createVoidNamespace(client, capabilityIds['muon.browser'], 'muon.browser', browserFunctionNames),
+      getFileDragCapabilities: async () =>
+        await parseNativeJson<Awaited<ReturnType<MuonAndroidBrowserApi['getFileDragCapabilities']>>>(
+          client.call(capabilityIds['muon.browser'], 'muon.browser.getFileDragCapabilities', [])),
+    }),
     environments: Object.freeze({
       getVariables: () =>
         parseNativeJson<Record<string, string>>(

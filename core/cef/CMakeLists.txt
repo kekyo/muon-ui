@@ -1352,6 +1352,7 @@ else()
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../.."
     DEPENDS renderer/services.ts renderer/launcher.ts renderer/fs-setup.js service-renderer.vite.config.ts
       renderer/abort.js renderer/documents.ts ../common/renderer/documents.ts
+      renderer/file-drops.js
       ../../sdk/src/sqlite.ts ../common/renderer/sqlite.ts
       ../common/renderer/services.ts ../common/build-service-renderer.mts
       ../../sdk/src/service-connection.ts ../../sdk/src/service-interface.ts

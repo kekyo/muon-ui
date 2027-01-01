@@ -226,6 +226,14 @@ Lock contention yields `busy`, constraint violations yield `constraint` and SQL 
 
 A handle exposes `call(method, args, options?)`, `subscribe(event, listener)`, and `release()`. Each acquisition owns a distinct reference, also reclaimed when its page disappears. See the [service guide](services.md) for types, callback lifetime, events, and behavior after OFF.
 
+## File drops
+
+`muon.browser.getFileDragCapabilities()` reports `receive` and `send` independently. CEF on Linux and Windows can receive files. Use document selection on Android and `muon.documents.exportFile()` for outbound transfers on all three platforms.
+
+`await muon.browser.watchFileDrops(({ documents, x, y }) => …)` delivers read-only document references to the page where the drop was confirmed. Coordinates are viewport-relative CSS pixels. Canceled drags, file inputs and drops already handled by the page do not trigger the listener.
+
+`read()` accepts up to 64 MiB. `copyTo()` stages a temporary file beside the destination. In validate mode, pass `{ fs }` as the second argument to `watchFileDrops` with `writeFile`, `copyFile` and `unlink` from `muon:fs`. Call `close()` on the subscription to stop delivery and `release()` on each document to free the reference.
+
 ## muon.browser namespace
 
 `window.muon.browser` controls the current muon browser window and page display.

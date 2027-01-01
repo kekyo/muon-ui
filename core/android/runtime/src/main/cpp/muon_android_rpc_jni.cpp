@@ -165,6 +165,7 @@ static const std::vector<std::string> kPlatformFunctionPaths = {
     "muon.browser.zoomOut",
     "muon.browser.resetZoom",
     "muon.browser.close",
+    "muon.browser.getFileDragCapabilities",
     "muon.android.systemBars.configure",
     "muon.android.systemBars.getState",
     "muon.android.systemBars.getInsets",
@@ -1269,7 +1270,7 @@ static bool InitializeHost(MuonAndroidRpcHost* state,
           {"muon.browser.reload", "muon.browser.toggleFullscreen",
            "muon.browser.enterFullscreen", "muon.browser.exitFullscreen",
            "muon.browser.zoomIn", "muon.browser.zoomOut",
-           "muon.browser.resetZoom", "muon.browser.close"},
+           "muon.browser.resetZoom", "muon.browser.close", "muon.browser.getFileDragCapabilities"},
           &browser_policy, error_message)) {
     return false;
   }

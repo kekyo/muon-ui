@@ -5,11 +5,13 @@
  */
 
 #include "browser/muon_builtin_browser.h"
+#include "muon_service_renderer_generated.h"
 
 #include <array>
+#include <string>
 
 static constexpr char kMuonBuiltinBrowserPluginNamespace[] = "muon.browser";
-static constexpr char kMuonBuiltinBrowserSetupScript[] = R"JS(
+static const std::string kMuonBuiltinBrowserSetupScript = std::string(kMuonFileDropScript) + R"JS(
 const ownerCloseEventName = "muon-owner-browser-close";
 const dispatchOwnerBrowserClose = () => {
   if (
@@ -266,6 +268,18 @@ const normalizeTrayOptions = (options) => {
   };
 };
 const properties = {};
+if (isAllowed("getFileDragCapabilities")) {
+  properties.getFileDragCapabilities = {
+    enumerable: true,
+    value: async () => JSON.parse(await namespace.__getFileDragCapabilities()),
+  };
+}
+if (isAllowed("watchFileDrops")) {
+  properties.watchFileDrops = {
+    enumerable: true,
+    value: (listener, options) => watchMuonFileDrops(namespace.__watchFileDrops, listener, options),
+  };
+}
 if (isAllowed("getWindowBounds")) {
   properties.getWindowBounds = {
     enumerable: true,
@@ -481,7 +495,7 @@ static const std::array<MuonTypeMetadata, 1>
         {CreateMuonPrimitiveType(MUON_TYPE_STRING)},
     }};
 
-static const std::array<MuonBuiltinBrowserFunctionDefinition, 29>
+static const std::array<MuonBuiltinBrowserFunctionDefinition, 31>
     kMuonBuiltinBrowserFunctions = {{
         {"reload", MuonBuiltinBrowserFunctionKind::Reload},
         {"hardReload", MuonBuiltinBrowserFunctionKind::HardReload},
@@ -516,6 +530,9 @@ static const std::array<MuonBuiltinBrowserFunctionDefinition, 29>
          nullptr,
          0,
          CreateMuonPrimitiveType(MUON_TYPE_STRING)},
+        {"__getFileDragCapabilities", MuonBuiltinBrowserFunctionKind::GetFileDragCapabilities,
+         "getFileDragCapabilities", nullptr, 0, CreateMuonPrimitiveType(MUON_TYPE_STRING)},
+        {"__watchFileDrops", MuonBuiltinBrowserFunctionKind::WatchFileDrops, "watchFileDrops"},
         {"__setWindowBounds",
          MuonBuiltinBrowserFunctionKind::SetWindowBounds,
          "setWindowBounds",
@@ -585,5 +602,5 @@ GetMuonBuiltinBrowserFunctionDefinitions() {
 }
 
 const char* GetMuonBuiltinBrowserSetupScript() {
-  return kMuonBuiltinBrowserSetupScript;
+  return kMuonBuiltinBrowserSetupScript.c_str();
 }

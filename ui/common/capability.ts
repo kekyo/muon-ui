@@ -13,6 +13,7 @@ declare const __MUON_SERVER_RENDERER_SOURCE__: string;
 declare const __MUON_PERMISSION_RENDERER_SOURCE__: string;
 declare const __MUON_SERVICE_RENDERER_SOURCE__: string;
 declare const __MUON_FS_SETUP_SOURCE__: string;
+declare const __MUON_FILE_DROPS_SOURCE__: string;
 declare const __MUON_ABORT_SOURCE__: string;
 
 /**
@@ -240,6 +241,8 @@ const defaultMuonCapabilityFunctionPaths = [
   "muon.browser.setTitleBarVisibility",
   "muon.browser.setTitleBarIcon",
   "muon.browser.getWindowBounds",
+  "muon.browser.getFileDragCapabilities",
+  "muon.browser.watchFileDrops",
   "muon.browser.setWindowBounds",
   "muon.browser.setContextMenuItems",
   "muon.browser.clearContextMenuItems",
@@ -1343,8 +1346,8 @@ const createGenericFunctionExport = (
 ): string => `export const ${exportName} = async (...args) =>
   await __muonCall(${JSON.stringify(capabilityId)}, ${JSON.stringify(functionPath)}, args);`;
 
-const createEnvironmentsJsonExport = (
-  exportName: "getConfigValues" | "getRuntimeInfo",
+const createJsonQueryExport = (
+  exportName: string,
   capabilityId: string,
   functionPath: string,
 ): string =>
@@ -1481,6 +1484,22 @@ const createModuleSource = (rule: ResolvedRule): string => {
     if (rule.backend === "android") {
       return createGenericFunctionExport(exportName, rule.id, functionPath);
     }
+    if (
+      rule.backend === "cef" &&
+      functionPath === "muon.browser.watchFileDrops"
+    ) {
+      return (
+        __MUON_FILE_DROPS_SOURCE__ +
+        "\nexport const watchFileDrops = (listener, options) => watchMuonFileDrops(() => __muonCall(" +
+        JSON.stringify(rule.id) +
+        ", 'muon.browser.watchFileDrops', []), listener, options);"
+      );
+    }
+    if (
+      rule.backend === "cef" &&
+      functionPath === "muon.browser.getFileDragCapabilities"
+    )
+      return createJsonQueryExport(exportName, rule.id, functionPath);
     if (rule.namespace === "muon.notifications") {
       return `export const ${exportName} = __muonNotifications[${JSON.stringify(exportName)}];`;
     }
@@ -1491,7 +1510,7 @@ const createModuleSource = (rule: ResolvedRule): string => {
       rule.namespace === "muon.environments" &&
       (exportName === "getConfigValues" || exportName === "getRuntimeInfo")
     ) {
-      return createEnvironmentsJsonExport(exportName, rule.id, functionPath);
+      return createJsonQueryExport(exportName, rule.id, functionPath);
     }
     if (
       rule.namespace === "muon.environments" &&

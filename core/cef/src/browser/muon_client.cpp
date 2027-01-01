@@ -1045,6 +1045,10 @@ static const char* GetMuonBuiltinBrowserFunctionKindName(
       return "SetTitleBarIcon";
     case MuonBuiltinBrowserFunctionKind::GetWindowBounds:
       return "GetWindowBounds";
+    case MuonBuiltinBrowserFunctionKind::GetFileDragCapabilities:
+      return "GetFileDragCapabilities";
+    case MuonBuiltinBrowserFunctionKind::WatchFileDrops:
+      return "WatchFileDrops";
     case MuonBuiltinBrowserFunctionKind::SetWindowBounds:
       return "SetWindowBounds";
     case MuonBuiltinBrowserFunctionKind::SetContextMenuItems:
@@ -4218,6 +4222,22 @@ void MuonClient::DispatchBuiltinBrowserCall(
       SendPluginResult(call.context, call.frame, call.call_id, result);
       break;
     }
+    case MuonBuiltinBrowserFunctionKind::GetFileDragCapabilities:
+      result.value.type = CreateMuonPrimitiveType(MUON_TYPE_STRING);
+#if defined(__APPLE__)
+      result.value.string_value = R"({"receive":{"state":"unsupported","reason":"Unavailable on macOS"},"send":{"state":"unsupported","reason":"Unavailable on macOS"}})";
+#else
+      result.value.string_value = R"({"receive":{"state":"supported","reason":null},"send":{"state":"unsupported","reason":"Use document export"}})";
+#endif
+      SendPluginResult(call.context, call.frame, call.call_id, result);
+      break;
+    case MuonBuiltinBrowserFunctionKind::WatchFileDrops:
+#if defined(__APPLE__)
+      RejectPluginCall(call, "File drops are unavailable on macOS");
+#else
+      SendPluginResult(call.context, call.frame, call.call_id, result);
+#endif
+      break;
     case MuonBuiltinBrowserFunctionKind::GetWindowBounds: {
       CefRefPtr<CefWindow> window;
       if (!GetBrowserViewAndWindow(call.browser, nullptr, &window,

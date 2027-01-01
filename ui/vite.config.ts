@@ -52,6 +52,12 @@ export default defineConfig(async ({ mode }): Promise<UserConfig> => {
 
   return {
     define: {
+      __MUON_FILE_DROPS_SOURCE__: JSON.stringify(
+        await readFile(
+          new URL("../core/cef/renderer/file-drops.js", import.meta.url),
+          "utf8",
+        ),
+      ),
       __MUON_ABORT_SOURCE__: JSON.stringify(
         await readFile(
           new URL("../core/cef/renderer/abort.js", import.meta.url),

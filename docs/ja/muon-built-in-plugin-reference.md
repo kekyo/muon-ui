@@ -226,6 +226,14 @@ SQLは1項目につき1文です。`?` の順に `params` の値を渡してく�
 
 ハンドルは`call(method, args, options?)`、`subscribe(event, listener)`、`release()`を持ちます。取得ごとに独立した参照になり、ページ破棄時にも回収されます。引数の型、コールバックの寿命、イベント、OFF後の動作は[サービスのガイド](services.md)を参照してください。
 
+## ファイルのドロップ
+
+`muon.browser.getFileDragCapabilities()` は、受け取り（`receive`）と送り出し（`send`）の対応状況を個別に返します。Linux・WindowsのCEFではファイルを受け取れます。Androidでは文書選択を使います。どちらも送り出しには対応していないため、外部へ保存する場合は `muon.documents.exportFile()` を使います。
+
+CEFで `await muon.browser.watchFileDrops(({ documents, x, y }) => …)` を呼ぶと、ドロップを確定したページに読み取り専用の文書参照が届きます。座標の単位は表示領域の左上を原点とするCSSピクセルです。ドラッグを取り消した場合、ファイル入力欄で受け取った場合やページ側で処理済みの場合は通知しません。
+
+`read()` で一度に読めるのは64 MiBまでです。`copyTo()` は保存先と同じ場所に一時ファイルを作ります。validateモードでは第2引数に `{ fs }` を渡します。`fs` には `muon:fs` の `writeFile`、`copyFile`、`unlink` が必要です。購読の `close()` で通知を止め、各文書の `release()` で参照を解放します。
+
 ## muon.browser名前空間
 
 `window.muon.browser` は、現在のmuonブラウザウインドウとページ表示を操作します。

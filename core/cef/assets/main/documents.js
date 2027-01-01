@@ -84,6 +84,15 @@ window.addEventListener('DOMContentLoaded', () => {
     status.textContent = 'Saved original';
   });
   save.disabled = true;
+  if (window.muon.browser?.watchFileDrops) {
+    void run(async () => {
+      await window.muon.browser.watchFileDrops(({documents, x, y}) => run(async () => {
+        section.open = true;
+        await display(documents);
+        status.textContent += ' · Dropped at ' + x + ', ' + y;
+      }));
+    });
+  }
   button('Save copy', () => transfer(options => current().copyTo(path.value, options)));
   button('Import', () => transfer(options => api.importFile(path.value, options)));
   button('Export', () => transfer(options => api.exportFile(path.value, options)));

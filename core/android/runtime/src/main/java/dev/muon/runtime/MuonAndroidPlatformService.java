@@ -148,6 +148,10 @@ final class MuonAndroidPlatformService implements AutoCloseable {
                     setManagedZoom(1.0f);
                     completion.completeVoid();
                     return;
+                case "muon.browser.getFileDragCapabilities":
+                    String unsupported = "{\"state\":\"unsupported\",\"reason\":\"Use the Android document picker\"}";
+                    completion.completeString("{\"receive\":" + unsupported + ",\"send\":" + unsupported + "}");
+                    return;
                 case "muon.browser.close":
                     activity.finish();
                     completion.completeVoid();

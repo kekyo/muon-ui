@@ -164,6 +164,10 @@ declare module "muon:fs" {
 }
 
 declare module "muon:browser" {
+  /** Inspect inbound and outbound file drag support. */
+  export const getFileDragCapabilities: MuonBrowserApi["getFileDragCapabilities"];
+  /** Subscribe to confirmed file drops in this view. */
+  export const watchFileDrops: MuonBrowserApi["watchFileDrops"];
   /** Reload the current page. */
   export const reload: () => Promise<void>;
   /** Reload the current page while ignoring cached data. */

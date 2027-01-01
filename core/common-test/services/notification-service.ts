@@ -13,11 +13,18 @@ export default defineService({
     events: {},
   }),
   start: async (context) => {
-    await context.notifications.post({ id: "progress", title: "Starting", body: "" });
+    await context.notifications.post({
+      id: "progress",
+      title: "Starting",
+      body: "",
+    });
     await context.notifications.cancel("progress");
     await context.notifications.post({
-      id: "done", title: "Background result", body: "Complete", data: { job: 1 },
+      id: "done",
+      title: "Background result",
+      body: "Complete",
+      data: { job: 1 },
     });
-    return { methods: { ready: () => {} } };
+    return { methods: { ready: () => {} }, stop: () => {} };
   },
 });

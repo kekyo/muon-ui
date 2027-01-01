@@ -413,6 +413,9 @@ it.each(["simple", "validate"] as const)(
       expect(deliveries[2]?.title).toBe("Background result");
       await start(false);
       await evaluate(`
+        const notifier = await serviceApi.acquire('notice');
+        try { await notifier.call('ready', []); }
+        finally { await notifier.release(); }
         globalThis.interaction = new Promise(resolve => globalThis.acceptNotification = resolve);
         globalThis.notices = await notificationsApi.watchEvents(acceptNotification);
         return true;

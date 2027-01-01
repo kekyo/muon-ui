@@ -221,6 +221,16 @@ Under MIT.
 
 ## History
 
+- 0.45.0
+  - Added experimental support for macOS (CEF) and iOS (WKWebView). On a Mac with Xcode, run your Vite app with `npm run dev` for macOS or `npm run dev -- -- --muon-target=ios` for the iOS Simulator.
+  - Pages and services can now [share SQLite databases](./docs/en/services.md#sharing-sqlite-with-the-ui). Set [read-only or read-write access](./docs/en/muon-json-reference.md#sqlite-key) separately for the UI and each service in `muon.json`.
+  - On Linux, Windows, and Android, [`muon.documents`](./docs/en/muon-built-in-plugin-reference.md#muondocuments-namespace) lets apps open and edit files that users select. Apps can also check free space, track copy progress, and cancel file copies.
+  - Apps on these platforms can monitor window visibility and [handle files and custom URLs](./docs/en/muon-built-in-plugin-reference.md#muonactivation-namespace) opened from other apps. Linux and Windows apps can accept dropped files. Android apps can [send and receive text and files](./docs/en/muon-built-in-plugin-reference.md#muonshare-namespace) through the system share menu.
+  - QuickJS services on Linux, Windows, and Android can [finish large file copies and notify users](./docs/en/services.md#close-the-window-during-a-copy) after the window closes. Users can [approve HTTPS destinations](./docs/en/services.md#service-files-outgoing-requests-and-local-listeners) for individual services and revoke access later.
+- 0.44.0
+  - Linux and Windows apps can now [bundle CEF](./docs/en/muon-cli-advanced-topics.md#distribution-builds) to skip the CEF download on first launch. Pass `--include-cef` to `muon build` or `muon pack`, or set `build.includeCef` to `true` in the Vite plugin.
+  - The launcher can now prepare CEF updates in the background after the first window opens. Set [`launcher.cefUpdateMode`](./docs/en/cef-binary-update-details-advanced-topics.md#choosing-when-to-ask-the-user) to control which steps run automatically.
+  - Apps can use [`muon.launcher`](./docs/en/muon-built-in-plugin-reference.md#muonlauncher-namespace) to show download progress, cancel checks or downloads, and schedule updates. A prepared update can take effect on the next launch even when the user is offline.
 - 0.43.0
   - The Vite plugin can now launch apps on [Android devices and emulators](./docs/en/android.md#develop-on-a-device-or-emulator) with hot module replacement (HMR). You can run the same app on the desktop and multiple Android devices at once.
   - In the Vite terminal, enter `d` to [inspect the Android WebView](./docs/en/muon-devtools.md#android) or `f` to [transfer files](./docs/en/android.md#transfer-app-files) between your computer and a debug app's private storage. You can also open Android Files without Vite using `muon files --target android`.

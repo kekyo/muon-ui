@@ -2938,6 +2938,7 @@ static cardio::promise<void> CopyFileAsync(MuonFsIoContext& context,
     }
     std::rethrow_exception(failure);
   }
+  co_return;
 }
 
 static cardio::promise<void> AppendBytesAsync(
@@ -4836,13 +4837,7 @@ static const muon_plugin_function_metadata fs_functions[] = {
     },
 };
 
-static const auto fs_function_pointers = [] {
-  std::array<const muon_plugin_function_metadata*, std::size(fs_functions) + 1> pointers{};
-  for (size_t index = 0; index < std::size(fs_functions); ++index) {
-    pointers[index] = &fs_functions[index];
-  }
-  return pointers;
-}();
+static constexpr auto fs_function_pointers = MuonFileFunctionPointers(fs_functions);
 
 }  // namespace muon_internal
 

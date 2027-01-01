@@ -8,8 +8,19 @@
 
 #include "muon_plugin_api.h"
 
+#include <array>
 #include <string>
 #include <vector>
+
+namespace muon_internal {
+/** @param functions File or document namespace entries. @returns A null-terminated ABI table. */
+template <size_t Count>
+constexpr auto MuonFileFunctionPointers(const muon_plugin_function_metadata (&functions)[Count]) {
+  std::array<const muon_plugin_function_metadata*, Count + 1> pointers{};
+  for (size_t index = 0; index < Count; ++index) pointers[index] = &functions[index];
+  return pointers;
+}
+}  // namespace muon_internal
 
 /**
  * Initializes the built-in filesystem plugin runtime.

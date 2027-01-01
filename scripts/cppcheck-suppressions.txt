@@ -7,14 +7,14 @@
 missingReturn:core/android-test/service-driver/src/main/cpp/muon_service_fixture.cpp:73
 missingReturn:core/android/runtime/src/main/cpp/muon_android_file_watch.cpp:130
 missingReturn:core/android/runtime/src/main/cpp/muon_android_page_watches.cpp:137
-missingReturn:core/android/runtime/src/main/cpp/muon_android_rpc_jni.cpp:263
+missingReturn:core/android/runtime/src/main/cpp/muon_android_rpc_jni.cpp:293
 missingReturn:core/cef-test/native/muon_server_socket_test.cpp:348
 missingReturn:core/cef/src/notifications/muon_notification_portal.cpp:173
 missingReturn:core/cef/src/notifications/muon_notification_portal.cpp:292
 missingReturn:core/cef/src/notifications/muon_notification_service.cpp:331
 missingReturn:core/cef/src/notifications/muon_notification_store.cpp:43
 missingReturn:core/cef/src/notifications/muon_notification_windows_async.cpp:44
-missingReturn:core/cef/src/plugins/builtin/muon_builtin_fs.cpp:2555
+missingReturn:core/cef/src/plugins/builtin/muon_builtin_fs.cpp:2656
 missingReturn:core/cef/src/plugins/muon_traffic_cardio_operation.h:154
 missingReturn:core/common/src/server/muon_server_service.cpp:317
 missingReturn:core/common/src/server/muon_server_service.cpp:332
@@ -40,4 +40,4 @@ containerOutOfBounds:core/common-test/muon_service_plugin_pool_test.cpp:206
 // Both array members now refer to the live large buffer, replacing the old views.
 invalidContainer:core/common-test/muon_service_value_test.cpp:101
 // The two Directory definitions are on opposite sides of #ifdef _WIN32.
-ctuOneDefinitionRuleViolation:core/common/src/services/muon_service_files.cpp:192
+ctuOneDefinitionRuleViolation:core/common/src/services/muon_service_files.cpp:220

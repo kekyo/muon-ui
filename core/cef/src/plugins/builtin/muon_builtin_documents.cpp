@@ -313,17 +313,8 @@ static const muon_plugin_function_metadata activation_functions[] = {
     {"__copyTo", reinterpret_cast<muon_native_function>(&CopyDocument<false>), {MUON_RENDERER_SCOPED_ARGS(5), copy_args, &str}, "copyTo"},
     {"__release", reinterpret_cast<muon_native_function>(&ReleaseDocument), {MUON_RENDERER_SCOPED_ARGS(1), &str, &empty}, "release"},
 };
-static const auto activation_pointers = [] {
-  std::array<const muon_plugin_function_metadata*, std::size(activation_functions) + 1> result{};
-  for (size_t i = 0; i < std::size(activation_functions); ++i) result[i] = &activation_functions[i];
-  return result;
-}();
-
-static const auto pointers = [] {
-  std::array<const muon_plugin_function_metadata*, std::size(functions) + 1> result{};
-  for (size_t i = 0; i < std::size(functions); ++i) result[i] = &functions[i];
-  return result;
-}();
+static constexpr auto activation_pointers = MuonFileFunctionPointers(activation_functions);
+static constexpr auto pointers = MuonFileFunctionPointers(functions);
 }  // namespace muon_internal
 
 bool QueueMuonActivation(const MuonConfig& config, const std::vector<std::string>& args) {

@@ -6323,6 +6323,64 @@ describeMuonPluginBridge("muon plugin bridge - runtime APIs", () => {
     }
   });
 
+  it.runIf(isLocalLinuxE2e)(
+    "retains declared file and URL activations across a page reload until acknowledged",
+    async () => {
+      const directory = await mkdtemp(join(tmpdir(), "muon-activation-"));
+      const path = join(directory, "entry name.txt");
+      try {
+        await writeFile(path, "hello", "utf8");
+        await withMuon(
+          [],
+          async (driver) => {
+            const ids = await driver.evaluate(`(async () => {
+          const events = await muon.activation.getPendingEvents();
+          return events.map(e => e.eventId);
+        })()`);
+            expect(ids).toHaveLength(2);
+            await driver.navigate(
+              "data:text/html,<title>reloaded</title>",
+              cdpCommandTimeoutMs,
+            );
+            const result = await driver.evaluate(`(async () => {
+          const api = muon.activation;
+          const seen = new Set();
+          const sub = await api.watchEvents(e => seen.add(e.eventId));
+          const events = await api.getPendingEvents();
+          const file = events.find(e => e.type === "open-files").documents[0];
+          const data = new TextDecoder().decode(await file.read());
+          await file.release();
+          for (const event of events) {
+            await api.acknowledgeEvent(event.eventId);
+            await api.acknowledgeEvent(event.eventId);
+          }
+          await sub.close();
+          return [Array.from(seen), events.map(e=>e.eventId), data,
+            events.find(e=>e.type === "open-url").url, await api.getPendingEvents()];
+        })()`);
+            expect(result).toEqual([
+              ids,
+              ids,
+              "hello",
+              "muontest://example/a?b=1",
+              [],
+            ]);
+          },
+          {},
+          {},
+          [
+            path,
+            "unregistered://no",
+            "muontest://example/a?b=1",
+            path + ".bak",
+          ],
+        );
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
+    },
+  );
+
   it("observes application visibility independently of the active window", async () => {
     await withMuon([], async (driver) => {
       expect(

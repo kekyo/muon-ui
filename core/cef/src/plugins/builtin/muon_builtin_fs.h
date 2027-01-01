@@ -9,6 +9,7 @@
 #include "muon_plugin_api.h"
 
 #include <string>
+#include <vector>
 
 /**
  * Initializes the built-in filesystem plugin runtime.
@@ -42,6 +43,10 @@ const muon_plugin_metadata* GetMuonBuiltinFsPluginMetadata();
 
 /** @return The page-scoped native document picker and file operations. */
 const muon_plugin_metadata* GetMuonBuiltinDocumentsMetadata();
+
+struct MuonConfig;
+/** Validate a launcher request and enqueue its accepted files and URLs. */
+bool QueueMuonActivation(const MuonConfig& config, const std::vector<std::string>& args);
 
 namespace muon_internal {
 /** Shared file operation entry points for host-authorized paths. */

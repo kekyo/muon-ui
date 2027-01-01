@@ -94,6 +94,12 @@ export const notificationFunctionNames = [
 
 /** Fully-qualified built-in function paths implemented by the Android backend. */
 export const muonAndroidBuiltinFunctionPaths = [
+  'muon.activation.getPendingEvents',
+  'muon.activation.watchEvents',
+  'muon.activation.acknowledgeEvent',
+  'muon.activation.read',
+  'muon.activation.copyTo',
+  'muon.activation.release',
   'muon.app.getCapabilities',
   'muon.app.getState',
   'muon.app.watchState',

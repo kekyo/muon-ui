@@ -93,6 +93,29 @@ window.addEventListener('DOMContentLoaded', () => {
     status.textContent = 'Saved original';
   });
   save.disabled = true;
+  const activation = window.muon.activation;
+  if (activation?.watchEvents) {
+    const requests = new Map();
+    const receive = async event => {
+      if (requests.has(event.eventId)) {
+        for (const file of event.documents) await file.release();
+        return;
+      }
+      section.open = true;
+      requests.set(event.eventId, event);
+      const item = button('Handle ' + event.type + ' ' + event.eventId, async () => {
+        if (event.documents.length) await display(event.documents);
+        if (event.url) status.textContent = event.url;
+        if (event.unavailable) status.textContent += ' · File unavailable, select again';
+        await activation.acknowledgeEvent(event.eventId);
+        item.remove();
+      });
+    };
+    void run(async () => {
+      await activation.watchEvents(event => run(() => receive(event)));
+      for (const event of await activation.getPendingEvents()) await receive(event);
+    });
+  }
   if (window.muon.browser?.watchFileDrops) {
     void run(async () => {
       await window.muon.browser.watchFileDrops(({documents, x, y}) => run(async () => {

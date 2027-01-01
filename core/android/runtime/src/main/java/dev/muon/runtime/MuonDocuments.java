@@ -132,6 +132,44 @@ final class MuonDocuments {
         try {
             if (args.length() != 1) throw new IllegalArgumentException("Invalid document request");
             JSONObject options = args.getJSONObject(0);
+            if (name.equals("acknowledgeEvent")) {
+                MuonActivation.acknowledge(options.getString("id"));
+                completion.completeVoid();
+                return;
+            }
+            if (name.equals("getPendingEvents") || name.equals("watchEvents")) {
+                List<MuonActivation.Event> events = MuonActivation.snapshot();
+                Call call = new Call(id, name, options, completion);
+                calls.put(id, call);
+                submit(call, () -> {
+                    JSONArray result = new JSONArray();
+                    for (MuonActivation.Event event : events) {
+                        JSONObject record = new JSONObject().put("eventId", event.id)
+                                .put("type", event.type).put("url", event.url);
+                        JSONArray items = new JSONArray();
+                        for (Uri uri : event.uris) {
+                            call.check();
+                            try {
+                                Grant grant = inspect(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION, false);
+                                if (grant.directory || !event.accepts(grant.metadata.optString("mimeType")))
+                                    continue;
+                                try (InputStream input = resolver.openInputStream(uri)) {
+                                    if (input == null) throw new IOException("Unreadable document");
+                                }
+                                call.issued.add(grant);
+                                items.put(grant.metadata);
+                            } catch (Exception expired) {
+                                record.put("unavailable", true);
+                            }
+                        }
+                        if (!event.uris.isEmpty() && items.length() == 0 && !record.optBoolean("unavailable"))
+                            continue;
+                        result.put(record.put("documents", items));
+                    }
+                    return result.toString();
+                });
+                return;
+            }
             if (name.equals("getCapabilities")) {
                 completion.completeString("{\"open\":\"supported\",\"multiple\":\"supported\"," +
                         "\"write\":\"supported\",\"directory\":\"supported\",\"list\":\"supported\"," +

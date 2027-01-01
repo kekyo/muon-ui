@@ -3194,6 +3194,7 @@ export const startMuon = async (
   networkLocalAccess: NetworkLocalAccessConfig | undefined = undefined,
   pluginCapabilities: readonly PluginCapabilityConfigEntry[] = [],
   windowsRemoteKillTreeOnRelease = true,
+  activation?: readonly string[],
 ): Promise<RunningMuon> => {
   if (getWindowsRemoteContext() !== undefined) {
     return await startWindowsRemoteMuon(
@@ -3285,6 +3286,16 @@ export const startMuon = async (
     networkLocalAccess,
     pluginCapabilities,
   );
+  if (activation) {
+    const config = JSON.parse(await readFile(configPath, "utf8"));
+    config.activation = {
+      urlSchemes: ["muontest"],
+      fileTypes: [
+        { name: "Text", extensions: ["txt"], mimeTypes: ["text/plain"] },
+      ],
+    };
+    await writeFile(configPath, JSON.stringify(config));
+  }
   const args = shouldForceX11Ozone
     ? [
         "-c",
@@ -3294,6 +3305,7 @@ export const startMuon = async (
         "--disable-vulkan",
       ]
     : ["-c", configPath];
+  if (activation) args.push("--muon-open", "--", ...activation);
   const { command, commandArgs } = await createMuonProcessCommand(
     executable,
     args,
@@ -3379,6 +3391,7 @@ export const startDebugMuon = async (
   networkLocalAccess: NetworkLocalAccessConfig | undefined = undefined,
   pluginCapabilities: readonly PluginCapabilityConfigEntry[] = [],
   windowsRemoteKillTreeOnRelease = true,
+  activation?: readonly string[],
 ): Promise<RunningMuon> =>
   await startMuon(
     DEBUG_MUON_DIRECTORY,
@@ -3414,6 +3427,7 @@ export const startDebugMuon = async (
     networkLocalAccess,
     pluginCapabilities,
     windowsRemoteKillTreeOnRelease,
+    activation,
   );
 
 export const startDebugMuonLauncher = async (
@@ -4201,6 +4215,7 @@ export const startDebugMuonWithPluginConfig = async (
   waitForDebugPort = true,
   useValgrind = shouldUseValgrind,
   applicationConfig: Readonly<Record<string, string>> = {},
+  activation?: readonly string[],
 ): Promise<RunningMuon> =>
   await startDebugMuon(
     pluginNames,
@@ -4228,6 +4243,10 @@ export const startDebugMuonWithPluginConfig = async (
     waitForDebugPort,
     useValgrind,
     applicationConfig,
+    undefined,
+    [],
+    true,
+    activation,
   );
 
 /**
@@ -4244,6 +4263,7 @@ export const withMuon = async (
   run: (driver: CdpDriver, running: RunningMuon) => Promise<void>,
   pluginConfigByName: Readonly<Record<string, Record<string, string>>> = {},
   applicationConfig: Readonly<Record<string, string>> = {},
+  activation?: readonly string[],
 ): Promise<void> => {
   const running = await startDebugMuonWithPluginConfig(
     pluginNames,
@@ -4251,6 +4271,7 @@ export const withMuon = async (
     true,
     shouldUseValgrind,
     applicationConfig,
+    activation,
   );
   let driver: CdpDriver | undefined = undefined;
   try {

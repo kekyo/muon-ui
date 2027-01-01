@@ -223,6 +223,12 @@ const defaultMuonCapabilityFunctionPaths = [
   "muon.services.setAutostart",
   "muon.services.watchState",
   "muon.server.createServer",
+  "muon.activation.getPendingEvents",
+  "muon.activation.watchEvents",
+  "muon.activation.acknowledgeEvent",
+  "muon.activation.read",
+  "muon.activation.copyTo",
+  "muon.activation.release",
   "muon.app.getCapabilities",
   "muon.app.getState",
   "muon.app.watchState",
@@ -1400,7 +1406,7 @@ const createModuleSource = (rule: ResolvedRule): string => {
   );
   const exportedFunctions = authorized.filter(
     ([, path]) =>
-      !/^muon\.documents\.(read|write|list|release|copyTo|copyFrom)$/u.test(
+      !/^muon\.(documents|activation)\.(read|write|list|release|copyTo|copyFrom)$/u.test(
         path,
       ) &&
       path !== "muon.services.release" &&
@@ -1427,7 +1433,7 @@ const createModuleSource = (rule: ResolvedRule): string => {
       ),
     ].join("\n");
   }
-  if (rule.backend === "cef" && rule.namespace === "muon.documents") {
+  if (rule.backend === "cef" && ["muon.documents","muon.activation"].includes(rule.namespace)) {
     return [
       __MUON_ABORT_SOURCE__,
       __MUON_SERVICE_RENDERER_SOURCE__,
@@ -1440,7 +1446,7 @@ const createModuleSource = (rule: ResolvedRule): string => {
       "};",
       "MuonServiceRenderer.installMuonCefDocumentsApi(docs, name => " +
         JSON.stringify(authorized.map(([name]) => name)) +
-        ".includes(name), runAbortable);",
+        ".includes(name), runAbortable, " + (rule.namespace === "muon.activation") + ");",
       ...exportedFunctions.map(
         ([name]) => `export const ${name} = docs.${name};`,
       ),

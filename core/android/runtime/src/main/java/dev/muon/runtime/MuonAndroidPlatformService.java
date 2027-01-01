@@ -43,6 +43,7 @@ final class MuonAndroidPlatformService implements AutoCloseable {
 
     private Activity activity;
     final MuonDocuments documents;
+    private final MuonActivation activation;
     private WebView webView;
     private final MuonAndroidSystemBarsService systemBarsService;
     private final MuonAndroidSettingsService settingsService;
@@ -63,6 +64,7 @@ final class MuonAndroidPlatformService implements AutoCloseable {
             @NonNull MuonAppConfig config, @NonNull MuonAndroidPermissions permissions,
             @NonNull MuonDocuments documents) {
         this.documents = documents;
+        activation = new MuonActivation(config);
         this.permissions = permissions;
         this.activity = activity;
         this.webView = webView;
@@ -86,6 +88,10 @@ final class MuonAndroidPlatformService implements AutoCloseable {
             @NonNull Completion completion) {
         if (activity == null || webView == null) {
             completion.fail("Android platform service was released");
+            return;
+        }
+        if (functionPath.startsWith("muon.activation.")) {
+            documents.invoke(callId, functionPath.substring("muon.activation.".length()), arguments, completion);
             return;
         }
         if (functionPath.startsWith("muon.documents.")) {
@@ -263,7 +269,14 @@ final class MuonAndroidPlatformService implements AutoCloseable {
         if (value && servicesConfigured) serviceClient.activate();
     }
 
-    void onNotificationIntent(Intent intent) { notificationService.onNotificationIntent(intent); }
+    void onNotificationIntent(Intent intent) {
+        if (activation.accept(intent)) {
+            for (MuonAndroidPlatformService window : windows)
+                if (window.webView != null) window.webView.evaluateJavascript(
+                        "dispatchEvent(new Event('muon-activation-change'))", null);
+        }
+        notificationService.onNotificationIntent(intent);
+    }
     int getActiveNotificationWatchCount() { return notificationService.getActiveWatchCount(); }
 
     MuonAndroidSystemBarsService getSystemBarsService() { return systemBarsService; }

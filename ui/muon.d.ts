@@ -19,6 +19,8 @@ declare global {
   interface MuonApi {
     /** Application lifecycle observations across all windows. */
     readonly app?: MuonAppApi;
+    /** Operating system launches available to this page. */
+    readonly activation?: MuonActivationApi;
     /** Browser and native window operations for the current muon window. */
     readonly browser: MuonBrowserApi;
     /** Launcher update controls exposed by muon. */
@@ -1531,6 +1533,33 @@ declare global {
   /** Event emitted by a muon browser system tray item. */
   type MuonBrowserTrayEvent =
     MuonBrowserTrayActivationEvent | MuonBrowserTrayMenuEvent;
+
+  /** Data supplied by an external application. Never navigate to a URL implicitly. */
+  interface MuonActivationEvent {
+    /** Stable across reloads until acknowledgment in this process. */
+    readonly eventId: string;
+    /** User operation that launched or reactivated this application. */
+    readonly type: "open-files" | "open-url";
+    /** Untrusted custom URL when opening a link. */
+    readonly url?: string;
+    /** Read-only grants scoped to the receiving page. */
+    readonly documents: readonly MuonDocument[];
+    /** At least one document is unavailable and may require selection. */
+    readonly unavailable?: boolean;
+  }
+
+  /** Launch requests independent of local notification interactions. */
+  interface MuonActivationApi {
+    /** @returns All unacknowledged requests. */
+    getPendingEvents(): Promise<readonly MuonActivationEvent[]>;
+    /** @param eventId Request that the application has handled. */
+    acknowledgeEvent(eventId: string): Promise<void>;
+    /**
+     * @param listener Receives pending and subsequently arriving events.
+     * @returns A subscription that stops on close or navigation.
+     */
+    watchEvents(listener:(event:MuonActivationEvent)=>void):Promise<AsyncDisposable & {close():Promise<void>}>;
+  }
 
   /** Aggregated observable window state. Null means unknown. */
   interface MuonAppState {

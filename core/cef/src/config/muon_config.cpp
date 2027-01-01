@@ -2942,6 +2942,42 @@ static bool ReadLauncherConfig(yyjson_val* root,
   return true;
 }
 
+static bool ReadActivationConfig(yyjson_val* root, MuonConfig* config,
+                                 std::string* error_message) {
+  const auto value = yyjson_obj_get(root, "activation");
+  if (!value) return true;
+  const auto types = yyjson_obj_get(value, "fileTypes");
+  if (!yyjson_is_obj(value) || (types && !yyjson_is_arr(types)) ||
+      !ReadStringArray(value, "urlSchemes", "activation.urlSchemes",
+                       &config->activation_schemes, error_message)) {
+    *error_message = "Invalid activation configuration";
+    return false;
+  }
+  for (size_t i = 0; i < yyjson_arr_size(types); ++i) {
+    std::vector<std::string> extensions;
+    if (!ReadRequiredStringArray(yyjson_arr_get(types, i), "extensions",
+          "activation.fileTypes.extensions", &extensions, error_message)) return false;
+    for (const auto& extension : extensions) {
+      if (extension.empty() || extension.find_first_not_of(
+          "abcdefghijklmnopqrstuvwxyz0123456789-_") != std::string::npos) {
+        *error_message = "Invalid activation file extension";
+        return false;
+      }
+      config->activation_extensions.push_back(extension);
+    }
+  }
+  for (const auto& scheme : config->activation_schemes) {
+    if (scheme.size() < 2 || scheme[0] < 'a' || scheme[0] > 'z' ||
+        scheme.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789+-.") != std::string::npos ||
+        std::string(" http https file javascript data blob content asset about intent mailto tel ws wss ")
+            .find(" " + scheme + " ") != std::string::npos) {
+      *error_message = "Invalid activation scheme";
+      return false;
+    }
+  }
+  return true;
+}
+
 static bool ReadNotificationsConfig(yyjson_val* root,
                                     MuonConfig* config,
                                     std::string* error_message) {
@@ -3081,6 +3117,7 @@ static bool ReadMuonConfigRoot(yyjson_val* root,
   return ReadLauncherConfig(root, config, error_message) &&
          ReadSqliteConfig(root, config, error_message) &&
          ReadServiceHostConfig(root, config, error_message) &&
+         ReadActivationConfig(root, config, error_message) &&
          ReadNotificationsConfig(root, config, error_message) &&
          ReadApplicationConfig(root, config, error_message) &&
          ReadAssetConfig(root, config, error_message) &&

@@ -12,6 +12,12 @@
 #include "muon_service_policy.h"
 #include "muon_service_renderer_generated.h"
 
+#include "config/muon_config.h"
+#include <algorithm>
+#include <mutex>
+#if defined(__linux__)
+#include <glib.h>
+#endif
 #include <array>
 #include <cstring>
 #include <filesystem>
@@ -40,7 +46,7 @@ using DocumentPage = std::map<std::string, Document>;
 static std::map<std::string, std::shared_ptr<DocumentPage>> document_pages;
 static uint64_t next_document = 0;
 
-static Document InspectDocument(const std::filesystem::path& path, bool output) {
+static Document InspectDocument(const std::filesystem::path& path, bool output, bool read_only = false) {
   namespace fs = std::filesystem;
   Document item;
   const auto status = fs::symlink_status(path);
@@ -59,6 +65,7 @@ static Document InspectDocument(const std::filesystem::path& path, bool output) 
   item.readable = item.readable && access(path.c_str(), R_OK) == 0;
   item.writable = item.writable && (output || access(path.c_str(), W_OK) == 0);
 #endif
+  if (read_only) item.writable = false;
   auto& json = item.metadata;
   json = ",\"name\":";
   AppendJsonString(&json, PathToUtf8String(path.filename()));
@@ -182,6 +189,80 @@ static void ReleaseDocuments(const char* owner) {
   if (owner) document_pages.erase(owner);
 }
 
+struct Activation {
+  std::string id;
+  std::string url;
+  std::vector<std::string> paths;
+};
+
+static std::mutex activation_mutex;
+static uint64_t next_activation = 0;
+static std::vector<Activation> activations;
+
+static void Acknowledge(muon_completion_func completion, const char* id) {
+  {
+    std::lock_guard lock(activation_mutex);
+    std::erase_if(activations, [id](const auto& item) { return item.id == id; });
+  }
+  CompleteMuonVoid(completion);
+}
+
+static cardio::promise<void> ReadActivations(muon_completion_func completion,
+                                             std::weak_ptr<DocumentPage> owner) {
+  try {
+    std::vector<Activation> events;
+    {
+      std::lock_guard lock(activation_mutex);
+      events = activations;
+    }
+    std::map<std::string, std::vector<Document>> files;
+    const auto inspect = [&] {
+      for (const auto& event : events) {
+        for (const auto& path : event.paths) {
+          try {
+            auto item = InspectDocument(CreateLocalFilesystemIoPath(
+                path, LocalFilesystemIoUsage::Tree), false, true);
+            if (item.directory || !item.readable) continue;
+            files[event.id].push_back(std::move(item));
+          } catch (const std::exception&) {
+            // An expired item does not prevent delivery of other operations.
+          }
+        }
+      }
+    };
+    co_await RunMuonServiceFileWork(inspect);
+    const auto page = owner.lock();
+    if (!page) throw std::runtime_error("Page released");
+    std::string json = "[";
+    for (const auto& event : events) {
+      if (json.size() > 1) json += ",";
+      json += "{\"eventId\":\"" + event.id + "\",\"type\":";
+      if (!event.url.empty()) {
+        json += "\"open-url\",\"url\":";
+        AppendJsonString(&json, event.url);
+      } else json += "\"open-files\"";
+      if (files[event.id].size() != event.paths.size()) json += ",\"unavailable\":true";
+      json += ",\"documents\":[";
+      for (auto& item : files[event.id]) {
+        if (json.back() != '[') json += ",";
+        const auto id = std::to_string(++next_document);
+        json += "{\"id\":\"" + id + "\"" + item.metadata;
+        page->emplace(id, std::move(item));
+      }
+      json += "]}";
+    }
+    CompleteMuonString(completion, json + "]");
+  } catch (const std::exception&) {
+    CompleteMuonError(completion, "Activation is unavailable");
+  }
+}
+
+static void Pending(muon_completion_func completion, const char* owner) {
+  auto& page = document_pages[owner];
+  if (!page) page = std::make_shared<DocumentPage>();
+  cardio::fire_and_forget(ReadActivations(completion, page));
+}
+
 static const muon_type_descriptor str{MUON_TYPE_STRING, nullptr};
 static const muon_type_descriptor bytes{MUON_TYPE_BUFFER_VIEW, nullptr};
 static const muon_type_descriptor empty{MUON_TYPE_VOID, nullptr};
@@ -210,6 +291,20 @@ static const muon_plugin_function_metadata functions[] = {
     {"__list", reinterpret_cast<muon_native_function>(&ListChildren), {MUON_RENDERER_SCOPED_ARGS(1), &str, &str}, "list"},
 };
 
+static const muon_plugin_function_metadata activation_functions[] = {
+    {"__getPendingEvents", reinterpret_cast<muon_native_function>(&Pending), {MUON_RENDERER_SCOPED_ARGS(0), nullptr, &str}, "getPendingEvents"},
+    {"__watchEvents", reinterpret_cast<muon_native_function>(&Pending), {MUON_RENDERER_SCOPED_ARGS(0), nullptr, &str}, "watchEvents"},
+    {"__acknowledgeEvent", reinterpret_cast<muon_native_function>(&Acknowledge), {1, &str, &empty}, "acknowledgeEvent"},
+    {"__read", reinterpret_cast<muon_native_function>(&ReadDocument), {MUON_RENDERER_SCOPED_ARGS(2), pair_args, &bytes}, "read"},
+    {"__copyTo", reinterpret_cast<muon_native_function>(&CopyDocument<false>), {MUON_RENDERER_SCOPED_ARGS(5), copy_args, &str}, "copyTo"},
+    {"__release", reinterpret_cast<muon_native_function>(&ReleaseDocument), {MUON_RENDERER_SCOPED_ARGS(1), &str, &empty}, "release"},
+};
+static const auto activation_pointers = [] {
+  std::array<const muon_plugin_function_metadata*, std::size(activation_functions) + 1> result{};
+  for (size_t i = 0; i < std::size(activation_functions); ++i) result[i] = &activation_functions[i];
+  return result;
+}();
+
 static const auto pointers = [] {
   std::array<const muon_plugin_function_metadata*, std::size(functions) + 1> result{};
   for (size_t i = 0; i < std::size(functions); ++i) result[i] = &functions[i];
@@ -217,10 +312,66 @@ static const auto pointers = [] {
 }();
 }  // namespace muon_internal
 
+bool QueueMuonActivation(const MuonConfig& config, const std::vector<std::string>& args) {
+  using namespace muon_internal;
+  const auto lower = [](std::string value) {
+    for (char& c : value) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    return value;
+  };
+  std::vector<Activation> accepted;
+  Activation files;
+  for (auto arg : args) {
+    if (arg.empty() || arg.size() > 8192 || arg.find_first_of("\r\n") != std::string::npos)
+      continue;
+    const auto colon = arg.find(':');
+    if (colon != std::string::npos && colon > 1) {
+      const auto scheme = lower(arg.substr(0, colon));
+      if (std::find(config.activation_schemes.begin(), config.activation_schemes.end(), scheme)
+            != config.activation_schemes.end() && arg.find_first_of(" \t") == std::string::npos) {
+        accepted.push_back(Activation{"", arg, {}});
+        if (accepted.size() >= 64) break;
+        continue;
+      }
+#if defined(__linux__)
+      if (!arg.starts_with("file:///")) continue;
+      char* path = g_filename_from_uri(arg.c_str(), nullptr, nullptr);
+      if (!path) continue;
+      arg = path;
+      g_free(path);
+#else
+      continue;
+#endif
+    }
+    const auto dot = arg.rfind('.');
+    if (dot == std::string::npos || files.paths.size() >= 32) continue;
+#if defined(_WIN32)
+    if (arg.size() < 4 || arg[1] != ':' || (arg[2] != '\\' && arg[2] != '/') ||
+        arg.find(':', 2) != std::string::npos) continue;
+#else
+    if (arg.front() != '/') continue;
+#endif
+    const auto extension = lower(arg.substr(dot + 1));
+    if (std::find(config.activation_extensions.begin(), config.activation_extensions.end(),
+                  extension) != config.activation_extensions.end()) files.paths.push_back(arg);
+  }
+  if (!files.paths.empty()) accepted.push_back(std::move(files));
+  std::lock_guard lock(activation_mutex);
+  bool changed = false;
+  for (auto& event : accepted) {
+    if (activations.size() == 64) break;
+    event.id = std::to_string(++next_activation);
+    activations.push_back(std::move(event));
+    changed = true;
+  }
+  return changed;
+}
+
 const muon_plugin_metadata* GetMuonBuiltinDocumentsMetadata() {
   static const muon_plugin_namespace space{"muon.documents", kMuonDocumentsSetupScript,
       muon_internal::pointers.data()};
-  static const muon_plugin_namespace* const namespaces[] = {&space, nullptr};
+  static const muon_plugin_namespace activation{"muon.activation", kMuonActivationSetupScript,
+      muon_internal::activation_pointers.data()};
+  static const muon_plugin_namespace* const namespaces[] = {&space, &activation, nullptr};
   static const muon_plugin_metadata metadata{namespaces, nullptr, &muon_internal::ReleaseDocuments};
   return &metadata;
 }

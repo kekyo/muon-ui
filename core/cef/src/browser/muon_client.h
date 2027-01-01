@@ -102,6 +102,8 @@ class MuonClient final : public CefClient,
    * @param startup_id OS context for foreground activation, or empty when absent.
    */
   void ActivateNotificationWindow(std::string startup_id);
+  /** Notify all interested pages without injecting file names or URLs. */
+  void SignalActivation();
 
   /**
    * Returns this object as the browser lifetime handler.

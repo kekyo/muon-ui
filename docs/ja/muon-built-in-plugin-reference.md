@@ -226,6 +226,25 @@ SQLは1項目につき1文です。`?` の順に `params` の値を渡してく�
 
 ハンドルは`call(method, args, options?)`、`subscribe(event, listener)`、`release()`を持ちます。取得ごとに独立した参照になり、ページ破棄時にも回収されます。引数の型、コールバックの寿命、イベント、OFF後の動作は[サービスのガイド](services.md)を参照してください。
 
+## muon.activation名前空間
+
+ファイルやURLを開く操作を受け取るには、`muon.json` に対象を宣言します。
+
+```json
+{
+  "activation": {
+    "fileTypes": [{ "name": "Text", "extensions": ["txt"], "mimeTypes": ["text/plain"] }],
+    "urlSchemes": ["myeditor"]
+  }
+}
+```
+
+LinuxではデスクトップエントリーにMIME型を登録します。Windowsでは配布先で `Register-Muon.ps1` を実行し、現在の利用者に対して関連付けを登録します。解除時には同じ場所で `-Remove` を付けて実行します。Androidではビルド時にIntentフィルターを生成します。受信時にデスクトップでは拡張子、AndroidではプロバイダーのMIME型を確認します。
+
+`await muon.activation.watchEvents(listener)` で購読し、`getPendingEvents()` で未処理分を取得します。両方から届いた操作は `eventId` で識別します。`type` が `open-files` の場合は `documents` にページ専用の読み取り専用参照が入ります。`unavailable` が真なら、読めなかった文書を再選択できます。`open-url` の `url` は外部から来た文字列です。遷移や通信の前にアプリで内容を確認してください。
+
+処理するウィンドウを選び、処理後に `acknowledgeEvent(eventId)` を呼びます。同じIDで複数回呼べます。購読の `close()` や再読み込みでは未処理分を消しません。最大64件をプロセス内に保ちます。参照はページごとに発行し、不要になったら `release()` で解放します。権限を個別に指定する場合は `muon.activation` の `read`、`copyTo`、`release` も指定します。
+
 ## muon.app名前空間
 
 `getState()` でアプリ全体の状態を取得します。`windowCount` は全ウィンドウの数、`visibleWindowCount` は表示しているウィンドウの数です。`foreground` は少なくとも1枚が表示中か、`active` はいずれかがアクティブかを表します。取得できない値は `null` です。

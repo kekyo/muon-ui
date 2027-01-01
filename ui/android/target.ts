@@ -19,6 +19,7 @@ import {
 import { hasAndroidSdk, prepareAndroid } from "./toolchain.js";
 import { validateMuonAndroidConfig } from "../../core/android/renderer/android-config.js";
 import { resolveMuonAndroidInitialSystemBars } from "../../core/android/system-bars-config.js";
+import { resolveActivation } from "../common/activation.js";
 import { resolveMuonNotificationConfig } from "../common/notification-config.js";
 import {
   resolveAndroidNotificationConfig,
@@ -619,6 +620,9 @@ export const buildMuonAndroidTarget = async (input: {
     features,
     libraries,
     systemBars,
+    ...(config.activation === undefined
+      ? {}
+      : { activation: resolveActivation(config.activation) }),
     notifications,
     androidNotifications,
     notificationIcons,

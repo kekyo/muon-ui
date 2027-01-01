@@ -226,6 +226,25 @@ Lock contention yields `busy`, constraint violations yield `constraint` and SQL 
 
 A handle exposes `call(method, args, options?)`, `subscribe(event, listener)`, and `release()`. Each acquisition owns a distinct reference, also reclaimed when its page disappears. See the [service guide](services.md) for types, callback lifetime, events, and behavior after OFF.
 
+## muon.activation namespace
+
+Declare supported launches in `muon.json`.
+
+```json
+{
+  "activation": {
+    "fileTypes": [{ "name": "Text", "extensions": ["txt"], "mimeTypes": ["text/plain"] }],
+    "urlSchemes": ["myeditor"]
+  }
+}
+```
+
+Linux advertises MIME types in the desktop entry. Run `Register-Muon.ps1` from a deployed Windows build to register handlers for the current user. Run it again with `-Remove` to remove owned registrations. Android generates intent filters at build time. Desktop checks extensions and Android checks provider MIME types.
+
+Subscribe with `await muon.activation.watchEvents(listener)` and read `getPendingEvents()`. Deduplicate deliveries by `eventId`. An `open-files` event contains read-only, page-scoped `documents`. Ask for a new selection if `unavailable` is true. Treat the `url` of an `open-url` event as untrusted input and validate it before navigation or network access.
+
+Choose a receiving window and call `acknowledgeEvent(eventId)` after handling the request. Repeated acknowledgments are harmless. Closing a subscription with `close()` or reloading the page preserves pending events. The process holds up to 64 entries. Release each page's references with `release()`. Include `read`, `copyTo` and `release` under `muon.activation` when granting individual document operations.
+
 ## muon.app namespace
 
 `getState()` returns the total and visible window counts (`windowCount` and `visibleWindowCount`), whether at least one window is visible (`foreground`), and whether any window is active (`active`). Unknown fields are `null`.

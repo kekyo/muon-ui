@@ -13,6 +13,12 @@ import {
 import type { MuonWebViewRpcClient } from '../android/renderer/webview-rpc.js';
 
 const expectedFunctionPaths = [
+  'muon.activation.getPendingEvents',
+  'muon.activation.watchEvents',
+  'muon.activation.acknowledgeEvent',
+  'muon.activation.read',
+  'muon.activation.copyTo',
+  'muon.activation.release',
   'muon.app.getCapabilities',
   'muon.app.getState',
   'muon.app.watchState',
@@ -140,6 +146,7 @@ describe('muon Android API metadata', () => {
     });
 
     expect(Object.keys(api)).toEqual([
+      'activation',
       'app',
       'browser',
       'environments',

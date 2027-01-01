@@ -4,6 +4,7 @@
 // https://github.com/kekyo/muon-ui
 
 import { createMuonPageSqlite } from '../../common/renderer/sqlite.js';
+import { createActivation } from '../../common/renderer/activation.ts';
 import { createMuonAppApi } from '../../common/renderer/app-state.ts';
 import { createMuonDocumentsApi } from '../../common/renderer/documents.ts';
 import {
@@ -49,6 +50,8 @@ export interface MuonAndroidCapabilityIds {
   readonly 'muon.services': string;
   /** Capability for connections owned by this document. */
   readonly 'muon.sqlite': string;
+  /** External launch delivery capability. */
+  readonly 'muon.activation'?: string;
   /** Capability for application lifecycle queries. */
   readonly 'muon.app'?: string;
   /** Capability for browser operations. */
@@ -423,6 +426,8 @@ export interface MuonAndroidSimpleApi {
     /** Android notification channel operations. */
     readonly notifications: MuonAndroidNotificationsApi;
   };
+  /** External launches queued before and after page initialization. */
+  readonly activation: ReturnType<typeof createActivation>;
   /** Application lifecycle state. */
   readonly app: ReturnType<typeof createMuonAppApi>;
   /** Operations for the owning Activity and WebView. */
@@ -990,6 +995,18 @@ export const createMuonAndroidSimpleApi = (
   allowed?: ReadonlySet<string>
 ): MuonAndroidSimpleApi =>
   Object.freeze({
+    activation: createActivation(
+      async (name,id) => await client.call(capabilityIds['muon.activation'] ?? 'activation-capability',
+        'muon.activation.'+name, [id === undefined ? {} : {id}]),
+      async (name,request,_bytes,options) => {
+        const response = await client.call(capabilityIds['muon.activation'] ?? 'activation-capability',
+          'muon.activation.'+name, [{...request,progress:!!options?.onProgress}],{
+            ...(options?.signal ? {signal:options.signal} : {}),
+            ...(options?.onProgress ? {onProgress:options.onProgress} : {})
+          });
+        return name==='read' ? Uint8Array.from(atob(String(response)), c=>c.charCodeAt(0)) : response;
+      },name=>!allowed || allowed.has('muon.activation.'+name)
+    ),
     app: createMuonAppApi(async name =>
       await client.call(capabilityIds['muon.app'] ?? 'app-capability', 'muon.app.' + name, [])),
     browser: Object.freeze({

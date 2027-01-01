@@ -1435,6 +1435,17 @@ void MuonClient::ActivateNotificationWindow(std::string startup_id) {
   }
 }
 
+void MuonClient::SignalActivation() {
+  ActivateNotificationWindow({});
+  for (const auto& [id, browser] : browsers_by_id_) {
+    if (!browser || !browser->IsValid()) continue;
+    const auto frame = browser->GetMainFrame();
+    if (frame && frame->IsValid())
+      frame->ExecuteJavaScript(
+          "globalThis.dispatchEvent(new Event('muon-activation-change'))", "", 0);
+  }
+}
+
 void MuonClient::NotifyAppStateChanged() {
   for (const auto& [id, browser] : browsers_by_id_) {
     if (!browser || !browser->IsValid()) continue;

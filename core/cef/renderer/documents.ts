@@ -3,7 +3,9 @@
 // Under MIT.
 // https://github.com/kekyo/muon-ui
 
+import { createActivation } from '../../common/renderer/activation.ts';
 import {
+  type DocumentCall,
   createMuonDocumentsApi,
   type DocumentOptions,
 } from '../../common/renderer/documents.ts';
@@ -19,9 +21,10 @@ export const installMuonCefDocumentsApi = (
   run: (
     options: DocumentOptions | undefined,
     invoke: (watch: unknown) => Promise<unknown>
-  ) => Promise<unknown>
+  ) => Promise<unknown>,
+  activation = false
 ) => {
-  const api = createMuonDocumentsApi(async (name, request, data, options) => {
+  const dispatch: DocumentCall = async (name, request, data, options) => {
     const invoke = namespace['__' + name] as (
       ...args: unknown[]
     ) => Promise<unknown>;
@@ -65,7 +68,19 @@ export const installMuonCefDocumentsApi = (
     } finally {
       active = false;
     }
-  }, allowed);
+  };
+  const api = activation
+    ? createActivation(
+        async (name, id) => {
+          const invoke = namespace['__' + name] as (
+            ...args: string[]
+          ) => Promise<unknown>;
+          return id === undefined ? await invoke() : await invoke(id);
+        },
+        dispatch,
+        allowed
+      )
+    : createMuonDocumentsApi(dispatch, allowed);
   for (const [name, value] of Object.entries(api))
     if (allowed(name))
       Object.defineProperty(namespace, name, { value, enumerable: true });

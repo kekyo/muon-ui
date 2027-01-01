@@ -3,6 +3,15 @@
 // Under MIT.
 // https://github.com/kekyo/muon-ui
 
+declare module "muon:activation" {
+  /** Get pending launch requests. */
+  export const getPendingEvents: MuonActivationApi["getPendingEvents"];
+  /** Subscribe to launch requests. */
+  export const watchEvents: MuonActivationApi["watchEvents"];
+  /** Mark a launch request as handled. */
+  export const acknowledgeEvent: MuonActivationApi["acknowledgeEvent"];
+}
+
 declare module "muon:app" {
   /** Inspect lifecycle notifications. */
   export const getCapabilities: MuonAppApi["getCapabilities"];

@@ -32,6 +32,10 @@ import {
   stageMuonNativePlugins,
 } from "../common/native-plugins.js";
 import { resolveMuonPluginAccessOptions } from "../common/plugin-access.js";
+import {
+  resolveActivation,
+  windowsRegistration,
+} from "../common/activation.js";
 import { resolveMuonNotificationConfig } from "../common/notification-config.js";
 import {
   resolveMuonServices,
@@ -221,7 +225,13 @@ export const buildDesktopMuonApp = async (
     ...desktopConfig
   } = buildConfig.config;
   const sourceConfig = applyRuntimePluginConfig(
-    { ...desktopConfig, notifications },
+    {
+      ...desktopConfig,
+      notifications,
+      ...(buildConfig.config.activation === undefined
+        ? {}
+        : { activation: resolveActivation(buildConfig.config.activation) }),
+    },
     runtimePluginConfig,
   );
   if (nativeArtifacts.size > 0) {
@@ -625,6 +635,17 @@ const buildMuonTarget = async (input: {
     await chmod(runtimeHelperPath, executableMode);
   }
   await copyDistributionFiles(input.distributionFiles, outputPath);
+  if (
+    descriptor.os === "windows" &&
+    input.sourceConfig.activation !== undefined
+  ) {
+    const script = await windowsRegistration(
+      resolveActivation(input.sourceConfig.activation),
+      runtimeAppId,
+      basename(launcherPath),
+    );
+    await writeFile(join(outputPath, "Register-Muon.ps1"), "\uFEFF" + script);
+  }
   if (notificationRegistration !== undefined) {
     await copyFile(appIconPath, join(outputPath, "notification-icon.png"));
   }

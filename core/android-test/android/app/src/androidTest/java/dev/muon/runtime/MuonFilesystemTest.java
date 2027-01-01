@@ -31,6 +31,38 @@ import java.util.concurrent.atomic.AtomicReference;
 @RunWith(AndroidJUnit4.class)
 public final class MuonFilesystemTest {
     @Test
+    public void acknowledgesColdAndWarmUrlActivations() throws Exception {
+        android.content.Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        Intent initial = new Intent(context, MuonActivity.class).setAction(Intent.ACTION_VIEW)
+                .setData(android.net.Uri.parse("muontest://first"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try (ActivityScenario<MuonActivity> scenario = ActivityScenario.launch(initial)) {
+            AtomicReference<MuonActivity> current = new AtomicReference<>();
+            scenario.onActivity(current::set);
+            MuonActivity activity = current.get();
+            assertTrue(activity.awaitPageReadyForTest(30, TimeUnit.SECONDS));
+            scenario.onActivity(value -> value.getWebViewForTest().evaluateJavascript("""
+                (async () => {
+                  const api = muon.activation;
+                  const [first] = await api.getPendingEvents();
+                  await api.acknowledgeEvent(first.eventId);
+                  await api.acknowledgeEvent(first.eventId);
+                  window.observer = await api.watchEvents(e => muonAndroidTest.postMessage(e.url));
+                  muonAndroidTest.postMessage(first.url);
+                })().catch(e => muonAndroidTest.postMessage(String(e)));
+                """, null));
+            assertEquals("muontest://first", activity.awaitTestMessage(10, TimeUnit.SECONDS));
+            scenario.onActivity(value -> {
+                value.onNewIntent(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("unknown://ignore")));
+                value.onNewIntent(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("muontest://second")));
+                // ActivityScenario follows the identity of its original launch Intent.
+                value.setIntent(initial);
+            });
+            assertEquals("muontest://second", activity.awaitTestMessage(10, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
     public void distinguishesVisibilityFromResumingTheActivity() throws Exception {
         try (ActivityScenario<MuonActivity> scenario = ActivityScenario.launch(MuonActivity.class)) {
             AtomicReference<MuonActivity> current = new AtomicReference<>();

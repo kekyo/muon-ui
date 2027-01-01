@@ -334,18 +334,27 @@ describe('packaged Android renderer', () => {
       target
     );
     const api = target.muon as {
+      activation: { getPendingEvents(): Promise<unknown> };
+      app: { getState(): Promise<unknown> };
       environments: { getConfigValues(): Promise<unknown> };
+      share: { send(options: { text: string }): Promise<unknown> };
     };
     expect(Object.keys(api).sort()).toEqual([
+      'activation',
       'android',
+      'app',
       'browser',
       'documents',
       'environments',
       'fs',
       'notifications',
       'services',
+      'share',
       'sqlite',
     ]);
+    expect(api.activation.getPendingEvents).toBeTypeOf('function');
+    expect(api.app.getState).toBeTypeOf('function');
+    expect(api.share.send).toBeTypeOf('function');
     const result = api.environments.getConfigValues();
     const call = JSON.parse(sent[0]!);
     expect(call.functionPath).toBe('muon.environments.getConfigValues');

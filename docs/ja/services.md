@@ -358,6 +358,10 @@ C/C++やNode.jsでサービス専用のディレクトリを直接扱う場合�
 
 `await muon.services.getApprovedHttpOrigins('worker')` は利用者が承認した接続先を `{ origin, persistent }` の配列で返します。`await muon.services.revokeHttpOrigin('worker', 'https://example.org')` は承認を取り消すと `true` を返します。取り消しは次の要求やリダイレクトから有効です。ビルド時に許可した接続先には引き続きアクセスできます。
 
+ビルド時の `io.http.origins` には `https://*.example.org` のような指定も使えます。左端の `*` はサブドメインの1階層にだけ一致します。`https://a.example.org/api` は許可されますが、`https://example.org`、`https://a.b.example.org`、`https://a.example.org:8443`、`http://a.example.org` は拒否されます。リダイレクト先にも同じ規則を適用します。
+
+この指定は配下のサーバーをすべて信頼できる場合に限って使ってください。利用者は確認画面でワイルドカードを許可できません。
+
 [HTTPサービスのサンプル](../../sdk/examples/services/http.ts) を `worker` として登録すると、サンプル画面の「HTTP service」からURLを入力して応答を確認できます。`io.http.origins` はサービスごとの許可先です。`https://Example.org:443/` と `https://example.org` は同じオリジンです。パスやクエリーは要求ごとに変更できます。初回の送信前とリダイレクトのたびに許可先を確認し、未許可なら `permission-denied` で停止します。
 
 - `context.http.request({ url, method, headers, body, responseType, signal })` は `status`、小文字の名前を使う `headers`、`body` を返します。本文は既定でバイナリー、`responseType: 'text'` でUTF-8テキストになります。4xx・5xxもHTTP応答として読めます。リダイレクトは5回までで、移動先も許可済みオリジンに限ります。HTTPSではOSの信頼設定で証明書とホスト名を検証します。要求・応答の本文は各1 MiB、同時要求は1世代8件までです。`timeoutMs` はリダイレクトを含む期限で、既定値は30000、指定範囲は1から120000です。

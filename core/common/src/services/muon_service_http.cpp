@@ -234,21 +234,49 @@ std::string MuonServiceHttpApprovals::Command(const std::string& operation, cons
   return result + ",\"approved\":true,\"persistent\":" + (persistent_.contains(origin) ? "true}" : "false}");
 }
 
+static bool IsDnsLabel(std::string_view label) {
+  return !label.empty() && label.size() <= 63 && label.front() != '-' && label.back() != '-' &&
+         label.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-") == std::string_view::npos;
+}
+
+static bool IsDnsSuffix(std::string_view host) {
+  if (host.size() > 251 || host.find('.') == std::string_view::npos) return false;
+  for (;;) {
+    const auto dot = host.find('.');
+    if (!IsDnsLabel(host.substr(0, dot))) return false;
+    if (dot == std::string_view::npos) return host.find_first_not_of("0123456789") != std::string_view::npos;
+    host.remove_prefix(dot + 1);
+  }
+}
+
 class ServiceOrigins {
  public:
   explicit ServiceOrigins(yyjson_val* http) {
     const auto list = yyjson_obj_get(http, "origins");
     if (yyjson_arr_size(list) > 128) Invalid();
-    for (size_t i = 0; i < yyjson_arr_size(list); ++i)
-      fixed_.insert(NormalizeOrigin(String(yyjson_arr_get(list, i))));
+    for (size_t i = 0; i < yyjson_arr_size(list); ++i) {
+      const auto value = String(yyjson_arr_get(list, i));
+      if (value.starts_with("https://*.")) {
+        const auto base = NormalizeOrigin("https://" + value.substr(10));
+        if (!IsDnsSuffix(ParseMuonServiceHttpUrl(base).host)) Invalid();
+        suffixes_.insert(base.substr(8));
+      } else {
+        fixed_.insert(NormalizeOrigin(value));
+      }
+    }
   }
 
   bool Allows(const MuonServiceHttpHop& hop) const {
-    return fixed_.contains(hop.origin);
+    if (fixed_.contains(hop.origin)) return true;
+    if (suffixes_.empty() || hop.scheme != "https" || hop.host.size() > 253) return false;
+    const auto dot = hop.host.find('.');
+    return dot != std::string::npos && IsDnsLabel(std::string_view(hop.host).substr(0, dot)) &&
+           suffixes_.contains(hop.origin.substr(8 + dot + 1));
   }
 
  private:
   std::set<std::string> fixed_;
+  std::set<std::string> suffixes_;
 };
 
 MuonServiceIoReply RunMuonServiceHttp(const std::string& policy, const MuonServiceIoRequest& request,

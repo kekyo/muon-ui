@@ -411,22 +411,40 @@ it("allows a service to request only explicit HTTPS approvals without fixed gran
   ).rejects.toThrow();
 });
 
-it("limits service HTTP grants to complete, explicit origins", async () => {
+it("accepts exact origins and a single HTTPS subdomain wildcard", async () => {
   const { resolveServiceIo } = await import("../common/service-io.ts");
   await expect(
     resolveServiceIo(
       {
-        http: { origins: ["https://Example.org:443", "http://127.0.0.1:5241"] },
+        http: {
+          origins: [
+            "https://Example.org:443",
+            "http://127.0.0.1:5241",
+            "https://*.Example.org:443/",
+          ],
+        },
       },
       ".",
       undefined,
       "service",
     ),
   ).resolves.toEqual({
-    http: { origins: ["https://example.org", "http://127.0.0.1:5241"] },
+    http: {
+      origins: [
+        "https://example.org",
+        "http://127.0.0.1:5241",
+        "https://*.example.org",
+      ],
+    },
   });
   for (const url of [
-    "https://*.example.org",
+    "http://*.example.org",
+    "https://*.example.org/a",
+    "https://*.*.example.org",
+    "https://api*.example.org",
+    "https://*.127.0.0.1",
+    "https://*.example..org",
+    "https://%2a.example.org",
     "file:///root",
     "https://example.org/private",
     "https://user@example.org",

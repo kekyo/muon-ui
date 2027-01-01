@@ -30,6 +30,15 @@ int main() {
   assert(fetch(fixed, "https://other.example.org/") == "permission-denied");
   assert(fetch(fixed, "https://example.org:444/") == "permission-denied");
   assert(visits == 3);
+  const std::string wildcard = R"({"http":{"origins":["https://*.example.org","https://*.other.org:8443"]}})";
+  assert(fetch(wildcard, "https://A.example.org:443/api").empty());
+  assert(fetch(wildcard, "https://a.other.org:8443").empty());
+  for (const auto& destination : {"https://example.org", "https://a.b.example.org",
+       "https://a.example.org:8443", "http://a.example.org", "https://.example.org",
+       "https://a.example.org.evil.org", "https://a.example.org/redirect"}) {
+    assert(fetch(wildcard, destination) == "permission-denied");
+  }
+  assert(visits == 6);
   const std::string dynamic = R"({"http":{"origins":[],"userApprovedOrigins":{"enabled":true,"httpsOnly":true}}})";
   auto grants = std::make_shared<MuonServiceHttpApprovals>(dynamic);
   const auto allowed = [&](const auto& approvals) {

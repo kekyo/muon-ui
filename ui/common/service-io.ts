@@ -14,7 +14,7 @@ export interface MuonServiceIoPolicy {
   /** Permission to bind a loopback listener. */ readonly server?: {
     readonly listen: boolean;
   };
-  /** Exact allowed HTTP and HTTPS origins. */ readonly http?: {
+  /** Exact origins and single-label HTTPS subdomain patterns. */ readonly http?: {
     readonly origins: readonly string[];
     /** Allow a native confirmation for additional individual HTTPS origins. */
     readonly userApprovedOrigins?: {
@@ -137,11 +137,26 @@ export const resolveServiceIo = async (
     const normalized = origins.map((value) => {
       if (
         typeof value !== "string" ||
-        !/^https?:\/\/[^/?#@*\\\s]+\/?$/iu.test(value)
+        !/^https?:\/\/(?:\*\.)?[^/?#@*\\\s]+\/?$/iu.test(value)
       )
         throw new Error(label + ": invalid HTTP origin");
-      const url = new URL(value);
-      return url.origin;
+      const pattern = value.includes("*");
+      const url = new URL(value.replace("://*.", "://"));
+      if (url.hostname.includes("*") || url.port === "0")
+        throw new Error(label + ": invalid HTTP origin");
+      if (!pattern) return url.origin;
+      const labels = url.hostname.split(".");
+      if (
+        url.protocol !== "https:" ||
+        labels.length < 2 ||
+        url.hostname.length > 251 ||
+        /^\d+$/u.test(labels.at(-1)!) ||
+        !labels.every((part) =>
+          /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(part),
+        )
+      )
+        throw new Error(label + ": invalid HTTPS subdomain pattern");
+      return "https://*." + url.host;
     });
     http = {
       origins: [...new Set(normalized)],

@@ -286,6 +286,8 @@ Native or Node.js services can refer to their private directory via `context.dat
   await context.fs.writeBytes('state.bin', initial, { signal: call.signal });
   ```
 
+Register the [HTTP example](../../sdk/examples/services/http.ts) as `worker` to enter a URL and inspect its response in the sample's HTTP service panel. `io.http.origins` applies per service. `https://Example.org:443/` and `https://example.org` represent the same origin. Request paths and queries can vary. The host checks the initial destination and each redirect before sending and stops with `permission-denied` if the destination is unauthorized.
+
 - `context.http.request({ url, method, headers, body, responseType, signal })` returns `status`, lowercase `headers` and `body`. The default body is binary. Select `responseType: 'text'` for UTF-8. Responses with a 4xx or 5xx status carry ordinary response data. Each redirect must target an allowed origin, with a maximum of five redirects. HTTPS uses the operating system's certificate trust and hostname checks. The request and response body limits are each 1 MiB. A generation can have eight requests in flight. `timeoutMs` covers the whole request including redirects. It defaults to 30000 and accepts values from 1 through 120000.
 
   This method sends a GET request and returns the response text on a 200 status. Declare `errors: ['http-status']` on the method so the page receives the status in the error message for other responses. To try it, change `url` to your API's URL and add its origin to `io.http.origins`. Passing `call.signal` also cancels the HTTP request if the page cancels the call.

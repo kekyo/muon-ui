@@ -350,6 +350,8 @@ C/C++やNode.jsでサービス専用のディレクトリを直接扱う場合�
   await context.fs.writeBytes('state.bin', initial, { signal: call.signal });
   ```
 
+[HTTPサービスのサンプル](../../sdk/examples/services/http.ts) を `worker` として登録すると、サンプル画面の「HTTP service」からURLを入力して応答を確認できます。`io.http.origins` はサービスごとの許可先です。`https://Example.org:443/` と `https://example.org` は同じオリジンです。パスやクエリーは要求ごとに変更できます。初回の送信前とリダイレクトのたびに許可先を確認し、未許可なら `permission-denied` で停止します。
+
 - `context.http.request({ url, method, headers, body, responseType, signal })` は `status`、小文字の名前を使う `headers`、`body` を返します。本文は既定でバイナリー、`responseType: 'text'` でUTF-8テキストになります。4xx・5xxもHTTP応答として読めます。リダイレクトは5回までで、移動先も許可済みオリジンに限ります。HTTPSではOSの信頼設定で証明書とホスト名を検証します。要求・応答の本文は各1 MiB、同時要求は1世代8件までです。`timeoutMs` はリダイレクトを含む期限で、既定値は30000、指定範囲は1から120000です。
 
   このメソッドはGETでステータスを取得し、200なら本文を文字列で返します。メソッドの宣言で `errors: ['http-status']` を指定すると、それ以外のステータスを画面側でエラーとして受け取れます。試すときは `url` を実際のAPIのURLに変更し、そのオリジンを `io.http.origins` に指定してください。画面が呼び出しを取り消すと、同じ `signal` を渡したHTTP要求もキャンセルされます。

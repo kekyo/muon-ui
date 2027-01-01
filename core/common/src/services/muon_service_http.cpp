@@ -142,12 +142,34 @@ static std::string Redirect(const MuonServiceHttpHop& hop, const std::string& lo
   if (location.empty() || location.starts_with('#')) return hop.origin + hop.target;
   return hop.origin + path.substr(0, path.rfind('/') + 1) + location;
 }
+static std::string NormalizeOrigin(const std::string& value) {
+  const auto origin = ParseMuonServiceHttpUrl(value);
+  const auto delimiter = value.find_first_of("/?#", value.find("://") + 3);
+  if (delimiter != std::string::npos && value.substr(delimiter) != "/") Invalid();
+  return origin.origin;
+}
+
+class ServiceOrigins {
+ public:
+  explicit ServiceOrigins(yyjson_val* http) {
+    const auto list = yyjson_obj_get(http, "origins");
+    if (yyjson_arr_size(list) > 128) Invalid();
+    for (size_t i = 0; i < yyjson_arr_size(list); ++i)
+      fixed_.insert(NormalizeOrigin(String(yyjson_arr_get(list, i))));
+  }
+
+  bool Allows(const MuonServiceHttpHop& hop) const {
+    return fixed_.contains(hop.origin);
+  }
+
+ private:
+  std::set<std::string> fixed_;
+};
+
 MuonServiceIoReply RunMuonServiceHttp(const std::string& policy, const MuonServiceIoRequest& request,
     const MuonServiceHttpTransport& transport, MuonServiceIoCancellation& cancel) {
   const auto permissions = Document(policy);
-  const auto list = yyjson_obj_get(yyjson_obj_get(yyjson_doc_get_root(permissions.get()), "http"), "origins");
-  std::set<std::string> origins;
-  for (size_t i = 0; i < yyjson_arr_size(list); ++i) origins.insert(String(yyjson_arr_get(list, i)));
+  const ServiceOrigins origins(yyjson_obj_get(yyjson_doc_get_root(permissions.get()), "http"));
   const auto options = Document(request.parameters);
   const auto root = yyjson_doc_get_root(options.get());
   auto hop = ParseMuonServiceHttpUrl(String(yyjson_obj_get(root, "url")));
@@ -176,7 +198,7 @@ MuonServiceIoReply RunMuonServiceHttp(const std::string& policy, const MuonServi
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(MuonServiceHttpTimeout(request.parameters));
   for (unsigned redirects = 0;; ++redirects) {
     cancel.Check();
-    if (!origins.contains(hop.origin) || !transport) throw MuonServiceIoError("permission-denied", "HTTP destination is not allowed");
+    if (!origins.Allows(hop) || !transport) throw MuonServiceIoError("permission-denied", "HTTP destination is not allowed");
     hop.timeout_ms = static_cast<int>(std::chrono::ceil<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count());
     if (hop.timeout_ms <= 0) throw MuonServiceIoError("timeout", "HTTP deadline expired");
     const auto response = transport(hop, cancel);

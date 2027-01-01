@@ -14,6 +14,27 @@ window.addEventListener('DOMContentLoaded', () => {
         ' visible · foreground ' + state.foreground + ' · active ' + state.active;
     });
   }
+  if (window.muon?.services?.acquire) {
+    const panel = document.createElement('details');
+    panel.id = 'service-http';
+    panel.innerHTML = `<summary>HTTP service</summary>
+      <label>Service <input name="service" value="worker"></label>
+      <label>URL <input name="url" type="url" value="https://example.org/"></label>
+      <button type="button">GET</button><output></output>`;
+    const output = panel.querySelector('output');
+    const serviceId = () => panel.querySelector('[name=service]').value;
+    const url = () => panel.querySelector('[name=url]').value;
+    panel.querySelector('button').onclick = async () => {
+      try {
+        const worker = await window.muon.services.acquire(serviceId());
+        try {
+          output.textContent = await worker.call('describe', [
+            JSON.stringify({url: url(), responseType: 'text'}), new Uint8Array()]);
+        } finally { await worker.release(); }
+      } catch (error) { output.textContent = String(error); }
+    };
+    document.querySelector('#app').append(panel);
+  }
   const api = window.muon?.documents;
   if (!api?.open) return;
   const section = document.createElement('details');

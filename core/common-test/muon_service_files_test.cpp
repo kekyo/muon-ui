@@ -1,4 +1,6 @@
 #include "services/muon_service_io.h"
+#include "services/muon_service_http.h"
+#include "services/muon_service_files.h"
 #include <cassert>
 #include <deque>
 #include <filesystem>
@@ -7,6 +9,27 @@
 #include <random>
 
 int main() {
+  const std::string fixed = R"({"http":{"origins":["HTTPS://Example.org:443/"]}})";
+  MuonServiceIoCancellation http_cancel;
+  int visits = 0;
+  const auto transport = [&](const MuonServiceHttpHop& hop, MuonServiceIoCancellation&) {
+    ++visits;
+    if (hop.target == "/redirect")
+      return MuonServiceHttpResult{302, {{"location","https://example.org:8443/denied"}}, {}};
+    return MuonServiceHttpResult{200, {}, {1}};
+  };
+  const auto fetch = [&](const std::string& policy, const std::string& url) {
+    try {
+      return RunMuonServiceHttp(policy, {"http.request","{\"url\":\""+url+"\"}",{}},
+                                transport, http_cancel).code;
+    } catch (const MuonServiceIoError& error) { return error.code; }
+  };
+  assert(fetch(fixed, "https://example.org/a?b=1").empty());
+  assert(fetch(fixed, "https://example.org/b").empty());
+  assert(fetch(fixed, "https://example.org/redirect") == "permission-denied");
+  assert(fetch(fixed, "https://other.example.org/") == "permission-denied");
+  assert(fetch(fixed, "https://example.org:444/") == "permission-denied");
+  assert(visits == 3);
   const auto root = std::filesystem::temp_directory_path() / ("muon-files-" + std::to_string(std::random_device{}()));
   std::filesystem::create_directories(root / "data");
   struct Cleanup { std::filesystem::path root; ~Cleanup() { std::filesystem::remove_all(root); } } cleanup{root};

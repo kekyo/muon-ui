@@ -15,6 +15,7 @@ import type { MuonWebViewRpcClient } from '../android/renderer/webview-rpc.js';
 const expectedFunctionPaths = [
   'muon.share.getCapabilities',
   'muon.share.send',
+  'muon.activation.getCapabilities',
   'muon.activation.getPendingEvents',
   'muon.activation.watchEvents',
   'muon.activation.acknowledgeEvent',
@@ -183,6 +184,29 @@ describe('muon Android API metadata', () => {
         .map((path) => path.slice('muon.fs.'.length))
     );
     expect(Reflect.has(api.fs, 'dialogs')).toBe(false);
+
+    call.mockResolvedValueOnce(
+      '{"files":false,"urls":true,"launch":"supported"}'
+    );
+    await expect(api.activation.getCapabilities()).resolves.toMatchObject({
+      openFiles: { state: 'unsupported' },
+      openUrl: { state: 'supported', reason: null },
+      launch: { state: 'supported' },
+      whileRunning: { state: 'supported' },
+      persistence: { state: 'unsupported' },
+    });
+    expect(call).toHaveBeenCalledWith(
+      'activation-capability',
+      'muon.activation.getCapabilities',
+      [{}]
+    );
+    call.mockResolvedValueOnce(
+      '{"files":false,"urls":false,"launch":"unsupported"}'
+    );
+    await expect(api.activation.getCapabilities()).resolves.toMatchObject({
+      launch: { state: 'unsupported' },
+      whileRunning: { state: 'unsupported' },
+    });
 
     await expect(api.browser.reload()).resolves.toBeUndefined();
     expect(call).toHaveBeenCalledWith(

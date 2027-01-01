@@ -90,6 +90,10 @@ public final class MuonFilesystemTest {
             scenario.onActivity(value -> value.getWebViewForTest().evaluateJavascript("""
                 (async () => {
                   const api = muon.activation;
+                  const support = await api.getCapabilities();
+                  if (![support.openFiles,support.openUrl,support.launch,support.whileRunning]
+                       .every(entry => entry.state === 'supported' && entry.reason === null))
+                    throw Error('missing activation support');
                   const [first] = await api.getPendingEvents();
                   await api.acknowledgeEvent(first.eventId);
                   await api.acknowledgeEvent(first.eventId);

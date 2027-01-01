@@ -113,6 +113,15 @@ describe('packaged Android renderer', () => {
   });
   it.each([
     [
+      'muon.browser.getFileDragCapabilities',
+      [],
+      [],
+      {
+        send: { state: 'unsupported', reason: 'Use document export' },
+        receive: { state: 'unsupported', reason: 'Use document selection' },
+      },
+    ],
+    [
       'muon.android.settings.open',
       ['notifications', { fallback: 'app-details' }],
       ['{"target":"notifications","fallback":"app-details"}'],

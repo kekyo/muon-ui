@@ -60,7 +60,12 @@ final class MuonActivation {
         if (values != null) for (int i = 0; i < values.length(); ++i) target.add(values.optString(i));
     }
 
-    String capabilities() {
+    String launchCapabilities() {
+        return "{\"files\":" + !types.isEmpty() + ",\"urls\":" + !schemes.isEmpty() +
+                ",\"share\":" + !shareTypes.isEmpty() + ",\"launch\":\"supported\"}";
+    }
+
+    String shareCapabilities() {
         return "{\"send\":{\"state\":\"supported\",\"reason\":null},\"receive\":" +
                 (shareTypes.isEmpty() ? "{\"state\":\"unsupported\",\"reason\":\"No share.receive declaration\"}" :
                 "{\"state\":\"supported\",\"reason\":null}") + "}";

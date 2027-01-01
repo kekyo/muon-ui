@@ -738,6 +738,7 @@ void MuonApp::OnContextInitialized() {
   InitializeMuonBuiltinLauncher(config_.default_version_policy, config_.cef_update_mode,
                                 std::move(launcher_policy), plugin_capability_policies_);
   InitializeMuonBuiltinEnvironments(config_.config);
+  InitializeMuonBuiltinActivation(config_);
   const auto startup = GetMuonStartupCommandLine();
   const auto marker = std::find(startup.begin(), startup.end(), "--muon-open");
   if (marker != startup.end() && marker + 1 != startup.end() && marker[1] == "--")

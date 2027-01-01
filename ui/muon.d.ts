@@ -1585,6 +1585,14 @@ declare global {
 
   /** Launch requests independent of local notification interactions. */
   interface MuonActivationApi {
+    /** @returns Declared operations, dispatch support and retention across process restarts. */
+    getCapabilities(): Promise<{
+      openFiles: MuonFeatureSupport;
+      openUrl: MuonFeatureSupport;
+      whileRunning: MuonFeatureSupport;
+      launch: MuonFeatureSupport;
+      persistence: MuonFeatureSupport;
+    }>;
     /** @returns All unacknowledged requests. */
     getPendingEvents(): Promise<readonly MuonActivationEvent[]>;
     /** @param eventId Request that the application has handled. */

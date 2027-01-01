@@ -2508,6 +2508,7 @@ export const writeMuonConfig = async (
   applicationConfig: Readonly<Record<string, string>> = {},
   networkLocalAccess: NetworkLocalAccessConfig | undefined = undefined,
   pluginCapabilities: readonly PluginCapabilityConfigEntry[] = [],
+  activation?: readonly string[],
 ): Promise<string> => {
   const network: Record<string, unknown> = { allow: allowPatterns };
   if (networkAuthorizedOrigins.length > 0) {
@@ -2527,6 +2528,14 @@ export const writeMuonConfig = async (
     network,
     plugin,
   };
+  if (activation) {
+    config.activation = {
+      urlSchemes: ["muontest"],
+      fileTypes: [
+        { name: "Text", extensions: ["txt"], mimeTypes: ["text/plain"] },
+      ],
+    };
+  }
   if (Object.keys(applicationConfig).length > 0) {
     config.config = applicationConfig;
   }
@@ -2607,6 +2616,7 @@ export const writeMuonConfig = async (
 };
 
 interface StartWindowsRemoteMuonOptions {
+  activation: readonly string[] | undefined;
   applicationConfig: Readonly<Record<string, string>>;
   assetSalt: string | undefined;
   assetSignature: string | undefined;
@@ -3056,6 +3066,7 @@ const startWindowsRemoteMuon = async (
         options.applicationConfig,
         options.networkLocalAccess,
         options.pluginCapabilities,
+        options.activation,
       ),
   );
   let relay: RunningWindowsRemoteCdpRelay | undefined = undefined;
@@ -3073,7 +3084,13 @@ const startWindowsRemoteMuon = async (
         await launchWindowsTestProcess(
           context.agent,
           {
-            arguments: ["-c", configPath],
+            arguments: [
+              "-c",
+              configPath,
+              ...(options.activation
+                ? ["--muon-open", "--", ...options.activation]
+                : []),
+            ],
             environment: createWindowsRemoteEnvironment(options.environment),
             path: executable,
             workingDirectory: directory,
@@ -3199,6 +3216,7 @@ export const startMuon = async (
   if (getWindowsRemoteContext() !== undefined) {
     return await startWindowsRemoteMuon(
       {
+        activation,
         applicationConfig,
         assetSalt,
         assetSignature,
@@ -3285,17 +3303,8 @@ export const startMuon = async (
     applicationConfig,
     networkLocalAccess,
     pluginCapabilities,
+    activation,
   );
-  if (activation) {
-    const config = JSON.parse(await readFile(configPath, "utf8"));
-    config.activation = {
-      urlSchemes: ["muontest"],
-      fileTypes: [
-        { name: "Text", extensions: ["txt"], mimeTypes: ["text/plain"] },
-      ],
-    };
-    await writeFile(configPath, JSON.stringify(config));
-  }
   const args = shouldForceX11Ozone
     ? [
         "-c",

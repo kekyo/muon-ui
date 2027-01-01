@@ -198,6 +198,17 @@ struct Activation {
 static std::mutex activation_mutex;
 static uint64_t next_activation = 0;
 static std::vector<Activation> activations;
+static bool handles_files = false;
+static bool handles_urls = false;
+
+static void ActivationCapabilities(muon_completion_func completion) {
+  // A packaged handler can process a launch argument even if the user has
+  // changed or removed the desktop association since installing the app.
+  std::string result = R"({"launch":"unknown","files":)";
+  result += handles_files ? "true" : "false";
+  result += handles_urls ? R"(,"urls":true})" : R"(,"urls":false})";
+  CompleteMuonString(completion, result);
+}
 
 static void Acknowledge(muon_completion_func completion, const char* id) {
   {
@@ -306,6 +317,7 @@ static const muon_plugin_function_metadata share_send{
 static const muon_plugin_function_metadata* const share_functions[] = {&share_query, &share_send, nullptr};
 
 static const muon_plugin_function_metadata activation_functions[] = {
+    {"__getCapabilities", reinterpret_cast<muon_native_function>(&ActivationCapabilities), {0, nullptr, &str}, "getCapabilities"},
     {"__getPendingEvents", reinterpret_cast<muon_native_function>(&Pending), {MUON_RENDERER_SCOPED_ARGS(0), nullptr, &str}, "getPendingEvents"},
     {"__watchEvents", reinterpret_cast<muon_native_function>(&Pending), {MUON_RENDERER_SCOPED_ARGS(0), nullptr, &str}, "watchEvents"},
     {"__acknowledgeEvent", reinterpret_cast<muon_native_function>(&Acknowledge), {1, &str, &empty}, "acknowledgeEvent"},
@@ -316,6 +328,11 @@ static const muon_plugin_function_metadata activation_functions[] = {
 static constexpr auto activation_pointers = MuonFileFunctionPointers(activation_functions);
 static constexpr auto pointers = MuonFileFunctionPointers(functions);
 }  // namespace muon_internal
+
+void InitializeMuonBuiltinActivation(const MuonConfig& config) {
+  muon_internal::handles_files = !config.activation_extensions.empty();
+  muon_internal::handles_urls = !config.activation_schemes.empty();
+}
 
 bool QueueMuonActivation(const MuonConfig& config, const std::vector<std::string>& args) {
   using namespace muon_internal;

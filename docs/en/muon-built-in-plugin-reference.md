@@ -249,6 +249,8 @@ Declare supported launches in `muon.json`.
 
 Linux advertises MIME types in the desktop entry. Run `Register-Muon.ps1` from a deployed Windows build to register handlers for the current user. Run it again with `-Remove` to remove owned registrations. Android generates intent filters at build time. Desktop checks extensions and Android checks provider MIME types.
 
+Call `await muon.activation.getCapabilities()` to check file and custom URL declarations (`openFiles` and `openUrl`), delivery to a running application (`whileRunning`), and starting an exited application (`launch`). With a declaration on Linux or Windows, `launch.state` is `unknown` because muon cannot verify OS registration. Pending operations expire at process exit, so `persistence.state` is `unsupported`.
+
 Subscribe with `await muon.activation.watchEvents(listener)` and read `getPendingEvents()`. Deduplicate deliveries by `eventId`. An `open-files` event contains read-only, page-scoped `documents`. Ask for a new selection if `unavailable` is true. Treat the `url` of an `open-url` event as untrusted input and validate it before navigation or network access.
 
 Choose a receiving window and call `acknowledgeEvent(eventId)` after handling the request. Repeated acknowledgments are harmless. Closing a subscription with `close()` or reloading the page preserves pending events. The process holds up to 64 entries. Release each page's references with `release()`. Include `read`, `copyTo` and `release` under `muon.activation` when granting individual document operations.

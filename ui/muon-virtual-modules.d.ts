@@ -11,6 +11,8 @@ declare module "muon:share" {
 }
 
 declare module "muon:activation" {
+  /** Check file and URL handling and launch support. */
+  export const getCapabilities: MuonActivationApi["getCapabilities"];
   /** Get pending launch requests. */
   export const getPendingEvents: MuonActivationApi["getPendingEvents"];
   /** Subscribe to launch requests. */

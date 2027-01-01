@@ -56,6 +56,8 @@ const muon_plugin_metadata* GetMuonBuiltinFsPluginMetadata();
 const muon_plugin_metadata* GetMuonBuiltinDocumentsMetadata();
 
 struct MuonConfig;
+/** Publish the declared handlers before the plugin dispatcher starts. */
+void InitializeMuonBuiltinActivation(const MuonConfig& config);
 /** Validate a launcher request and enqueue its accepted files and URLs. */
 bool QueueMuonActivation(const MuonConfig& config, const std::vector<std::string>& args);
 

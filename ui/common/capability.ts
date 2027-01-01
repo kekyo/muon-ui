@@ -228,6 +228,7 @@ const defaultMuonCapabilityFunctionPaths = [
   "muon.server.createServer",
   "muon.share.getCapabilities",
   "muon.share.send",
+  "muon.activation.getCapabilities",
   "muon.activation.getPendingEvents",
   "muon.activation.watchEvents",
   "muon.activation.acknowledgeEvent",

@@ -96,7 +96,11 @@ final class MuonAndroidPlatformService implements AutoCloseable {
             return;
         }
         if (functionPath.equals("muon.share.getCapabilities")) {
-            completion.completeString(activation.capabilities());
+            completion.completeString(activation.shareCapabilities());
+            return;
+        }
+        if (functionPath.equals("muon.activation.getCapabilities")) {
+            completion.completeString(activation.launchCapabilities());
             return;
         }
         if (functionPath.startsWith("muon.activation.")) {

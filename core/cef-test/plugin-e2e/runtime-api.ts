@@ -6323,26 +6323,33 @@ describeMuonPluginBridge("muon plugin bridge - runtime APIs", () => {
     }
   });
 
-  it.runIf(isLocalLinuxE2e)(
-    "retains declared file and URL activations across a page reload until acknowledged",
-    async () => {
-      const directory = await mkdtemp(join(tmpdir(), "muon-activation-"));
-      const path = join(directory, "entry name.txt");
-      try {
-        await writeFile(path, "hello", "utf8");
-        await withMuon(
-          [],
-          async (driver) => {
-            const ids = await driver.evaluate(`(async () => {
+  it("retains declared file and URL activations across a page reload until acknowledged", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "muon-activation-"));
+    const path = join(directory, "entry name.txt");
+    try {
+      await writeFile(path, "hello", "utf8");
+      await withMuon(
+        [],
+        async (driver) => {
+          const ids = await driver.evaluate(`(async () => {
           const events = await muon.activation.getPendingEvents();
           return events.map(e => e.eventId);
         })()`);
-            expect(ids).toHaveLength(2);
-            await driver.navigate(
-              "data:text/html,<title>reloaded</title>",
-              cdpCommandTimeoutMs,
-            );
-            const result = await driver.evaluate(`(async () => {
+          expect(ids).toHaveLength(2);
+          expect(
+            await driver.evaluate("muon.activation.getCapabilities()"),
+          ).toMatchObject({
+            openFiles: { state: "supported" },
+            openUrl: { state: "supported" },
+            whileRunning: { state: "supported" },
+            launch: { state: "unknown" },
+            persistence: { state: "unsupported" },
+          });
+          await driver.navigate(
+            "data:text/html,<title>reloaded</title>",
+            cdpCommandTimeoutMs,
+          );
+          const result = await driver.evaluate(`(async () => {
           const api = muon.activation;
           const seen = new Set();
           const sub = await api.watchEvents(e => seen.add(e.eventId));
@@ -6358,28 +6365,22 @@ describeMuonPluginBridge("muon plugin bridge - runtime APIs", () => {
           return [Array.from(seen), events.map(e=>e.eventId), data,
             events.find(e=>e.type === "open-url").url, await api.getPendingEvents()];
         })()`);
-            expect(result).toEqual([
-              ids,
-              ids,
-              "hello",
-              "muontest://example/a?b=1",
-              [],
-            ]);
-          },
-          {},
-          {},
-          [
-            path,
-            "unregistered://no",
+          expect(result).toEqual([
+            ids,
+            ids,
+            "hello",
             "muontest://example/a?b=1",
-            path + ".bak",
-          ],
-        );
-      } finally {
-        await rm(directory, { recursive: true, force: true });
-      }
-    },
-  );
+            [],
+          ]);
+        },
+        {},
+        {},
+        [path, "unregistered://no", "muontest://example/a?b=1", path + ".bak"],
+      );
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
 
   it("observes application visibility independently of the active window", async () => {
     await withMuon([], async (driver) => {

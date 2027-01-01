@@ -161,7 +161,7 @@ static const std::vector<std::string> kPlatformFunctionPaths = {
     "muon.environments.getProcessId",
     "muon.environments.getRuntimeInfo",
     "muon.share.getCapabilities", "muon.share.send",
-    "muon.activation.getPendingEvents",
+    "muon.activation.getCapabilities", "muon.activation.getPendingEvents",
     "muon.activation.watchEvents",
     "muon.activation.acknowledgeEvent",
     "muon.activation.read",
@@ -1280,7 +1280,8 @@ static bool InitializeHost(MuonAndroidRpcHost* state,
   if (!CreateBuiltinPolicy(state, {"muon.share.getCapabilities", "muon.share.send"},
       &share_policy, error_message)) return false;
   auto activation_policy = std::shared_ptr<MuonPluginPolicy>{};
-  if (!CreateBuiltinPolicy(state, {"muon.activation.getPendingEvents",
+  if (!CreateBuiltinPolicy(state, {"muon.activation.getCapabilities",
+      "muon.activation.getPendingEvents",
       "muon.activation.watchEvents",
       "muon.activation.acknowledgeEvent",
       "muon.activation.read",

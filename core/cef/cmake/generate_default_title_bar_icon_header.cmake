@@ -46,7 +46,7 @@ get_filename_component(MUON_DEFAULT_TITLE_BAR_ICON_OUTPUT_DIR
   "${OUTPUT}" DIRECTORY)
 file(MAKE_DIRECTORY "${MUON_DEFAULT_TITLE_BAR_ICON_OUTPUT_DIR}")
 file(WRITE "${OUTPUT}"
-"/* muon - Multi-platform GUI application framework that uses CEF as its backend
+"/* muon - A multi-platform framework for building native applications with web technologies
  * Copyright (c) Kouji Matsui. (@kekyo@mi.kekyo.net)
  * Under MIT.
  * https://github.com/kekyo/muon-ui

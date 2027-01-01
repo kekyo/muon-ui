@@ -27,7 +27,7 @@ trap 'rm -rf "${temp_dir}"' EXIT
 
 runtime_info_header="${temp_dir}/muon_runtime_info_generated.h"
 cat > "${runtime_info_header}" <<'C_EOF'
-// muon - Multi-platform GUI application framework that uses CEF as its backend
+// muon - A multi-platform framework for building native applications with web technologies
 // Copyright (c) Kouji Matsui. (@kekyo@mi.kekyo.net)
 // Under MIT.
 // https://github.com/kekyo/muon-ui

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// muon - Multi-platform GUI application framework that uses CEF as its backend
+// muon - A multi-platform framework for building native applications with web technologies
 // Copyright (c) Kouji Matsui. (@kekyo@mi.kekyo.net)
 // Under MIT.
 // https://github.com/kekyo/muon-ui
@@ -688,7 +688,7 @@ const createCliCommand = (): Command => {
   program
     .name("muon")
     .description(
-      "Multi-platform GUI application framework that uses CEF as its backend",
+      "A multi-platform framework for building native applications with web technologies",
     )
     .version(`${version}-${git_commit_hash}`)
     .showSuggestionAfterError()

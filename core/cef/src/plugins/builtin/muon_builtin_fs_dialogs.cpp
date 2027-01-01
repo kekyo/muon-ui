@@ -844,6 +844,24 @@ static void EnsureGtkInitialized() {
   }
 }
 
+void ConfirmMuonHttpOrigin(const std::string& message, std::function<void(int)> complete) {
+  EnsureGtkInitialized();
+  auto* dialog = gtk_message_dialog_new(nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION,
+      GTK_BUTTONS_NONE, "%s", message.c_str());
+  gtk_window_set_title(GTK_WINDOW(dialog), "Service network access");
+  gtk_dialog_add_button(GTK_DIALOG(dialog), "Deny", GTK_RESPONSE_CANCEL);
+  gtk_dialog_add_button(GTK_DIALOG(dialog), "Allow for this session", 1);
+  gtk_dialog_set_default_response(GTK_DIALOG(dialog), GTK_RESPONSE_CANCEL);
+  const auto response = +[](GtkDialog* dialog, gint choice, gpointer data) {
+    std::unique_ptr<std::function<void(int)>> completion(static_cast<std::function<void(int)>*>(data));
+    gtk_widget_destroy(GTK_WIDGET(dialog));
+    (*completion)(choice);
+  };
+  g_signal_connect(dialog, "response", G_CALLBACK(response),
+                   new std::function<void(int)>(std::move(complete)));
+  gtk_widget_show_all(dialog);
+}
+
 static std::string ReadGFilePathOrUri(GFile* file) {
   if (file == nullptr) {
     return {};

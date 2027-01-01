@@ -146,6 +146,7 @@ static const std::vector<std::string> kPlatformFunctionPaths = {
     "muon.services.release",
     "muon.services.getState",
     "muon.services.setAutostart",
+    "muon.services.requestHttpOrigin",
     "muon.services.watchState",
     "muon.services.rpc",
     "muon.environments.getConfigValues",
@@ -1268,7 +1269,7 @@ static bool InitializeHost(MuonAndroidRpcHost* state,
   auto service_policy = std::shared_ptr<MuonPluginPolicy>{};
   if (!CreateBuiltinPolicy(state,
       {"muon.services.acquire", "muon.services.release", "muon.services.getState",
-       "muon.services.setAutostart", "muon.services.watchState", "muon.services.rpc"},
+       "muon.services.setAutostart", "muon.services.requestHttpOrigin", "muon.services.watchState", "muon.services.rpc"},
       &service_policy, error_message)) {
     return false;
   }

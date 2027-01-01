@@ -33,6 +33,17 @@ window.addEventListener('DOMContentLoaded', () => {
         } finally { await worker.release(); }
       } catch (error) { output.textContent = String(error); }
     };
+    const services = window.muon.services;
+    if (services.requestHttpOrigin) {
+      const confirm = document.createElement('button');
+      confirm.textContent = 'Request origin';
+      confirm.onclick = async () => {
+        try {
+          output.textContent = JSON.stringify(await services.requestHttpOrigin(serviceId(), new URL(url()).origin));
+        } catch (error) { output.textContent = String(error); }
+      };
+      panel.append(confirm);
+    }
     document.querySelector('#app').append(panel);
   }
   const api = window.muon?.documents;

@@ -214,6 +214,7 @@ class ServiceProcess final {
         if (yyjson_arr_size(yyjson_obj_get(value, "plugins"))) plugin_services_.insert(id);
         const auto resolve_node_path = [&](const char* name) { return muon_internal::FilesystemPathToUtf8(muon_internal::ResolveFilesystemPath(config.parent_path(), muon_internal::FilesystemPathFromUtf8(StringValue(yyjson_obj_get(value, name))))); };
         spec.io = CreateDesktopMuonServiceIo(yyjson_obj_get(value, "io"));
+        http_approvals_.services.emplace(id, spec.io.http_approvals);
         ConfigureMuonServiceSqlite(spec.io, std::filesystem::path(data_root_).parent_path() / "muon-sqlite", "");
         if (runtime == "node") nodes_.emplace(id, MuonNodeServiceSpec{
             id, library, StringValue(yyjson_obj_get(value, "entry")),
@@ -295,7 +296,7 @@ class ServiceProcess final {
               cardio::fire_and_forget(SavePolicy("", enabled, std::move(complete)));
             }, [this](std::string startup, auto complete) {
               cardio::fire_and_forget(ConfigureStartup(std::move(startup), std::move(complete)));
-            }}, MuonServiceCommunication{
+            }, http_approvals_}, MuonServiceCommunication{
             [this](const auto& reference, const auto& action, const auto& payload, auto reply) {
               broker_->Request(reference, action, payload, std::move(reply));
             }, [this](const auto& reference) { broker_->Release(reference); },
@@ -637,6 +638,7 @@ class ServiceProcess final {
   std::shared_ptr<void> security_;
   std::shared_ptr<Handle> listener_;
   std::shared_ptr<Handle> bootstrap_;
+  DesktopMuonHttpApprovals http_approvals_;
   std::map<std::string, MuonNativeServiceSpec> specs_;
   std::map<std::string, MuonQuickJsServiceSpec> scripts_;
   std::map<std::string, MuonNodeServiceSpec> nodes_;

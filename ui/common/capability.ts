@@ -221,6 +221,7 @@ const defaultMuonCapabilityFunctionPaths = [
   "muon.services.acquire",
   "muon.services.getState",
   "muon.services.setAutostart",
+  "muon.services.requestHttpOrigin",
   "muon.services.watchState",
   "muon.server.createServer",
   "muon.share.getCapabilities",

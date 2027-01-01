@@ -39,6 +39,9 @@ struct MuonServiceUiPolicy {
   std::function<void(bool, std::function<void(const std::string&)>)> set;
   /** Updates trusted launch paths; not exposed by the renderer service API. */
   std::function<void(std::string, std::function<void(const std::string&)>)> configure{};
+  /** Manages service-specific HTTP approvals from the UI control connection only. */
+  std::function<void(std::string, std::string, std::string,
+      std::function<void(std::string, std::string)>)> http{};
 };
 
 /** Typed communication backend sharing the controller's authenticated references. */

@@ -22,6 +22,7 @@
 #include "muon_android_service_peer.h"
 #include "muon_android_service_source.h"
 #include "muon_android_service_http.h"
+#include "services/muon_service_http.h"
 #include "services/muon_service_server.h"
 #include "muon_android_service_plugins.h"
 
@@ -295,6 +296,7 @@ Java_dev_muon_runtime_MuonServiceProcess_nativeCreate(
     MuonNativeServiceSpec spec{read(ids), read(libraries), read(directories), {}};
     spec.io.policy = read(io_policies);
     spec.io.http = CreateAndroidMuonServiceHttp(env);
+    spec.io.http_approvals = std::make_shared<MuonServiceHttpApprovals>(spec.io.policy);
     spec.io.server = CreateMuonServiceListeners;
     spec.io.submit = [state](std::function<void()> work, std::function<void(std::string)> complete) {
       cardio::fire_and_forget(SubmitFile(state, std::move(work), std::move(complete)));
@@ -484,6 +486,17 @@ Java_dev_muon_runtime_MuonServiceProcess_nativeReleaseOwner(
     peer->close();
   }
   state->broker->CloseOwner(identity);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_dev_muon_runtime_MuonServiceProcess_nativeHttpOrigin(JNIEnv* env, jclass, jlong handle,
+    jstring id, jstring operation, jstring origin) {
+  try {
+    const auto& specs = Runtime(handle)->specs;
+    const auto& policy = specs.at(ReadString(env, id)).io.http_approvals;
+    const auto result = policy->Command(ReadString(env, operation), ReadString(env, origin));
+    return MuonAndroidNewJavaString(env, result.c_str());
+  } catch (const std::exception&) { return nullptr; }
 }
 
 extern "C" JNIEXPORT jstring JNICALL

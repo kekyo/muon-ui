@@ -7,6 +7,7 @@
 #include <chrono>
 #include <map>
 #include <mutex>
+#include <set>
 
 /** Cancellation shared by the owner dispatcher and the active platform transport. */
 class MuonServiceIoCancellation final {
@@ -45,9 +46,28 @@ inline constexpr size_t MuonHttpBodyLimit = 1024 * 1024;
 inline constexpr size_t MuonHttpHeaderLimit = 64 * 1024;
 /** @return Total request deadline, checked before an operation enters the platform pool. */
 int MuonServiceHttpTimeout(const std::string& parameters);
+/** Approvals for a single service, shared across its generations in one host. */
+class MuonServiceHttpApprovals final {
+ public:
+  /** @param policy Trusted per-service I/O declaration. */
+  explicit MuonServiceHttpApprovals(const std::string& policy);
+  /** @param origin Fully normalized origin of the next hop. @returns Current user permission. */
+  bool Allows(const std::string& origin);
+  /** Native UI administration only. Never dispatched via service I/O.
+   * @param operation Validation or a user decision. @param value Individual HTTPS origin.
+   * @returns JSON response for the UI.
+   */
+  std::string Command(const std::string& operation, const std::string& value);
+ private:
+  bool enabled_ = false;
+  std::mutex mutex_;
+  std::set<std::string> session_;
+};
+
 /** Validates policy before every hop, forwards cancellation, and encodes the requested result. */
 MuonServiceIoReply RunMuonServiceHttp(const std::string& policy, const MuonServiceIoRequest& request,
-    const MuonServiceHttpTransport& transport, MuonServiceIoCancellation& cancel);
+    const MuonServiceHttpTransport& transport, MuonServiceIoCancellation& cancel,
+    const std::shared_ptr<MuonServiceHttpApprovals>& approvals = {});
 /** @return Validated normalized URL components. Throws invalid-input for unsupported authority or syntax. */
 MuonServiceHttpHop ParseMuonServiceHttpUrl(const std::string& url);
 /** Stores a response header, combining repeated values and normalizing the name. */

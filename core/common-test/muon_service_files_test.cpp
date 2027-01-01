@@ -30,6 +30,30 @@ int main() {
   assert(fetch(fixed, "https://other.example.org/") == "permission-denied");
   assert(fetch(fixed, "https://example.org:444/") == "permission-denied");
   assert(visits == 3);
+  const std::string dynamic = R"({"http":{"origins":[],"userApprovedOrigins":{"enabled":true,"httpsOnly":true}}})";
+  auto grants = std::make_shared<MuonServiceHttpApprovals>(dynamic);
+  const auto allowed = [&](const auto& approvals) {
+    try {
+      return RunMuonServiceHttp(dynamic, {"http.request",R"({"url":"https://example.org/test"})",{}},
+                                transport, http_cancel, approvals).code.empty();
+    } catch (const MuonServiceIoError& error) { assert(error.code=="permission-denied"); return false; }
+  };
+  assert(!allowed(grants));
+  assert(grants->Command("checkHttpOrigin", "HTTPS://Example.org:443/") == R"({"origin":"https://example.org"})");
+  assert(!allowed(grants));
+  grants->Command("approveHttpOrigin", "https://example.org");
+  assert(allowed(grants));
+  assert(!allowed(std::make_shared<MuonServiceHttpApprovals>(dynamic)));
+  for (const auto& value : {"http://example.org", "https://*.example.org", "https://example.org/a",
+                            "https://bad@host", "https://example.org?q"}) {
+    bool rejected = false;
+    try { grants->Command("approveHttpOrigin", value); } catch (const std::exception&) { rejected = true; }
+    assert(rejected);
+  }
+  bool disabled = false;
+  try { MuonServiceHttpApprovals(fixed).Command("approveHttpOrigin", "https://example.org"); }
+  catch (const std::exception&) { disabled = true; }
+  assert(disabled);
   const auto root = std::filesystem::temp_directory_path() / ("muon-files-" + std::to_string(std::random_device{}()));
   std::filesystem::create_directories(root / "data");
   struct Cleanup { std::filesystem::path root; ~Cleanup() { std::filesystem::remove_all(root); } } cleanup{root};

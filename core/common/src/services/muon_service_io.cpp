@@ -117,7 +117,7 @@ std::function<void()> MuonServiceIo::Run(MuonServiceIoRequest request, std::func
     state->settings.submit([state, cancel, reply, http, request = std::move(request)] {
       try {
         cancel->Check();
-        if (http) *reply = RunMuonServiceHttp(state->settings.policy, request, state->settings.http, *cancel);
+        if (http) *reply = RunMuonServiceHttp(state->settings.policy, request, state->settings.http, *cancel, state->settings.http_approvals);
         else *reply = RunMuonServiceFile(state->directory, state->settings.policy, request, cancel->cancelled);
       }
       catch (const MuonServiceIoError& error) { reply->code = error.code; reply->message = error.what(); }

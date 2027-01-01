@@ -22,6 +22,18 @@ it("allows the loopback listener when no outbound HTTP origins were granted", ()
     internet: true,
     cleartextHosts: ["127.0.0.1"],
   });
+  expect(
+    getAndroidServiceNetwork([
+      {
+        io: {
+          http: {
+            origins: [],
+            userApprovedOrigins: { enabled: true, httpsOnly: true },
+          },
+        },
+      },
+    ]),
+  ).toEqual({ internet: true, cleartextHosts: [] });
   expect(getAndroidServiceNetwork([])).toEqual({
     internet: false,
     cleartextHosts: [],

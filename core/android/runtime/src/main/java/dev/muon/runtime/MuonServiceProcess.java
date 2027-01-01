@@ -361,6 +361,10 @@ final class MuonServiceProcess {
                 reply(client, request, new JSONObject().put("released", released), null);
             } else if ("getState".equals(operation)) {
                 reply(client, request, snapshot(id), null);
+            } else if ("checkHttpOrigin".equals(operation) || "approveHttpOrigin".equals(operation)) {
+                String value = nativeHttpOrigin(nativeHandle, id, operation, command.getString("origin"));
+                if (value == null) throw new SecurityException("HTTP origin is unavailable for this service");
+                reply(client, request, new JSONObject(value), null);
             } else if ("setAutostart".equals(operation)) {
                 Object enabled = command.get("enabled");
                 if (!(enabled instanceof Boolean)) throw new IllegalArgumentException("Autostart must be boolean");
@@ -631,6 +635,7 @@ final class MuonServiceProcess {
     private static native void nativeRunTask(long handle, long task);
     private static native void nativeActivate(long handle);
     private static native void nativeRetryResidentStart(long handle, String id, long generation);
+    private static native String nativeHttpOrigin(long handle, String id, String operation, String origin);
     private static native String nativeSetAutostart(long handle, String id, boolean enabled);
     private static native void nativeSaved(long handle, long task, String error);
     private static native String nativeAcquire(long handle, String id, String owner);

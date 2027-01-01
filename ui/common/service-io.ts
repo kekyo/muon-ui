@@ -16,6 +16,11 @@ export interface MuonServiceIoPolicy {
   };
   /** Exact allowed HTTP and HTTPS origins. */ readonly http?: {
     readonly origins: readonly string[];
+    /** Allow a native confirmation for additional individual HTTPS origins. */
+    readonly userApprovedOrigins?: {
+      readonly enabled: boolean;
+      readonly httpsOnly: true;
+    };
   };
   /** File areas available through the portable SDK. */
   readonly fs?: {
@@ -106,7 +111,27 @@ export const resolveServiceIo = async (
   }
   let http: MuonServiceIoPolicy["http"];
   if (io.http !== undefined) {
-    const { origins } = object(io.http, label + ".http", ["origins"]);
+    const { origins = [], userApprovedOrigins } = object(
+      io.http,
+      label + ".http",
+      ["origins", "userApprovedOrigins"],
+    );
+    let approvals: { enabled: boolean; httpsOnly: true } | undefined;
+    if (userApprovedOrigins !== undefined) {
+      const grant = object(
+        userApprovedOrigins,
+        label + ".http.userApprovedOrigins",
+        ["enabled", "httpsOnly"],
+      );
+      if (
+        typeof grant.enabled !== "boolean" ||
+        (grant.httpsOnly !== undefined && grant.httpsOnly !== true)
+      )
+        throw new Error(
+          label + ": only individual HTTPS approvals are supported",
+        );
+      approvals = { enabled: grant.enabled, httpsOnly: true };
+    }
     if (!Array.isArray(origins) || origins.length > 128)
       throw new Error(label + ".http.origins must list at most 128 origins");
     const normalized = origins.map((value) => {
@@ -118,7 +143,10 @@ export const resolveServiceIo = async (
       const url = new URL(value);
       return url.origin;
     });
-    http = { origins: [...new Set(normalized)] };
+    http = {
+      origins: [...new Set(normalized)],
+      ...(approvals ? { userApprovedOrigins: approvals } : {}),
+    };
   }
   let server: MuonServiceIoPolicy["server"];
   if (io.server !== undefined) {

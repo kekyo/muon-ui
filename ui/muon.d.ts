@@ -370,6 +370,8 @@ declare global {
      * visible in getState/watchState independently of this saved preference.
      */
     readonly setAutostart: (id: string, enabled: boolean) => Promise<void>;
+    /** @param id Service ID. @param origin Individual HTTPS origin. @returns User decision for this service. */
+    readonly requestHttpOrigin:(id:string,origin:string)=>Promise<{origin:string;approved:boolean;persistent:boolean}>;
     /**
      * Observes service state without acquiring a runtime reference.
      * @param id - Logical service identity declared by the application.

@@ -93,6 +93,7 @@ const expectedFunctionPaths = [
   'muon.services.release',
   'muon.services.getState',
   'muon.services.setAutostart',
+  'muon.services.requestHttpOrigin',
   'muon.services.watchState',
   'muon.services.rpc',
   'muon.sqlite.open',

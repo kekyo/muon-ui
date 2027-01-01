@@ -121,6 +121,10 @@ export interface MuonServicesApi {
    * visible in getState/watchState independently of this saved preference.
    */
   readonly setAutostart: (id: string, enabled: boolean) => Promise<void>;
+  /** Ask the user for all-path access to a single HTTPS origin for a configured service.
+   * @param id Service name. @param origin Individual HTTPS origin. @returns The native decision.
+   */
+  readonly requestHttpOrigin: (id:string,origin:string)=>Promise<{origin:string;approved:boolean;persistent:boolean}>;
   /**
    * Observes service state without acquiring a runtime reference.
    * @param id - Logical service identity declared by the application.
@@ -133,7 +137,7 @@ export interface MuonServicesApi {
 }
 
 /** Internal native operation names, interpreted with the authenticated page owner. */
-export type MuonServiceOperation = 'acquire' | 'release' | 'getState' | 'setAutostart' | 'watchState' | 'rpc';
+export type MuonServiceOperation = 'acquire' | 'release' | 'getState' | 'setAutostart' | 'requestHttpOrigin' | 'watchState' | 'rpc';
 
 const checkedId = (id: string): string => {
   if (typeof id !== 'string' || !/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(id))
@@ -259,6 +263,13 @@ export const createMuonServicesApi = (
   getState: async (id) => {
     const serviceId = checkedId(id);
     return checkedState(readObject(await call('getState', JSON.stringify({ serviceId }))), serviceId);
+  },
+  requestHttpOrigin: async (id,origin)=>{
+    const serviceId=checkedId(id);
+    const result=readObject(await call('requestHttpOrigin',JSON.stringify({serviceId,origin})));
+    if(typeof result.origin!=='string'||typeof result.approved!=='boolean'||typeof result.persistent!=='boolean')
+      throw new Error('Invalid HTTP approval response');
+    return {origin:result.origin,approved:result.approved,persistent:result.persistent};
   },
   setAutostart: async (id, enabled) => {
     const serviceId = checkedId(id);

@@ -71,6 +71,8 @@ declare module "muon:services" {
   export const getState: MuonServicesApi["getState"];
   /** Save the autostart preference while preserving other pages' references. */
   export const setAutostart: MuonServicesApi["setAutostart"];
+  /** Request user approval for a single service origin. */
+  export const requestHttpOrigin: MuonServicesApi["requestHttpOrigin"];
   /** Observe initial and changed state without keeping the service running. */
   export const watchState: MuonServicesApi["watchState"];
 }

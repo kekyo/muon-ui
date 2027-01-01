@@ -149,6 +149,34 @@ static std::string NormalizeOrigin(const std::string& value) {
   return origin.origin;
 }
 
+MuonServiceHttpApprovals::MuonServiceHttpApprovals(const std::string& policy) {
+  const auto permissions = Document(policy);
+  const auto http = yyjson_obj_get(yyjson_doc_get_root(permissions.get()), "http");
+  const auto user = yyjson_obj_get(http, "userApprovedOrigins");
+  enabled_ = yyjson_is_true(yyjson_obj_get(user, "enabled")) &&
+             yyjson_is_true(yyjson_obj_get(user, "httpsOnly"));
+}
+
+bool MuonServiceHttpApprovals::Allows(const std::string& origin) {
+  if (!enabled_) return false;
+  std::lock_guard guard(mutex_);
+  return session_.contains(origin);
+}
+
+std::string MuonServiceHttpApprovals::Command(const std::string& operation, const std::string& value) {
+  if (!enabled_) throw MuonServiceIoError("permission-denied", "User approval disabled for this service");
+  const auto origin = NormalizeOrigin(value);
+  if (!origin.starts_with("https://") || origin.size() > 270) Invalid();
+  const auto result = "{\"origin\":" + Quote(origin);
+  if (operation == "checkHttpOrigin") return result + "}";
+  if (operation != "approveHttpOrigin") Invalid();
+  std::lock_guard guard(mutex_);
+  if (!session_.contains(origin) && session_.size() >= 128)
+    throw MuonServiceIoError("resource-exhausted", "Too many approved origins");
+  session_.insert(origin);
+  return result + ",\"approved\":true,\"persistent\":false}";
+}
+
 class ServiceOrigins {
  public:
   explicit ServiceOrigins(yyjson_val* http) {
@@ -167,7 +195,8 @@ class ServiceOrigins {
 };
 
 MuonServiceIoReply RunMuonServiceHttp(const std::string& policy, const MuonServiceIoRequest& request,
-    const MuonServiceHttpTransport& transport, MuonServiceIoCancellation& cancel) {
+    const MuonServiceHttpTransport& transport, MuonServiceIoCancellation& cancel,
+    const std::shared_ptr<MuonServiceHttpApprovals>& approvals) {
   const auto permissions = Document(policy);
   const ServiceOrigins origins(yyjson_obj_get(yyjson_doc_get_root(permissions.get()), "http"));
   const auto options = Document(request.parameters);
@@ -198,7 +227,8 @@ MuonServiceIoReply RunMuonServiceHttp(const std::string& policy, const MuonServi
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(MuonServiceHttpTimeout(request.parameters));
   for (unsigned redirects = 0;; ++redirects) {
     cancel.Check();
-    if (!origins.Allows(hop) || !transport) throw MuonServiceIoError("permission-denied", "HTTP destination is not allowed");
+    if (!transport || (!origins.Allows(hop) && !(approvals && approvals->Allows(hop.origin))))
+      throw MuonServiceIoError("permission-denied", "HTTP destination is not allowed");
     hop.timeout_ms = static_cast<int>(std::chrono::ceil<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count());
     if (hop.timeout_ms <= 0) throw MuonServiceIoError("timeout", "HTTP deadline expired");
     const auto response = transport(hop, cancel);

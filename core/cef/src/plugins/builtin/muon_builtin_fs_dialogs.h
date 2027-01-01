@@ -7,6 +7,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -16,6 +17,13 @@ class dispatcher;
 }
 
 namespace muon_internal {
+#if defined(__linux__)
+/** Show a native approval prompt on the GTK dispatcher.
+ * @param message Trusted normalized destination and service.
+ * @param complete Receives the chosen duration or denial.
+ */
+void ConfirmMuonHttpOrigin(const std::string& message, std::function<void(int)> complete);
+#endif
 
 /**
  * Native filesystem dialog operation type.

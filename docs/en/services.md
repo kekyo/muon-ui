@@ -286,6 +286,10 @@ Native or Node.js services can refer to their private directory via `context.dat
   await context.fs.writeBytes('state.bin', initial, { signal: call.signal });
   ```
 
+To let users register destinations, set `"userApprovedOrigins": { "enabled": true, "httpsOnly": true }` under the service's `io.http`. The fixed `origins` list can be empty. Android adds the Internet permission without extending cleartext access.
+
+When a permitted page calls `await muon.services.requestHttpOrigin('worker', 'https://example.org')`, a native confirmation identifies the service and the normalized destination. Approval permits all paths on the origin for this service. The result contains `origin`, `approved` and `persistent`, indicating whether permission survives restart. Page network access stays unchanged. Services cannot open the prompt themselves.
+
 Register the [HTTP example](../../sdk/examples/services/http.ts) as `worker` to enter a URL and inspect its response in the sample's HTTP service panel. `io.http.origins` applies per service. `https://Example.org:443/` and `https://example.org` represent the same origin. Request paths and queries can vary. The host checks the initial destination and each redirect before sending and stops with `permission-denied` if the destination is unauthorized.
 
 - `context.http.request({ url, method, headers, body, responseType, signal })` returns `status`, lowercase `headers` and `body`. The default body is binary. Select `responseType: 'text'` for UTF-8. Responses with a 4xx or 5xx status carry ordinary response data. Each redirect must target an allowed origin, with a maximum of five redirects. HTTPS uses the operating system's certificate trust and hostname checks. The request and response body limits are each 1 MiB. A generation can have eight requests in flight. `timeoutMs` covers the whole request including redirects. It defaults to 30000 and accepts values from 1 through 120000.

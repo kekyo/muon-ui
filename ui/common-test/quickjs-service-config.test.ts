@@ -390,6 +390,27 @@ it("packages declared binary assets by logical name and observes changes to thei
   ).rejects.toThrow(/outside|escapes/iu);
 });
 
+it("allows a service to request only explicit HTTPS approvals without fixed grants", async () => {
+  const { resolveServiceIo } = await import("../common/service-io.ts");
+  const userApprovedOrigins = { enabled: true, httpsOnly: true };
+  expect(
+    await resolveServiceIo(
+      { http: { userApprovedOrigins } },
+      ".",
+      undefined,
+      "service",
+    ),
+  ).toEqual({ http: { origins: [], userApprovedOrigins } });
+  await expect(
+    resolveServiceIo(
+      { http: { userApprovedOrigins: { enabled: true, httpsOnly: false } } },
+      ".",
+      undefined,
+      "service",
+    ),
+  ).rejects.toThrow();
+});
+
 it("limits service HTTP grants to complete, explicit origins", async () => {
   const { resolveServiceIo } = await import("../common/service-io.ts");
   await expect(

@@ -3,6 +3,7 @@
  * Under MIT.
  */
 #include "muon_service_io_desktop.h"
+#include "services/muon_service_http.h"
 #include "muon_service_http_desktop.h"
 #include "services/muon_service_server.h"
 #include "muon_service_policy.h"
@@ -30,9 +31,20 @@ MuonServiceIoSettings CreateDesktopMuonServiceIo(yyjson_val* policy) {
 #else
   settings.http = RunDesktopMuonServiceHttp;
 #endif
+  settings.http_approvals = std::make_shared<MuonServiceHttpApprovals>(settings.policy);
   settings.server = CreateMuonServiceListeners;
   settings.submit = [](std::function<void()> work, std::function<void(std::string)> completed) {
     cardio::fire_and_forget(FileWork(std::move(work), std::move(completed)));
   };
   return settings;
+}
+
+void DesktopMuonHttpApprovals::operator()(std::string id, std::string operation, std::string origin,
+    std::function<void(std::string, std::string)> complete) const {
+  const auto found = services.find(id);
+  if (found == services.end()) { complete({}, "Unknown service"); return; }
+  auto reply = std::make_shared<std::string>();
+  cardio::fire_and_forget(FileWork(
+      [policy = found->second, operation, origin, reply] { *reply = policy->Command(operation, origin); },
+      [reply, complete](std::string error) { complete(std::move(*reply), std::move(error)); }));
 }

@@ -159,6 +159,7 @@ it.each(["simple", "validate"] as const)(
         "muon.services.release",
         "muon.services.getState",
         "muon.services.setAutostart",
+        "muon.services.requestHttpOrigin",
         "muon.services.watchState",
         "muon.services.rpc",
         "muon.environments.getAutostart",
@@ -213,6 +214,12 @@ it.each(["simple", "validate"] as const)(
             },
             script: { runtime: "quickjs", script, autostart: true },
             resident: {
+              io: {
+                http: {
+                  origins: [],
+                  userApprovedOrigins: { enabled: true, httpsOnly: true },
+                },
+              },
               library,
               autostart: true,
               config: { port: String(ports[0]) },
@@ -346,6 +353,39 @@ it.each(["simple", "validate"] as const)(
       diagnostic += login.stdout + login.stderr;
       const atLogin = await probe();
       await start(false);
+      const decide = async (keys: string[]) => {
+        await evaluate(
+          "globalThis.decision = serviceApi.requestHttpOrigin('resident','https://Example.org:443/');return true;",
+        );
+        const dialog = await execute(
+          "xdotool",
+          [
+            "search",
+            "--sync",
+            "--onlyvisible",
+            "--name",
+            "^Service network access$",
+          ],
+          { timeout: 8000 },
+        );
+        const id = dialog.stdout.trim().split("\n")[0]!;
+        await execute(
+          "xdotool",
+          ["windowfocus", "--sync", id, "key", ...keys],
+          { timeout: 5000 },
+        );
+        return await evaluate("return await globalThis.decision;");
+      };
+      expect(await decide(["Escape"])).toEqual({
+        origin: "https://example.org",
+        approved: false,
+        persistent: false,
+      });
+      expect(await decide(["Tab", "Return"])).toEqual({
+        origin: "https://example.org",
+        approved: true,
+        persistent: false,
+      });
       expect(await evaluate("return await settingsApi.getAutostart();")).toBe(
         false,
       );

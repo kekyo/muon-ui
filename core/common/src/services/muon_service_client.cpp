@@ -178,6 +178,7 @@ static cardio::promise<std::string> Call(std::shared_ptr<MuonServiceClientImpl> 
                                         std::string operation, std::string json) {
   if (operation != "acquire" && operation != "release" && operation != "getState" &&
       operation != "setAutostart" && operation != "watchState" && operation != "rpc" &&
+      operation != "checkHttpOrigin" && operation != "approveHttpOrigin" &&
       operation != "getUiAutostart" && operation != "setUiAutostart" && operation != "configureStartup")
     throw std::invalid_argument("Unsupported service client operation");
   auto doc = std::unique_ptr<yyjson_doc, decltype(&yyjson_doc_free)>(
@@ -205,6 +206,9 @@ static cardio::promise<std::string> Call(std::shared_ptr<MuonServiceClientImpl> 
       if (!yyjson_is_obj(arguments)) throw std::invalid_argument("Service RPC payload must be an object");
       payload += ",\"action\":" + Json(yyjson_obj_get(root, "action")) + ",\"payload\":" + Json(arguments);
     }
+  } else if (operation == "checkHttpOrigin" || operation == "approveHttpOrigin") {
+    Text(root, "origin");
+    payload += ",\"origin\":" + Json(yyjson_obj_get(root, "origin"));
   } else if (operation == "setAutostart" || operation == "setUiAutostart") {
     auto* enabled = yyjson_obj_get(root, "enabled");
     if (!yyjson_is_bool(enabled)) throw std::invalid_argument("enabled must be boolean");

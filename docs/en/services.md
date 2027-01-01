@@ -331,6 +331,10 @@ With C ABI v3, start the same operations through `muon_service_context.io->reque
 
 A page reference keeps the service running. When autostart is enabled, the host also holds one resident reference per service.
 
+In the [retained copy example](../../sdk/examples/services/retained-copy.ts), `copy` takes the invocation's `signal` and is canceled when the page releases the reference. `submit` takes a work lease with `retainWork()` and returns a job ID before the copy completes. Pass that ID to `cancel` to interrupt only that copy.
+
+`progress` reports phase changes. Reopen the page and call `snapshot` to retrieve active jobs and recent results. The live service retains up to 32 entries. On Android set `config.androidForeground` to the string `"true"` and declare `dataSync`. The example combines purposes across active jobs and passes an empty list after the last job. Promotion failures are recorded. An OS time limit can stop the service and interrupt outstanding I/O.
+
 When a QuickJS service accepts work that must continue after the page closes, call `const release = context.retainWork!()`. Call `release()` when that job completes or fails. Each job has its own release function. The last release lets the host stop the service once its other references are gone. A job retains only the current generation. Check `context.retainWork` for host support.
 
 | Operation | Effect |

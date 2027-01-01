@@ -47,6 +47,30 @@ public final class MuonServiceDispatcherTest {
     @Test public void closesFdClientBeforePluginRuntime() throws Exception { exercise(false); }
     @Test public void retainsPluginCodeUntilTheLastFdClientDrains() throws Exception { exercise(true); }
 
+    @Test public void managesIndividualApprovalsInTheServiceProcess() throws Exception {
+        var context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        var client = new AtomicReference<MuonServiceClient>();
+        var intent = new Intent(context, MuonServiceRpcActivity.class)
+                .putExtra("owner", "origin-approval").putExtra("deferHost", true);
+        var command = new JSONObject().put("serviceId", "httpQuick").put("origin", "https://Example.org:443/");
+        try (ActivityScenario<MuonServiceRpcActivity> scenario = ActivityScenario.launch(intent)) {
+            scenario.onActivity(current -> client.set(new MuonServiceClient(current)));
+            assertEquals("https://example.org", request(client.get(), "checkHttpOrigin", command).getString("origin"));
+            request(client.get(), "revokeHttpOrigin", command);
+            assertFalse(request(client.get(), "approveHttpOrigin", command).getBoolean("persistent"));
+            assertTrue(request(client.get(), "persistHttpOrigin", command).getBoolean("persistent"));
+            var service = new JSONObject().put("serviceId", "httpQuick");
+            var origins = request(client.get(), "getApprovedHttpOrigins", service).getJSONArray("origins");
+            assertEquals(1, origins.length());
+            assertEquals("https://example.org", origins.getJSONObject(0).getString("origin"));
+            assertTrue(origins.getJSONObject(0).getBoolean("persistent"));
+            assertTrue(request(client.get(), "revokeHttpOrigin", command).getBoolean("revoked"));
+            assertEquals(0, request(client.get(), "getApprovedHttpOrigins", service).getJSONArray("origins").length());
+        } finally {
+            if (client.get() != null) InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> client.get().close());
+        }
+    }
+
     @Test public void closesBeforeTheBinderDescriptorArrives() throws Exception {
         var context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         Intent intent = new Intent(context, MuonServiceRpcActivity.class)

@@ -223,6 +223,8 @@ const defaultMuonCapabilityFunctionPaths = [
   "muon.services.setAutostart",
   "muon.services.watchState",
   "muon.server.createServer",
+  "muon.share.getCapabilities",
+  "muon.share.send",
   "muon.activation.getPendingEvents",
   "muon.activation.watchEvents",
   "muon.activation.acknowledgeEvent",
@@ -1433,7 +1435,10 @@ const createModuleSource = (rule: ResolvedRule): string => {
       ),
     ].join("\n");
   }
-  if (rule.backend === "cef" && ["muon.documents","muon.activation"].includes(rule.namespace)) {
+  if (
+    rule.backend === "cef" &&
+    ["muon.documents", "muon.activation"].includes(rule.namespace)
+  ) {
     return [
       __MUON_ABORT_SOURCE__,
       __MUON_SERVICE_RENDERER_SOURCE__,
@@ -1446,7 +1451,9 @@ const createModuleSource = (rule: ResolvedRule): string => {
       "};",
       "MuonServiceRenderer.installMuonCefDocumentsApi(docs, name => " +
         JSON.stringify(authorized.map(([name]) => name)) +
-        ".includes(name), runAbortable, " + (rule.namespace === "muon.activation") + ");",
+        ".includes(name), runAbortable, " +
+        (rule.namespace === "muon.activation") +
+        ");",
       ...exportedFunctions.map(
         ([name]) => `export const ${name} = docs.${name};`,
       ),
@@ -1489,6 +1496,14 @@ const createModuleSource = (rule: ResolvedRule): string => {
         exportName === "removeTray"),
   );
   const exports = exportedFunctions.map(([exportName, functionPath]) => {
+    if (rule.backend === "cef" && functionPath === "muon.share.getCapabilities")
+      return createJsonQueryExport(exportName, rule.id, functionPath);
+    if (rule.backend === "cef" && functionPath === "muon.share.send")
+      return (
+        "export const send = async () => await __muonCall(" +
+        JSON.stringify(rule.id) +
+        ", 'muon.share.send', []);"
+      );
     if (rule.backend === "cef" && rule.namespace === "muon.launcher")
       return `export const ${exportName} = __muonLauncher[${JSON.stringify(exportName)}];`;
     if (rule.namespace === "muon.sqlite")

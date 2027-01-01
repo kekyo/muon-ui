@@ -13,6 +13,8 @@ import {
 import type { MuonWebViewRpcClient } from '../android/renderer/webview-rpc.js';
 
 const expectedFunctionPaths = [
+  'muon.share.getCapabilities',
+  'muon.share.send',
   'muon.activation.getPendingEvents',
   'muon.activation.watchEvents',
   'muon.activation.acknowledgeEvent',
@@ -146,6 +148,7 @@ describe('muon Android API metadata', () => {
     });
 
     expect(Object.keys(api)).toEqual([
+      'share',
       'activation',
       'app',
       'browser',

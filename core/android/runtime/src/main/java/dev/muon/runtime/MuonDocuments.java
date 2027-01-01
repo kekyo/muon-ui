@@ -132,6 +132,12 @@ final class MuonDocuments {
         try {
             if (args.length() != 1) throw new IllegalArgumentException("Invalid document request");
             JSONObject options = args.getJSONObject(0);
+            if (name.equals("send")) {
+                Call call = new Call(id, name, options, completion);
+                calls.put(id, call);
+                files.execute(() -> share(call));
+                return;
+            }
             if (name.equals("acknowledgeEvent")) {
                 MuonActivation.acknowledge(options.getString("id"));
                 completion.completeVoid();
@@ -145,7 +151,8 @@ final class MuonDocuments {
                     JSONArray result = new JSONArray();
                     for (MuonActivation.Event event : events) {
                         JSONObject record = new JSONObject().put("eventId", event.id)
-                                .put("type", event.type).put("url", event.url);
+                                .put("type", event.type).put("url", event.url)
+                                .put("text", event.text).put("title", event.title);
                         JSONArray items = new JSONArray();
                         for (Uri uri : event.uris) {
                             call.check();
@@ -283,6 +290,67 @@ final class MuonDocuments {
             }
         }
         return result.toString();
+    }
+
+    private void share(Call call) {
+        try {
+            call.check();
+            String title = call.options.optString("title", "");
+            String text = call.options.optString("text", "");
+            JSONArray paths = call.options.has("files") ? call.options.getJSONArray("files") : new JSONArray();
+            if (paths.length() > 32 || title.length() > 1024 || text.length() > 65536 ||
+                    (text.isEmpty() && paths.length() == 0)) throw new IOException("Invalid share");
+            ArrayList<Uri> streams = new ArrayList<>();
+            File cache = new File(activity.getCacheDir(), "muon-share");
+            File[] previous = cache.listFiles();
+            if (previous != null) for (File file : previous) {
+                if (file.lastModified() < System.currentTimeMillis() - 86400000L) file.delete();
+            }
+            String mime = null;
+            for (int i = 0; i < paths.length(); ++i) {
+                call.check();
+                File source = localFile(new JSONObject().put("path", paths.getString(i)));
+                if (!source.isFile() || (!cache.isDirectory() && !cache.mkdirs()))
+                    throw new IOException("Unavailable share file");
+                String name = source.getName();
+                String ext = name.contains(".") ? name.substring(name.lastIndexOf('.')) : "";
+                File copy = File.createTempFile("file", ext, cache);
+                try (InputStream input = new FileInputStream(source);
+                     OutputStream output = new FileOutputStream(copy)) {
+                    transfer(call, input, output, source.length(), false);
+                }
+                Uri uri = androidx.core.content.FileProvider.getUriForFile(activity,
+                        activity.getPackageName() + ".muon.share", copy, name);
+                streams.add(uri);
+                String itemType = resolver.getType(uri);
+                mime = mime == null ? itemType : mime.equals(itemType) ? mime : "*/*";
+            }
+            Intent share = new Intent(streams.size() > 1 ? Intent.ACTION_SEND_MULTIPLE : Intent.ACTION_SEND);
+            share.setType(streams.isEmpty() ? "text/plain" : mime == null ? "*/*" : mime);
+            if (!title.isEmpty()) share.putExtra(Intent.EXTRA_SUBJECT, title);
+            if (!text.isEmpty()) share.putExtra(Intent.EXTRA_TEXT, text);
+            if (!streams.isEmpty()) {
+                if (streams.size() > 1) share.putParcelableArrayListExtra(Intent.EXTRA_STREAM, streams);
+                else share.putExtra(Intent.EXTRA_STREAM, streams.get(0));
+                ClipData clip = ClipData.newRawUri("Shared files", streams.get(0));
+                for (int i = 1; i < streams.size(); ++i) clip.addItem(new ClipData.Item(streams.get(i)));
+                share.setClipData(clip);
+                share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            }
+            activity.runOnUiThread(() -> {
+                if (!calls.remove(call.id, call)) return;
+                try {
+                    activity.startActivity(Intent.createChooser(share, title));
+                    call.completion.completeString("{\"status\":\"opened\"}");
+                } catch (RuntimeException failure) {
+                    call.completion.fail("Share chooser unavailable");
+                }
+            });
+        } catch (Exception error) {
+            activity.runOnUiThread(() -> {
+                if (calls.remove(call.id, call)) call.completion.fail("Share preparation failed");
+            });
+        }
     }
 
     private File localFile(JSONObject request) throws Exception {

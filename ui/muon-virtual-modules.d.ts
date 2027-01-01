@@ -3,6 +3,13 @@
 // Under MIT.
 // https://github.com/kekyo/muon-ui
 
+declare module "muon:share" {
+  /** Check sharing support. */
+  export const getCapabilities: MuonShareApi["getCapabilities"];
+  /** Share plain text and app-local files. */
+  export const send: MuonShareApi["send"];
+}
+
 declare module "muon:activation" {
   /** Get pending launch requests. */
   export const getPendingEvents: MuonActivationApi["getPendingEvents"];

@@ -226,6 +226,14 @@ Lock contention yields `busy`, constraint violations yield `constraint` and SQL 
 
 A handle exposes `call(method, args, options?)`, `subscribe(event, listener)`, and `release()`. Each acquisition owns a distinct reference, also reclaimed when its page disappears. See the [service guide](services.md) for types, callback lifetime, events, and behavior after OFF.
 
+## muon.share namespace
+
+On Android, `await muon.share.send({ title, text, files })` opens the system chooser. Supply paths under the application's files directory. Recipients get temporary read access to staged copies. A `status` of `opened` reports only that the chooser was requested. Cancellation, handoff and processing by the recipient remain unknown.
+
+To receive shares, add a declaration such as `"share": { "receive": { "mimeTypes": ["text/plain", "image/*"], "multiple": true } }` to `muon.json`. The `share` event under `muon.activation` delivers `text` and up to 32 `documents`. Choose a local destination independently of the incoming display name.
+
+`getCapabilities()` reports `send` and `receive` separately. Neither is supported by the current CEF integration on Windows or Linux.
+
 ## muon.activation namespace
 
 Declare supported launches in `muon.json`.

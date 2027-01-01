@@ -48,6 +48,16 @@
                 <data android:scheme="content" android:mimeType="{{mime}}" />
             </intent-filter>
 {{end}}
+{{for mime shareTypes}}
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+{{if shareMultiple}}
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+{{end}}
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="{{mime}}" />
+            </intent-filter>
+{{end}}
         </activity>
 {{if servicesEnabled}}
         <receiver android:name="dev.muon.runtime.MuonServiceBootReceiver"

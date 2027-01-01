@@ -84,6 +84,7 @@ public final class MuonActivity extends Activity {
             if (getIntent().getBooleanExtra("validate-permissions", false)) {
                 config.getJSONObject("plugin").put("mode", "validate");
             }
+            config.put("share", new JSONObject("{\"receive\":{\"mimeTypes\":[\"text/plain\",\"image/*\"],\"multiple\":true}}"));
             config.put("activation", new JSONObject("{\"urlSchemes\":[\"muontest\"]," +
                     "\"fileTypes\":[{\"mimeTypes\":[\"text/plain\"]}]}"));
             host.start("", new MuonAppConfig(config));

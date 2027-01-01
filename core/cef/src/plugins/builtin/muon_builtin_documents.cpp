@@ -291,6 +291,20 @@ static const muon_plugin_function_metadata functions[] = {
     {"__list", reinterpret_cast<muon_native_function>(&ListChildren), {MUON_RENDERER_SCOPED_ARGS(1), &str, &str}, "list"},
 };
 
+static void ShareCapabilities(muon_completion_func completion) {
+  CompleteMuonString(completion, R"({"send":{"state":"unsupported","reason":"Use document export"},"receive":{"state":"unsupported","reason":"Use file associations"}})");
+}
+static void SendShare(muon_completion_func completion) {
+  CompleteMuonError(completion, "System sharing is unavailable on this desktop");
+}
+static const muon_plugin_function_metadata share_query{
+    "__getCapabilities", reinterpret_cast<muon_native_function>(&ShareCapabilities),
+    {0, nullptr, &str}, "getCapabilities"};
+static const muon_plugin_function_metadata share_send{
+    "__send", reinterpret_cast<muon_native_function>(&SendShare),
+    {0, nullptr, &empty}, "send"};
+static const muon_plugin_function_metadata* const share_functions[] = {&share_query, &share_send, nullptr};
+
 static const muon_plugin_function_metadata activation_functions[] = {
     {"__getPendingEvents", reinterpret_cast<muon_native_function>(&Pending), {MUON_RENDERER_SCOPED_ARGS(0), nullptr, &str}, "getPendingEvents"},
     {"__watchEvents", reinterpret_cast<muon_native_function>(&Pending), {MUON_RENDERER_SCOPED_ARGS(0), nullptr, &str}, "watchEvents"},
@@ -371,7 +385,13 @@ const muon_plugin_metadata* GetMuonBuiltinDocumentsMetadata() {
       muon_internal::pointers.data()};
   static const muon_plugin_namespace activation{"muon.activation", kMuonActivationSetupScript,
       muon_internal::activation_pointers.data()};
-  static const muon_plugin_namespace* const namespaces[] = {&space, &activation, nullptr};
+  static const muon_plugin_namespace share{"muon.share", R"JS(
+    if (isAllowed("getCapabilities")) Object.defineProperty(namespace,"getCapabilities",{
+      enumerable:true,value:async()=>JSON.parse(await namespace.__getCapabilities())});
+    if (isAllowed("send")) Object.defineProperty(namespace,"send",{
+      enumerable:true,value:async()=>await namespace.__send()});
+  )JS", muon_internal::share_functions};
+  static const muon_plugin_namespace* const namespaces[] = {&space, &activation, &share, nullptr};
   static const muon_plugin_metadata metadata{namespaces, nullptr, &muon_internal::ReleaseDocuments};
   return &metadata;
 }

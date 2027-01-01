@@ -21,6 +21,8 @@ declare global {
     readonly app?: MuonAppApi;
     /** Operating system launches available to this page. */
     readonly activation?: MuonActivationApi;
+    /** Platform sharing features. */
+    readonly share?: MuonShareApi;
     /** Browser and native window operations for the current muon window. */
     readonly browser: MuonBrowserApi;
     /** Launcher update controls exposed by muon. */
@@ -1539,13 +1541,35 @@ declare global {
     /** Stable across reloads until acknowledgment in this process. */
     readonly eventId: string;
     /** User operation that launched or reactivated this application. */
-    readonly type: "open-files" | "open-url";
+    readonly type: "open-files" | "open-url" | "share";
+    /** Untrusted title offered by the sender. */
+    readonly title?: string;
+    /** Shared plain text. */
+    readonly text?: string;
     /** Untrusted custom URL when opening a link. */
     readonly url?: string;
     /** Read-only grants scoped to the receiving page. */
     readonly documents: readonly MuonDocument[];
     /** At least one document is unavailable and may require selection. */
     readonly unavailable?: boolean;
+  }
+
+  /** OS sharing support. */
+  interface MuonShareApi {
+    /** @returns Separate capabilities for sending and receiving. */
+    getCapabilities(): Promise<{
+      send: MuonFeatureSupport;
+      receive: MuonFeatureSupport;
+    }>;
+    /**
+     * @param options Optional title, plain text and app-local file paths.
+     * @returns Confirmation that the chooser opened. Completion by another app is unknown.
+     */
+    send(options: {
+      title?: string;
+      text?: string;
+      files?: readonly string[];
+    }): Promise<{ status: "opened" }>;
   }
 
   /** Launch requests independent of local notification interactions. */
@@ -1558,7 +1582,9 @@ declare global {
      * @param listener Receives pending and subsequently arriving events.
      * @returns A subscription that stops on close or navigation.
      */
-    watchEvents(listener:(event:MuonActivationEvent)=>void):Promise<AsyncDisposable & {close():Promise<void>}>;
+    watchEvents(
+      listener: (event: MuonActivationEvent) => void,
+    ): Promise<AsyncDisposable & { close(): Promise<void> }>;
   }
 
   /** Aggregated observable window state. Null means unknown. */

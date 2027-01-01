@@ -50,6 +50,8 @@ export interface MuonAndroidCapabilityIds {
   readonly 'muon.services': string;
   /** Capability for connections owned by this document. */
   readonly 'muon.sqlite': string;
+  /** Android system sharing. */
+  readonly 'muon.share'?: string;
   /** External launch delivery capability. */
   readonly 'muon.activation'?: string;
   /** Capability for application lifecycle queries. */
@@ -425,6 +427,13 @@ export interface MuonAndroidSimpleApi {
     readonly settings: MuonAndroidSettingsApi;
     /** Android notification channel operations. */
     readonly notifications: MuonAndroidNotificationsApi;
+  };
+  /** Share text or app-local files through the system chooser. */
+  readonly share: {
+    /** Inspect sending and receiving separately. */
+    getCapabilities(): Promise<unknown>;
+    /** @param options Selected text and files. @returns Chooser status. */
+    send(options: {title?:string;text?:string;files?:readonly string[]}):Promise<{status:'opened'}>;
   };
   /** External launches queued before and after page initialization. */
   readonly activation: ReturnType<typeof createActivation>;
@@ -995,6 +1004,11 @@ export const createMuonAndroidSimpleApi = (
   allowed?: ReadonlySet<string>
 ): MuonAndroidSimpleApi =>
   Object.freeze({
+    share: Object.freeze({
+      getCapabilities: async () => await parseNativeJson(client.call(capabilityIds['muon.share'] ?? 'share-capability','muon.share.getCapabilities',[])),
+      send: async (options:{title?:string;text?:string;files?:readonly string[]}) =>
+        await parseNativeJson<{status:'opened'}>(client.call(capabilityIds['muon.share'] ?? 'share-capability','muon.share.send',[options])),
+    }),
     activation: createActivation(
       async (name,id) => await client.call(capabilityIds['muon.activation'] ?? 'activation-capability',
         'muon.activation.'+name, [id === undefined ? {} : {id}]),

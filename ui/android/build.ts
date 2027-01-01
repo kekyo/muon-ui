@@ -32,7 +32,7 @@ import type {
   MuonAndroidNotificationConfig,
   MuonAndroidNotificationIcon,
 } from "./notifications.js";
-import type { resolveActivation } from "../common/activation.js";
+import type { resolveActivation, resolveShare } from "../common/activation.js";
 import type { MuonNotificationConfig } from "../common/notification-config.js";
 import {
   getAndroidServicePlugins,
@@ -102,6 +102,8 @@ export interface MuonAndroidApplicationInput {
   /** Initial layout and system bar appearance, applied before page startup. */ systemBars: MuonAndroidInitialSystemBars;
   /** Declared incoming URL and document types. */
   activation?: ReturnType<typeof resolveActivation>;
+  /** Incoming Android share filters. */
+  share?: ReturnType<typeof resolveShare>;
   /** Shared notification enablement, separate from runtime permission. */ notifications: MuonNotificationConfig;
   /** Static categories and the separately resolved icon source. */ androidNotifications: MuonAndroidNotificationConfig;
   /** Validated density-specific icon resources; empty when disabled. */ notificationIcons: readonly MuonAndroidNotificationIcon[];
@@ -285,6 +287,7 @@ export const buildAndroidApplication = async (
       permissionTargets: input.permissionTargets,
       systemBars: input.systemBars,
       activation: input.activation,
+      share: input.share,
       notifications: input.notifications,
       androidNotifications: {
         channels: input.androidNotifications.channels,
@@ -433,7 +436,9 @@ export const buildAndroidApplication = async (
         ],
         ["networkConfig", cleartextHosts.length > 0 || !!certificate],
         ["notificationsEnabled", input.notifications.enabled],
-        ["activationEnabled", !!input.activation],
+        ["activationEnabled", !!input.activation || !!input.share],
+        ["shareTypes", input.share?.receive.mimeTypes ?? []],
+        ["shareMultiple", input.share?.receive.multiple ?? false],
         ["activationSchemes", input.activation?.urlSchemes ?? []],
         [
           "activationTypes",

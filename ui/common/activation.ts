@@ -16,6 +16,27 @@ const strings = (values: unknown, pattern: RegExp) => {
   return [...new Set((values as string[]).map((value) => value.toLowerCase()))];
 };
 
+/** Validate the Android share filters.
+ * @param input The optional share section.
+ * @returns The declared receiving formats.
+ */
+export const resolveShare = (input: unknown) => {
+  if (input === undefined) return undefined;
+  const receive = (
+    input as { receive?: { mimeTypes?: unknown; multiple?: unknown } } | null
+  )?.receive;
+  if (
+    !receive ||
+    (receive.multiple !== undefined && typeof receive.multiple !== "boolean")
+  )
+    throw new Error("Invalid share.receive");
+  const mimeTypes = strings(
+    receive.mimeTypes,
+    /^[a-z0-9][a-z0-9.+-]{0,62}\/(?:\*|[a-z0-9][a-z0-9.+-]{0,126})$/iu,
+  );
+  return { receive: { mimeTypes, multiple: receive.multiple === true } };
+};
+
 /** Validate file handlers and URL schemes for all packaging targets.
  * @param input Optional activation section of the application settings.
  * @returns Normalized associations.

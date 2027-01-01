@@ -78,6 +78,7 @@ CreateDesktopPlatformAdapter(
   adapter->reserved_namespaces.push_back("muon.sqlite");
   adapter->reserved_namespaces.push_back("muon.documents");
   adapter->reserved_namespaces.push_back("muon.activation");
+  adapter->reserved_namespaces.push_back("muon.share");
 
   MuonPluginRuntimePlatformNamespace browser_namespace;
   browser_namespace.plugin_namespace =

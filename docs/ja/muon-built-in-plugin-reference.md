@@ -226,6 +226,14 @@ SQLは1項目につき1文です。`?` の順に `params` の値を渡してく�
 
 ハンドルは`call(method, args, options?)`、`subscribe(event, listener)`、`release()`を持ちます。取得ごとに独立した参照になり、ページ破棄時にも回収されます。引数の型、コールバックの寿命、イベント、OFF後の動作は[サービスのガイド](services.md)を参照してください。
 
+## muon.share名前空間
+
+Androidでは `await muon.share.send({ title, text, files })` で共有先を選ぶ画面を開きます。`files` はアプリのファイル領域にあるファイルのパスです。共有用のコピーに一時的な読み取り権限を付けて渡します。`status` が `opened` なら選択画面の起動を要求できました。選択の取り消し、引き渡し、相手側での処理結果は判定できません。
+
+受信するには `muon.json` に、例えば `"share": { "receive": { "mimeTypes": ["text/plain", "image/*"], "multiple": true } }` を追加します。`muon.activation` の `share` イベントで `text` と `documents` を受け取ります。添付ファイルは最大32件です。表示名を保存先のパスに使わず、アプリで保存先を指定します。
+
+`getCapabilities()` で `send` と `receive` の対応状況を個別に確認できます。LinuxとWindowsのCEFではどちらも未対応です。
+
 ## muon.activation名前空間
 
 ファイルやURLを開く操作を受け取るには、`muon.json` に対象を宣言します。

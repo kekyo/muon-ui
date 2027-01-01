@@ -31,6 +31,52 @@ import java.util.concurrent.atomic.AtomicReference;
 @RunWith(AndroidJUnit4.class)
 public final class MuonFilesystemTest {
     @Test
+    public void sendsAnAndroidChooserAndReceivesSharedTextAndMultipleDocuments() throws Exception {
+        Instrumentation runner = InstrumentationRegistry.getInstrumentation();
+        try (ActivityScenario<MuonActivity> scenario = ActivityScenario.launch(MuonActivity.class)) {
+            AtomicReference<MuonActivity> current = new AtomicReference<>();
+            scenario.onActivity(current::set);
+            MuonActivity activity = current.get();
+            assertTrue(activity.awaitPageReadyForTest(30, TimeUnit.SECONDS));
+            java.util.ArrayList<android.net.Uri> files = new java.util.ArrayList<>();
+            for (String name : new String[]{"first.txt","second.txt"}) {
+                File file = new File(activity.getFilesDir(), "document-fixtures/" + name);
+                assertTrue(file.getParentFile().isDirectory() || file.getParentFile().mkdirs());
+                try (java.io.FileOutputStream out = new java.io.FileOutputStream(file)) { out.write(65); }
+                files.add(FileProvider.getUriForFile(activity, activity.getPackageName() + ".fixtures", file));
+            }
+            Intent original = activity.getIntent();
+            scenario.onActivity(value -> {
+                value.onNewIntent(new Intent(Intent.ACTION_SEND_MULTIPLE).setType("text/plain")
+                        .putExtra(Intent.EXTRA_TEXT, "shared text").putParcelableArrayListExtra(Intent.EXTRA_STREAM, files)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+                value.setIntent(original);
+            });
+            Instrumentation.ActivityMonitor monitor = runner.addMonitor(new IntentFilter(Intent.ACTION_CHOOSER),
+                    new Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null), true);
+            try {
+                scenario.onActivity(value -> value.getWebViewForTest().evaluateJavascript("""
+                    (async () => {
+                      const events = await muon.activation.getPendingEvents();
+                      const share = events.find(e => e.type === 'share');
+                      if (share.text !== 'shared text' || share.documents.length !== 2) throw Error('invalid share');
+                      for (const doc of share.documents) {
+                        if (doc.writable || (await doc.read())[0] !== 65) throw Error('invalid file');
+                        await doc.release();
+                      }
+                      await muon.activation.acknowledgeEvent(share.eventId);
+                      const result = await muon.share.send({text:share.text,files:[
+                        'document-fixtures/first.txt','document-fixtures/second.txt']});
+                      muonAndroidTest.postMessage(result.status);
+                    })().catch(e => muonAndroidTest.postMessage(String(e)));
+                    """, null));
+                assertEquals("opened", activity.awaitTestMessage(15, TimeUnit.SECONDS));
+                assertEquals(1, monitor.getHits());
+            } finally { runner.removeMonitor(monitor); }
+        }
+    }
+
+    @Test
     public void acknowledgesColdAndWarmUrlActivations() throws Exception {
         android.content.Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         Intent initial = new Intent(context, MuonActivity.class).setAction(Intent.ACTION_VIEW)

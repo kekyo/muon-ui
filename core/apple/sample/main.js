@@ -3,7 +3,12 @@ import { revision } from "./revision.js";
 import { checkSqlite } from "./sqlite.js";
 const output = document.querySelector("output");
 let beforeBackground;
+let lastRevision;
 const run = async (version) => {
+  // Vite can report the same edit twice. Record the revision before the
+  // first await so concurrent checks cannot overwrite each other's note.
+  if (version === lastRevision) return;
+  lastRevision = version;
   output.dataset.step = "navigation";
   if (version === 1) await (await import("./navigation.js")).checkNavigation();
   const fs = globalThis.muon.fs;

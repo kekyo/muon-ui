@@ -509,7 +509,7 @@ if (isAllowed('copyFile')) {
           }
         : null;
       try {
-        await runAbortable(options, (abortWatcher) =>
+        const final = await runAbortable(options, (abortWatcher) =>
           namespace.__copyFile(
             source,
             destination,
@@ -518,6 +518,7 @@ if (isAllowed('copyFile')) {
             abortWatcher
           )
         );
+        if (report && final) report(final);
       } finally {
         active = false;
       }

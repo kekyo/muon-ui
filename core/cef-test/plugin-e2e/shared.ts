@@ -4641,7 +4641,8 @@ export const runBuiltinFsAdditionalOperations = async (
     await fs.copyFile(filePath, copyPath, { onProgress: p => progress.push(p) });
     const last = progress.at(-1);
     if (!last || typeof last.transferred !== "bigint" || last.transferred <= 0n ||
-        last.transferred !== last.total) throw new Error("Missing final copy progress");
+        last.transferred !== last.total) throw new Error("Missing final copy progress: " +
+          progress.map(p => String(p.transferred) + "/" + String(p.total)).join(", "));
     let rejected = false;
     try { await fs.copyFile(filePath, filePath); } catch { rejected = true; }
     if (!rejected) throw new Error("Self copy must fail");

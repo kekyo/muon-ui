@@ -156,27 +156,29 @@ struct MuonFsCopyProgress : std::enable_shared_from_this<MuonFsCopyProgress> {
       dirty = dirty || bytes != transferred || size != total;
       transferred = bytes;
       total = size;
-      if (queued || now < next || !dirty) return;
+      if (queued || now < next || !dirty || (total && transferred == *total)) return;
       queued = true;
       next = now + std::chrono::milliseconds(50);
     }
     FireAndForgetOnDispatcher(dispatcher, [weak = weak_from_this()] {
-      if (const auto progress = weak.lock()) progress->Send(false);
+      if (const auto progress = weak.lock()) progress->Send();
     });
   }
 
-  void Send(bool final) {
-    auto json = std::string{};
-    {
-      auto lock = std::lock_guard(mutex);
-      if (closed) return;
-      queued = false;
-      closed = final;
-      if (!dirty) return;
-      dirty = false;
-      json = "{\"transferred\":\"" + std::to_string(transferred) +
-             "\",\"total\":" + (total ? "\"" + std::to_string(*total) + "\"" : "null") + "}";
-    }
+  std::string Snapshot(bool final) {
+    auto lock = std::lock_guard(mutex);
+    if (closed) return {};
+    queued = false;
+    closed = final;
+    if (!final && (!dirty || (total && *total == transferred))) return {};
+    dirty = false;
+    return "{\"transferred\":\"" + std::to_string(transferred) +
+           "\",\"total\":" + (total ? "\"" + std::to_string(*total) + "\"" : "null") + "}";
+  }
+
+  void Send() {
+    const auto json = Snapshot(false);
+    if (json.empty()) return;
     using Notify = void (*)(muon_completion_func, const char*);
     reinterpret_cast<Notify>(callback)(nullptr, json.c_str());
   }
@@ -2385,6 +2387,12 @@ static cardio::promise<std::string> CopyFileAsync(
             cancellation.throw_if_cancellation_requested();
             ThrowWindowsFilesystemError("copyFile", source_path, error);
           }
+          // CopyFileEx may report only the stream start for a small file.
+          // Observe the completed file before publishing the replacement.
+          if (state.progress) {
+            const auto bytes = std::filesystem::file_size(temporary, ec);
+            if (!ec) state.progress->Update(bytes, bytes);
+          }
           if (cancellation.is_cancellation_requested() ||
               !MoveFileExW(temporary.c_str(), destination_path.c_str(),
                            options.overwrite ? MOVEFILE_REPLACE_EXISTING : 0)) {
@@ -4299,8 +4307,9 @@ extern "C" void muon_builtin_fs_copy_file(
       },
       [completion, observer = options.progress](std::string error) {
         if (error.empty()) {
-          if (observer) observer->Send(true);
-          CompleteMuonVoid(completion);
+          // Renderer callback delivery may race the RPC completion. Include
+          // the final counts in the result before releasing callback leases.
+          CompleteMuonString(completion, observer ? observer->Snapshot(true) : "");
         } else {
           CompleteMuonError(completion, error);
         }
@@ -4318,8 +4327,7 @@ extern "C" void muon_builtin_fs_copy_file(
             options, cancellation);
       },
       [completion, observer = options.progress]() {
-        if (observer) observer->Send(true);
-        CompleteMuonVoid(completion);
+        CompleteMuonString(completion, observer ? observer->Snapshot(true) : "");
       });
 #endif
 }
@@ -4780,7 +4788,7 @@ static const muon_plugin_function_metadata fs_functions[] = {
     {
         "__copyFile",
         reinterpret_cast<muon_native_function>(&muon_builtin_fs_copy_file),
-        {5, two_path_options_abort_args, &type_void},
+        {5, two_path_options_abort_args, &type_string},
         "copyFile",
     },
     {

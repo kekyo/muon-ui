@@ -2378,9 +2378,12 @@ static cardio::promise<std::string> CopyFileAsync(
             return std::string{"Destination already exists"};
           }
           auto state = WindowsCopyState{cancellation, options.progress};
-          const auto temporary = destination_path.parent_path() /
-              (L".muon-copy-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
-               std::to_wstring(++g_muon_fs_operation_sequence));
+          // The temporary name can cross MAX_PATH even when the destination fits.
+          const auto temporary = CreateLocalFilesystemIoPath(
+              PathToUtf8String(destination_path.parent_path() /
+                  (L".muon-copy-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+                   std::to_wstring(++g_muon_fs_operation_sequence))),
+              LocalFilesystemIoUsage::File);
           if (!CopyFileExW(source_path.c_str(), temporary.c_str(),
                            ReportWindowsCopy, &state, nullptr, COPY_FILE_FAIL_IF_EXISTS)) {
             const auto error = GetLastError();

@@ -4,7 +4,6 @@
 // https://github.com/kekyo/muon-ui
 
 import { fileURLToPath } from "node:url";
-import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
 import prettierMax from "prettier-max";
@@ -14,6 +13,7 @@ import type { UserConfig } from "vite";
 import { buildMuonNotificationRenderer } from "../core/common/build-notification-renderer.mjs";
 import { buildMuonServerRenderer } from "../core/cef/build-server-renderer.ts";
 import {
+  buildMuonFileRendererDefines,
   buildMuonRendererSource,
   buildMuonServiceRenderer,
 } from "../core/common/build-service-renderer.mts";
@@ -52,24 +52,7 @@ export default defineConfig(async ({ mode }): Promise<UserConfig> => {
 
   return {
     define: {
-      __MUON_FILE_DROPS_SOURCE__: JSON.stringify(
-        await readFile(
-          new URL("../core/cef/renderer/file-drops.js", import.meta.url),
-          "utf8",
-        ),
-      ),
-      __MUON_ABORT_SOURCE__: JSON.stringify(
-        await readFile(
-          new URL("../core/cef/renderer/abort.js", import.meta.url),
-          "utf8",
-        ),
-      ),
-      __MUON_FS_SETUP_SOURCE__: JSON.stringify(
-        await readFile(
-          new URL("../core/cef/renderer/fs-setup.js", import.meta.url),
-          "utf8",
-        ),
-      ),
+      ...(await buildMuonFileRendererDefines()),
       __MUON_PERMISSION_RENDERER_SOURCE__: JSON.stringify(
         await buildMuonRendererSource({
           target: "es2022",

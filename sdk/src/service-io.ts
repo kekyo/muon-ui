@@ -67,6 +67,35 @@ export interface ServiceFileOptions {
 
 /** Asynchronous file operations scoped to this service generation's grants. */
 export interface ServiceFileSystem {
+  /** @param path Relative path. @param options Area and cancellation. @returns Directory marker and regular file size in bytes. */
+  readonly stat: (
+    path: string,
+    options?: ServiceFileOptions
+  ) => Promise<{ readonly directory: boolean; readonly size: bigint | null }>;
+  /** @param path File to remove. @param options Area and cancellation. */
+  readonly unlink: (
+    path: string,
+    options?: ServiceFileOptions
+  ) => Promise<void>;
+  /** Copy in bounded chunks and atomically replace the destination.
+   * @param path Source file. @param destination Relative destination path.
+   * @param options Source area, optional destination area and cancellation.
+   */
+  readonly copyFile: (
+    path: string,
+    destination: string,
+    options?: ServiceFileOptions & { readonly destinationArea?: string }
+  ) => Promise<void>;
+  /** @param path Directory within the area, empty by default. @param options Area and cancellation.
+   * @returns Available and total bytes, or null for unknown values.
+   */
+  readonly getSpace: (
+    path?: string,
+    options?: ServiceFileOptions
+  ) => Promise<{
+    readonly available: bigint | null;
+    readonly total: bigint | null;
+  }>;
   /** @param path Relative file name. @param options Area and cancellation. @returns File contents. */
   readonly readBytes: (
     path: string,
@@ -122,7 +151,36 @@ export const createServiceFiles = (
       bytes ?? new Uint8Array(),
       options?.signal ?? lifetime
     );
+  const bytes = (value: string | null) =>
+    value === null ? null : BigInt(value);
   return Object.freeze<ServiceFileSystem>({
+    stat: async (path, options) => {
+      const data = (await call('stat', path, options, {}, undefined))
+        .metadata as { directory: boolean; size: string | null };
+      return { directory: data.directory, size: bytes(data.size) };
+    },
+    unlink: async (path, options) => {
+      await call('unlink', path, options, {}, undefined);
+    },
+    copyFile: async (path, destination, options) => {
+      await call(
+        'copyFile',
+        path,
+        options,
+        {
+          destination,
+          ...(options?.destinationArea === undefined
+            ? {}
+            : { destinationArea: options.destinationArea }),
+        },
+        undefined
+      );
+    },
+    getSpace: async (path = '', options) => {
+      const data = (await call('getSpace', path, options, {}, undefined))
+        .metadata as { available: string | null; total: string | null };
+      return { available: bytes(data.available), total: bytes(data.total) };
+    },
     readBytes: async (path, options) =>
       (await call('read', path, options, {}, undefined)).body,
     readText: async (path, options) =>

@@ -331,6 +331,12 @@ auto result = co_await muon::request_service_io(*context->io, request);
 }
 ```
 
+[ファイル転送のサンプル](../../sdk/examples/services/file-transfer.ts) では、`context.fs.stat(path, { area: 'input' })` で入力ファイルの大きさを調べ、`context.fs.getSpace()` で専用領域の空き容量を確認します。バイト数は `bigint` で、不明なら `null` です。`getSpace` の第1引数にディレクトリを指定でき、省略時は領域のルートを調べます。
+
+`context.fs.copyFile(source, destination, { area: 'input', destinationArea: 'data', signal })` はファイルを分割してコピーします。1 MiBを超えるファイルも扱えます。`destinationArea` を省略するとコピー元と同じ領域に保存します。保存先に既存のファイルがあれば、コピーが完了してから置き換えます。`unlink(path)` でファイルを削除できます。コピー元の読み取りと保存先の書き込みには、それぞれ許可が必要です。
+
+C/C++やNode.jsでサービス専用のディレクトリを直接扱う場合は `context.dataDirectory` を参照します。`context.fs` には領域内の相対パスを渡します。ページの文書参照のIDを渡しても、サービスには文書の権限が移りません。
+
 - `context.fs` の `readBytes`、`writeBytes` は `Uint8Array`、`readText`、`writeText` はUTF-8テキストを扱います。ファイル名は領域内の相対パスです。既定の領域 `data` はサービス専用で、書き込みはファイルを原子的に置き換えます。置き換え前に失敗すると元の内容が残ります。`mkdir`、`list`、`rename` も使えます。ファイル1件の上限は1 MiBです。
 - `context.fs.readBytes('initial', { area: 'assets' })` で同梱した初期値を読みます。`assets` のキーが論理名、値がプロジェクト内のファイルです。追加の領域は `fs.directories` に名前ごとに `{"path":"/absolute/path","access":"read"}` のように指定します。`read-write` は書き込みも許可します。共通APIは領域の外を指すパスやリンクを拒否します。
 

@@ -267,6 +267,12 @@ Give each service its own `io` grants in `muon.json`. Page permissions apply sep
 }
 ```
 
+The [file transfer example](../../sdk/examples/services/file-transfer.ts) checks `context.fs.stat(path, { area: 'input' })` and `context.fs.getSpace()` before copying. Byte counts are `bigint` or `null` when unknown. The first argument to `getSpace` is a directory and defaults to the root of the selected area.
+
+`context.fs.copyFile(source, destination, { area: 'input', destinationArea: 'data', signal })` copies files in chunks, including files larger than 1 MiB. The destination area defaults to the source area. An existing destination is replaced only after the copy completes. Use `unlink(path)` to remove a file. Source read and destination write permissions are checked separately.
+
+Native or Node.js services can refer to their private directory via `context.dataDirectory`. Pass area-relative paths to `context.fs`. Sending a page's document ID to a service grants no document access.
+
 - Use `context.fs.readBytes` and `writeBytes` for `Uint8Array` data, or `readText` and `writeText` for UTF-8. Paths are relative to an area. The default area, `data`, is private to the service. A write replaces the destination atomically. Failure before replacement preserves its previous contents. The API also provides `mkdir`, `list` and `rename`. Each file is limited to 1 MiB.
 - Read the packaged initial value with `context.fs.readBytes('initial', { area: 'assets' })`. An asset key is its logical name and the value is its project-relative source. To grant another directory, add a named entry such as `{"path":"/absolute/path","access":"read"}` to `fs.directories`. Use `read-write` to allow writes. The API rejects paths and links outside the granted area.
 

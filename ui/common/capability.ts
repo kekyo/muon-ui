@@ -13,6 +13,7 @@ declare const __MUON_SERVER_RENDERER_SOURCE__: string;
 declare const __MUON_PERMISSION_RENDERER_SOURCE__: string;
 declare const __MUON_SERVICE_RENDERER_SOURCE__: string;
 declare const __MUON_FS_SETUP_SOURCE__: string;
+declare const __MUON_ABORT_SOURCE__: string;
 
 /**
  * Import-side capability rule for muon plugin virtual modules.
@@ -260,6 +261,18 @@ const defaultMuonCapabilityFunctionPaths = [
   "muon.executor.spawn",
   "muon.executor.loadLibrary",
   "muon.fs.readFile",
+  "muon.documents.getCapabilities",
+  "muon.documents.open",
+  "muon.documents.openMultiple",
+  "muon.documents.openDirectory",
+  "muon.documents.importFile",
+  "muon.documents.exportFile",
+  "muon.documents.read",
+  "muon.documents.write",
+  "muon.documents.list",
+  "muon.documents.release",
+  "muon.documents.copyTo",
+  "muon.documents.copyFrom",
   "muon.fs.writeFile",
   "muon.fs.readTextFile",
   "muon.fs.writeTextFile",
@@ -1374,13 +1387,18 @@ const createPermissionModuleSource = (
 };
 
 const createModuleSource = (rule: ResolvedRule): string => {
-  const exportedFunctions = getExportedFunctions(
+  const authorized = getExportedFunctions(
     rule.namespace,
     rule.rule.allow,
     rule.functionPaths,
-  ).filter(
+  );
+  const exportedFunctions = authorized.filter(
     ([, path]) =>
-      path !== "muon.services.release" && path !== "muon.services.rpc",
+      !/^muon\.documents\.(read|write|list|release|copyTo|copyFrom)$/u.test(
+        path,
+      ) &&
+      path !== "muon.services.release" &&
+      path !== "muon.services.rpc",
   );
   if (exportedFunctions.length === 0) {
     const hasWildcardAllow = rule.rule.allow.some(containsGlob);
@@ -1391,6 +1409,25 @@ const createModuleSource = (rule: ResolvedRule): string => {
     );
   }
 
+  if (rule.backend === "cef" && rule.namespace === "muon.documents") {
+    return [
+      __MUON_ABORT_SOURCE__,
+      __MUON_SERVICE_RENDERER_SOURCE__,
+      "const call = globalThis.__muon_plugin_call;",
+      "const docs = {",
+      ...authorized.map(
+        ([name, path]) =>
+          `__${name}: (...args) => call(${JSON.stringify(rule.id)}, ${JSON.stringify(path)}, args),`,
+      ),
+      "};",
+      "MuonServiceRenderer.installMuonCefDocumentsApi(docs, name => " +
+        JSON.stringify(authorized.map(([name]) => name)) +
+        ".includes(name), runAbortable);",
+      ...exportedFunctions.map(
+        ([name]) => `export const ${name} = docs.${name};`,
+      ),
+    ].join("\n");
+  }
   // Reuse the native namespace setup so validated imports have exactly the
   // same option normalization, abort leases and result types as simple mode.
   if (rule.backend === "cef" && rule.namespace === "muon.fs") {
@@ -1402,6 +1439,7 @@ const createModuleSource = (rule: ResolvedRule): string => {
       "const call = globalThis.__muon_plugin_call;",
       "const fs = {" + methods.join(",\n") + "};",
       "((namespace, isAllowed) => {",
+      __MUON_ABORT_SOURCE__,
       __MUON_FS_SETUP_SOURCE__,
       "})(fs, name => " +
         JSON.stringify(exportedFunctions.map(([name]) => name)) +

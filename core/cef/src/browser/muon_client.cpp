@@ -3169,9 +3169,14 @@ bool MuonClient::IsFsDialogFunction(uint32_t function_id) const {
     return false;
   }
   for (const auto& function : plugin_runtime_->GetFunctions()) {
-    if (function.id == function_id &&
-        function.plugin_namespace == kMuonFsDialogsNamespace) {
+    if (function.id != function_id) continue;
+    if (function.plugin_namespace == kMuonFsDialogsNamespace) {
       return true;
+    }
+    if (function.plugin_namespace == "muon.documents") {
+      const auto& name = function.public_name;
+      return name == "open" || name == "openMultiple" || name == "openDirectory" ||
+             name == "importFile" || name == "exportFile";
     }
   }
   return false;

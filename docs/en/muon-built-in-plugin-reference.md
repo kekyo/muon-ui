@@ -745,6 +745,38 @@ const watcher = await window.muon.fs.watch("/tmp/muon-note.txt", (event) => {
 await watcher.close();
 ```
 
+## muon.documents namespace
+
+Use `muon.documents` to open local files on Linux and Windows or [provider documents on Android](https://developer.android.com/training/data-storage/shared/documents-files). Each selection produces a page-owned `MuonDocument`.
+
+| Method | Resolved value | Purpose |
+| --- | --- | --- |
+| `getCapabilities()` | Feature records with `state` and `reason` | Check `open`, `multiple`, `write`, `directory`, `list`, `importFile` and `exportFile`. |
+| `open(options?)` | Document or `null` | Open an original. |
+| `openMultiple(options?)` | Document array | Dismissal returns an empty array. |
+| `openDirectory(options?)` | Directory or `null` | Call `list()` for child references. |
+| `importFile(destination, options?)` | `boolean` | Copy a selected document to the given path. |
+| `exportFile(source, options?)` | `boolean` | Copy a local file to a chosen destination. |
+
+All operations return promises. Import and export resolve to `false` on dismissal and `true` on success. Android paths must stay in the app files directory. Android creates a new document for export. An interrupted provider write may leave partial contents.
+
+```ts
+await using doc = await muon.documents.open()
+if (doc?.readable) {
+  const text = new TextDecoder().decode(await doc.read())
+  const edited = await edit(text)
+  if (doc.writable && edited !== null) {
+    await doc.write(new TextEncoder().encode(edited))
+  }
+}
+```
+
+Use `name` as a display label. `size` is a byte count of type `bigint` at selection time. Unknown sizes and MIME types are `null`. Use `list()` on items with `directory: true`. Release each reference, including children, with `release()` or `await using`. Select again after release, page destruction or permission revocation.
+
+On Android, `read()` and `write(data)` are limited to 8 MiB each. For large files use `copyTo(destination, options?)`, import or export. Pass `onProgress` and `signal` as for `muon.fs.copyFile()`. Set `overwrite: false` to prevent replacement during import.
+
+Use `window.muon.documents` in simple mode and `muon:documents` in validate mode. When granting individual permissions, allow the picker method, `muon.documents.release` and the required operations under `muon.documents`. These are `read` for reading, `write` for editing, `list` for directory enumeration, `copyTo` for import and `copyFrom` for export.
+
 ## muon.fs.dialogs namespace
 
 `window.muon.fs.dialogs` shows native file dialogs.

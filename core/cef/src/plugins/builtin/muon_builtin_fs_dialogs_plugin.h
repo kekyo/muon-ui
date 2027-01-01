@@ -7,8 +7,23 @@
 #pragma once
 
 #include "muon_plugin_api.h"
+#include "ui/muon_ui_fs_dialogs.h"
 
+#include <functional>
 #include <string>
+
+namespace muon_internal {
+/** Opens a picker on behalf of an operation that consumes its results in the host.
+ * @param completion Completion for native errors and aborts.
+ * @param kind File or directory picker type.
+ * @param options_json Picker settings and trusted modal owner.
+ * @param abort_watcher Optional cancellation registration.
+ * @param selected Handles the selected JSON array in place of returning paths.
+ */
+void RunMuonFsDialogsOperation(muon_completion_func completion, muon_ui_fs_dialog_kind kind,
+    const char* options_json, muon_native_function abort_watcher,
+    std::function<void(const char*)> selected = {});
+}
 
 /**
  * Internal options key used to associate a modal dialog with its opener.

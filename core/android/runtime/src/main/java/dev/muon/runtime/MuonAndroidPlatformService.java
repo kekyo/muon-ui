@@ -42,6 +42,7 @@ final class MuonAndroidPlatformService implements AutoCloseable {
     private static final float MAXIMUM_ZOOM = 5.0f;
 
     private Activity activity;
+    final MuonDocuments documents;
     private WebView webView;
     private final MuonAndroidSystemBarsService systemBarsService;
     private final MuonAndroidSettingsService settingsService;
@@ -55,7 +56,9 @@ final class MuonAndroidPlatformService implements AutoCloseable {
     MuonAndroidPlatformService(
             @NonNull Activity activity,
             @NonNull WebView webView,
-            @NonNull MuonAppConfig config, @NonNull MuonAndroidPermissions permissions) {
+            @NonNull MuonAppConfig config, @NonNull MuonAndroidPermissions permissions,
+            @NonNull MuonDocuments documents) {
+        this.documents = documents;
         this.permissions = permissions;
         this.activity = activity;
         this.webView = webView;
@@ -78,6 +81,10 @@ final class MuonAndroidPlatformService implements AutoCloseable {
             @NonNull Completion completion) {
         if (activity == null || webView == null) {
             completion.fail("Android platform service was released");
+            return;
+        }
+        if (functionPath.startsWith("muon.documents.")) {
+            documents.invoke(callId, functionPath.substring("muon.documents.".length()), arguments, completion);
             return;
         }
         if (functionPath.startsWith("muon.services.")) {
@@ -155,12 +162,14 @@ final class MuonAndroidPlatformService implements AutoCloseable {
     }
 
     void cancel(int callId) {
+        documents.cancel(callId);
         systemBarsService.cancel(callId);
         permissions.cancel(callId);
         notificationService.cancel(callId);
     }
 
     void cancelAll() {
+        documents.clear();
         systemBarsService.cancelAll();
         permissions.cancelRpcCalls();
         notificationService.cancelAll();
@@ -225,6 +234,7 @@ final class MuonAndroidPlatformService implements AutoCloseable {
 
     @Override
     public void close() {
+        documents.clear();
         systemBarsService.close();
         settingsService.close();
         notificationService.close();

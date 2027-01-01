@@ -6313,6 +6313,24 @@ describeMuonPluginBridge("muon plugin bridge - runtime APIs", () => {
     }
   });
 
+  it("publishes page-bound document selection and denies unissued handles", async () => {
+    await withMuon([], async (driver) => {
+      expect(
+        await driver.evaluate(`(async () => {
+        const docs = window.muon.documents;
+        const capabilities = await docs.getCapabilities();
+        const controller = new AbortController();
+        controller.abort();
+        let canceled = false;
+        try { await docs.open({signal:controller.signal}); }
+        catch (error) { canceled = error.name === 'AbortError'; }
+        return [capabilities.open.state, capabilities.directory.state,
+                typeof docs.openMultiple, typeof docs.read, canceled];
+      })()`),
+      ).toEqual(["supported", "supported", "function", "undefined", true]);
+    });
+  });
+
   it("reads and writes files through the built-in filesystem API", async () => {
     const runFilesystemStep = async (
       name: string,

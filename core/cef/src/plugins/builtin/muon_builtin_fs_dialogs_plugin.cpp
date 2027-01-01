@@ -83,6 +83,7 @@ struct MuonFsDialogsOperationState {
 
   muon_completion_func completion = nullptr;
   muon_ui_fs_dialog_kind kind = MUON_UI_FS_DIALOG_SELECT_FILE;
+  std::function<void(const char*)> selected;
   std::string options_json;
   int owner_browser_id = 0;
   std::shared_ptr<struct MuonFsDialogsProviderOperation> provider_operation;
@@ -203,6 +204,8 @@ static void CompleteMuonFsDialogsProviderOperation(
   MarkProviderOperationCompleted(state->provider_operation);
   if (error_message != nullptr) {
     CompleteMuonError(state->completion, error_message);
+  } else if (state->selected) {
+    state->selected(result_json == nullptr ? "[]" : result_json);
   } else {
     CompleteMuonString(state->completion,
                    result_json == nullptr ? "[]" : result_json);
@@ -334,10 +337,11 @@ static bool RegisterAbortWatcher(
   return true;
 }
 
-static void RunMuonFsDialogsOperation(muon_completion_func completion,
+void RunMuonFsDialogsOperation(muon_completion_func completion,
                                       muon_ui_fs_dialog_kind kind,
                                       const char* options_json,
-                                      muon_native_function abort_watcher) {
+                                      muon_native_function abort_watcher,
+                                      std::function<void(const char*)> selected) {
   if (options_json == nullptr) {
     CompleteMuonError(completion, "Options JSON is required");
     return;
@@ -345,6 +349,7 @@ static void RunMuonFsDialogsOperation(muon_completion_func completion,
   auto operation = std::make_unique<MuonFsDialogsOperationState>();
   operation->completion = completion;
   operation->kind = kind;
+  operation->selected = std::move(selected);
   operation->options_json = options_json;
   operation->owner_browser_id = ReadOwnerBrowserId(options_json);
   operation->provider_operation =

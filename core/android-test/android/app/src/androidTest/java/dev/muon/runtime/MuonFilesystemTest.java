@@ -7,6 +7,12 @@ package dev.muon.runtime;
 
 import static org.junit.Assert.*;
 
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.Intent;
+import android.content.IntentFilter;
+import androidx.core.content.FileProvider;
+import androidx.test.platform.app.InstrumentationRegistry;
 import android.system.Os;
 import android.system.OsConstants;
 import android.system.StructPollfd;
@@ -24,6 +30,54 @@ import java.util.concurrent.atomic.AtomicReference;
 
 @RunWith(AndroidJUnit4.class)
 public final class MuonFilesystemTest {
+    @Test
+    public void editsASelectedProviderDocumentAndCopiesItIntoAppStorage() throws Exception {
+        Instrumentation runner = InstrumentationRegistry.getInstrumentation();
+        try (ActivityScenario<MuonActivity> scenario = ActivityScenario.launch(MuonActivity.class)) {
+            AtomicReference<MuonActivity> current = new AtomicReference<>();
+            scenario.onActivity(current::set);
+            MuonActivity activity = current.get();
+            assertTrue(activity.awaitPageReadyForTest(30, TimeUnit.SECONDS));
+            File source = new File(activity.getFilesDir(), "document-fixtures/entry.txt");
+            assertTrue(source.getParentFile().isDirectory() || source.getParentFile().mkdirs());
+            try (java.io.FileOutputStream stream = new java.io.FileOutputStream(source)) {
+                stream.write(new byte[]{1, 2, 3});
+            }
+            Intent data = new Intent().setData(FileProvider.getUriForFile(activity,
+                    activity.getPackageName() + ".fixtures", source))
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            IntentFilter filter = new IntentFilter(Intent.ACTION_OPEN_DOCUMENT);
+            filter.addCategory(Intent.CATEGORY_OPENABLE);
+            filter.addDataType("*/*");
+            Instrumentation.ActivityMonitor monitor = runner.addMonitor(filter,
+                    new Instrumentation.ActivityResult(Activity.RESULT_OK, data), true);
+            try {
+                scenario.onActivity(value -> value.getWebViewForTest().evaluateJavascript("""
+                    (async () => {
+                      const file = await muon.documents.open();
+                      if (file.name !== 'entry.txt' || file.size !== 3n || !file.writable ||
+                          (await file.read()).join() !== '1,2,3') throw Error('bad selection');
+                      await file.write(new Uint8Array([4, 5]));
+                      const reports = [];
+                      await file.copyTo('imported', {onProgress: p => reports.push(p)});
+                      if (!reports.length || reports[reports.length - 1].transferred !== 2n)
+                        throw Error('missing document copy progress');
+                      await file.release();
+                      if (new Uint8Array(await muon.fs.readFile('imported')).join() !== '4,5')
+                        throw Error('bad import');
+                      await muon.fs.unlink('imported');
+                      muonAndroidTest.postMessage('verified');
+                    })().catch(e => muonAndroidTest.postMessage(String(e)));
+                    """, null));
+                assertEquals("verified", activity.awaitTestMessage(30, TimeUnit.SECONDS));
+                assertEquals(2, source.length());
+                assertEquals(1, monitor.getHits());
+            } finally {
+                runner.removeMonitor(monitor);
+            }
+        }
+    }
+
     @Test
     public void readsLargeBinaryRangesAndTruncatesThroughThePage() throws Exception {
         try (ActivityScenario<MuonActivity> scenario = ActivityScenario.launch(MuonActivity.class)) {

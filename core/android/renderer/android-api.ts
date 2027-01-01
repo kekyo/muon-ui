@@ -4,6 +4,7 @@
 // https://github.com/kekyo/muon-ui
 
 import { createMuonPageSqlite } from '../../common/renderer/sqlite.js';
+import { createMuonDocumentsApi } from '../../common/renderer/documents.ts';
 import {
   createMuonNotificationsApi,
   type MuonNotificationsApi,
@@ -55,6 +56,8 @@ export interface MuonAndroidCapabilityIds {
 
   /** Capability for sandboxed filesystem operations. */
   readonly 'muon.fs': string;
+  /** Capability for provider document grants. */
+  readonly 'muon.documents'?: string;
 
   /** Capability for Android system bar operations. */
   readonly 'muon.android.systemBars': string;
@@ -422,6 +425,8 @@ export interface MuonAndroidSimpleApi {
 
   /** Sandboxed real-path filesystem operations. */
   readonly fs: MuonAndroidFsApi;
+  /** Platform document picker and scoped file operations. */
+  readonly documents: ReturnType<typeof createMuonDocumentsApi>;
 }
 
 const createVoidNamespace = <TName extends string>(
@@ -968,11 +973,13 @@ const createMuonAndroidFsApi = (
  *
  * @param client - WebView RPC client used by every exposed function.
  * @param capabilityIds - Namespace capability ids generated for this page.
+ * @param allowed - Builtin paths permitted in simple mode.
  * @returns An immutable object containing only implemented Android functions.
  */
 export const createMuonAndroidSimpleApi = (
   client: MuonWebViewRpcClient,
-  capabilityIds: MuonAndroidCapabilityIds
+  capabilityIds: MuonAndroidCapabilityIds,
+  allowed?: ReadonlySet<string>
 ): MuonAndroidSimpleApi =>
   Object.freeze({
     browser: createVoidNamespace(
@@ -1024,6 +1031,25 @@ export const createMuonAndroidSimpleApi = (
         ),
     }),
     fs: createMuonAndroidFsApi(client, capabilityIds['muon.fs']),
+    documents: createMuonDocumentsApi(async (name, request, bytes, options) => {
+      // Only bounded editor reads and writes use the text platform bridge.
+      // Provider copies stay in the native file executor.
+      if (bytes) {
+        if (bytes.length > 8 * 1024 * 1024) throw new RangeError('Document write exceeds 8 MiB');
+        let binary = '';
+        for (let offset = 0; offset < bytes.length; offset += 16384)
+          binary += String.fromCharCode(...bytes.subarray(offset, offset + 16384));
+        request.data = btoa(binary);
+      }
+      const result = await client.call(
+        capabilityIds['muon.documents'] ?? 'documents-capability', 'muon.documents.' + name,
+        [{...request, progress: !!options?.onProgress}], {
+          ...(options?.signal ? {signal: options.signal} : {}),
+          ...(options?.onProgress ? {onProgress: options.onProgress} : {}),
+        }
+      );
+      return name === 'read' ? Uint8Array.from(atob(String(result)), c => c.charCodeAt(0)) : result;
+    }, name => !allowed || allowed.has('muon.documents.' + name)),
     services: createMuonServicesApi(
       async (name, json) =>
         await client.call(

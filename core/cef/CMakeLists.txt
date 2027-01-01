@@ -1351,6 +1351,7 @@ else()
     COMMAND npm run build:service-renderer --workspace muon-core
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../.."
     DEPENDS renderer/services.ts renderer/launcher.ts renderer/fs-setup.js service-renderer.vite.config.ts
+      renderer/abort.js renderer/documents.ts ../common/renderer/documents.ts
       ../../sdk/src/sqlite.ts ../common/renderer/sqlite.ts
       ../common/renderer/services.ts ../common/build-service-renderer.mts
       ../../sdk/src/service-connection.ts ../../sdk/src/service-interface.ts
@@ -1368,6 +1369,11 @@ target_include_directories(${APP_NAME} PRIVATE "${MUON_SERVER_RENDERER_DIR}")
 include("${MUON_COMMON_ROOT}/cmake/MuonSqlite.cmake")
 muon_add_sqlite(muon_sqlite)
 target_sources(${APP_NAME} PRIVATE src/plugins/builtin/muon_builtin_sqlite.cpp)
+if(NOT APPLE)
+  target_sources(${APP_NAME} PRIVATE src/plugins/builtin/muon_builtin_documents.cpp)
+  set_source_files_properties(src/plugins/builtin/muon_builtin_documents.cpp
+    PROPERTIES COMPILE_OPTIONS -fexceptions)
+endif()
 foreach(target IN ITEMS ${APP_NAME} muon_service_host)
   target_sources(${target} PRIVATE
     "${MUON_COMMON_ROOT}/src/sqlite/muon_sqlite.cpp" "${MUON_COMMON_ROOT}/src/sqlite/muon_sqlite_session.cpp")

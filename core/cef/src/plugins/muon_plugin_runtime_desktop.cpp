@@ -75,6 +75,7 @@ CreateDesktopPlatformAdapter(
   adapter->reserved_namespaces.push_back("muon.server");
   adapter->reserved_namespaces.push_back("muon.services");
   adapter->reserved_namespaces.push_back("muon.sqlite");
+  adapter->reserved_namespaces.push_back("muon.documents");
 
   MuonPluginRuntimePlatformNamespace browser_namespace;
   browser_namespace.plugin_namespace =
@@ -143,6 +144,9 @@ CreateDesktopPlatformAdapter(
       initialization->plugins.push_back({metadata, "<builtin muon services>"});
     }
     initialization->plugins.push_back({GetMuonBuiltinSqliteMetadata(), "<builtin muon sqlite>"});
+#if !defined(__APPLE__)
+    initialization->plugins.push_back({GetMuonBuiltinDocumentsMetadata(), "<builtin muon documents>"});
+#endif
     InitializeMuonBuiltinServer(context);
     initialization->plugins.push_back({GetMuonBuiltinServerMetadata(), "<builtin muon server>"});
     initialization->cancel_owner_operations.push_back(

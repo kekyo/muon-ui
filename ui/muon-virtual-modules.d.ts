@@ -3,6 +3,21 @@
 // Under MIT.
 // https://github.com/kekyo/muon-ui
 
+declare module "muon:documents" {
+  /** Inspect individual document features. */
+  export const getCapabilities: MuonDocumentsApi["getCapabilities"];
+  /** Pick one file. */
+  export const open: MuonDocumentsApi["open"];
+  /** Pick one or more files. */
+  export const openMultiple: MuonDocumentsApi["openMultiple"];
+  /** Pick a directory. */
+  export const openDirectory: MuonDocumentsApi["openDirectory"];
+  /** Copy a selected document into local storage. */
+  export const importFile: MuonDocumentsApi["importFile"];
+  /** Save an app file to a selected destination. */
+  export const exportFile: MuonDocumentsApi["exportFile"];
+}
+
 declare module "muon:launcher" {
   /** Read effective launcher settings. */
   export const getSettings: MuonLauncherApi["getSettings"];

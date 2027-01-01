@@ -125,6 +125,21 @@ static const std::vector<std::string> kFilesystemFunctionPaths = {
     "muon.fs.symlink",        "muon.fs.watch",
 };
 
+static const std::vector<std::string> kDocumentFunctionPaths = {
+    "muon.documents.getCapabilities",
+    "muon.documents.open",
+    "muon.documents.openMultiple",
+    "muon.documents.openDirectory",
+    "muon.documents.importFile",
+    "muon.documents.exportFile",
+    "muon.documents.read",
+    "muon.documents.write",
+    "muon.documents.copyTo",
+    "muon.documents.copyFrom",
+    "muon.documents.list",
+    "muon.documents.release",
+};
+
 static const std::vector<std::string> kPlatformFunctionPaths = {
     "muon.sqlite.open",
     "muon.services.acquire",
@@ -1233,6 +1248,8 @@ static bool InitializeHost(MuonAndroidRpcHost* state,
     return false;
   }
   auto filesystem_policy = std::shared_ptr<MuonPluginPolicy>{};
+  auto document_policy = std::shared_ptr<MuonPluginPolicy>{};
+  if (!CreateBuiltinPolicy(state, kDocumentFunctionPaths, &document_policy, error_message)) return false;
   if (!CreateBuiltinPolicy(state, kFilesystemFunctionPaths, &filesystem_policy,
                            error_message)) {
     return false;
@@ -1363,6 +1380,7 @@ static bool InitializeHost(MuonAndroidRpcHost* state,
   };
   if (!state->validate_mode &&
       (!add_policy("environment-capability", environment_policy) ||
+      !add_policy("documents-capability", document_policy) ||
       !add_policy("sqlite-capability", sqlite_policy) ||
       !add_policy("services-capability", service_policy) ||
       !add_policy("browser-capability", browser_policy) ||
@@ -1586,6 +1604,8 @@ Java_dev_muon_runtime_MuonRpcBridge_nativeCreateHost(
     state->permission_function_paths.push_back(prefix + "request");
   }
   state->platform_function_paths = kPlatformFunctionPaths;
+  state->platform_function_paths.insert(state->platform_function_paths.end(),
+      kDocumentFunctionPaths.begin(), kDocumentFunctionPaths.end());
   state->platform_function_paths.insert(state->platform_function_paths.end(),
       state->permission_function_paths.begin(), state->permission_function_paths.end());
   if (state->notifications_enabled) {

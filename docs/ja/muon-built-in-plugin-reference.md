@@ -746,6 +746,40 @@ const watcher = await window.muon.fs.watch("/tmp/muon-note.txt", (event) => {
 await watcher.close();
 ```
 
+## muon.documents名前空間
+
+`muon.documents` はOSの選択画面で利用者が選んだ項目を開きます。LinuxとWindowsではローカルファイルを、Androidでは[システムの文書プロバイダー](https://developer.android.com/training/data-storage/shared/documents-files)で選んだ文書を扱います。どちらも `MuonDocument` を通して操作できます。
+
+| 操作 | 戻り値 | 用途 |
+| --- | --- | --- |
+| `getCapabilities()` | 機能ごとに `state` と `reason` を持つオブジェクト | `open`、`multiple`、`write`、`directory`、`list`、`importFile`、`exportFile` の対応状況を調べる |
+| `open(options?)` | 文書参照または `null` | 原本を開く |
+| `openMultiple(options?)` | 文書参照の配列 | 複数の原本を開く。選択を取り消すと空配列を返す |
+| `openDirectory(options?)` | フォルダー参照または `null` | `list()` で子項目の参照を取得する |
+| `importFile(destination, options?)` | `boolean` | 選択した文書を指定パスにコピーする |
+| `exportFile(source, options?)` | `boolean` | 指定パスのファイルを選択先に書き出す |
+
+どの操作も `Promise` を返します。取り込みと書き出しの結果は選択を取り消した場合が `false`、コピーが完了した場合が `true` です。
+
+Androidでパスを指定できるのはアプリのファイル領域内です。書き出すときは利用者が指定した場所に新しい文書を作成します。プロバイダーへの書き込みが中断した場合、途中までの内容が残ることがあります。
+
+```ts
+await using doc = await muon.documents.open()
+if (doc?.readable) {
+  const text = new TextDecoder().decode(await doc.read())
+  const edited = await edit(text)
+  if (doc.writable && edited !== null) {
+    await doc.write(new TextEncoder().encode(edited))
+  }
+}
+```
+
+`name` は表示用です。`size` は選択時のバイト数を示す `bigint` です。`size` と `mimeType` が不明なときはそれぞれ `null` を返します。`directory` が `true` の項目には `list()` を使います。参照は取得したページだけで有効です。使い終えた参照は子項目も含めて個別に `release()` または `await using` で解放してください。解放やページの破棄、OSによる許可の取り消し後は再選択が必要です。
+
+Androidでの `read()` と `write(data)` の上限は各8 MiBです。大きな文書には `copyTo(destination, options?)` や取り込み・書き出しを使えます。コピーの進捗表示と中断には `muon.fs.copyFile()` と同じ `onProgress` と `signal` を指定します。取り込み先の上書きを避けるときは `overwrite: false` を指定してください。
+
+simpleモードでは `window.muon.documents`、validateモードでは `muon:documents` を使います。許可を関数ごとに指定する場合は選択操作と `muon.documents.release` に加えて、必要な操作だけを許可します。読み取りは `muon.documents.read`、原本の編集は `muon.documents.write`、子項目の列挙は `muon.documents.list`、取り込みは `muon.documents.copyTo`、書き出しは `muon.documents.copyFrom` です。
+
 ## muon.fs.dialogs名前空間
 
 `window.muon.fs.dialogs` は、ネイティブファイルダイアログを表示します。

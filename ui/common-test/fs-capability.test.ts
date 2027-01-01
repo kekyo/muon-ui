@@ -8,6 +8,38 @@ import { createMuonCapabilityModuleResolver } from "../common/capability.ts";
 
 afterEach(() => vi.unstubAllGlobals());
 
+it("binds document grants to allowed virtual module methods", async () => {
+  const resolver = createMuonCapabilityModuleResolver("/app", {
+    backend: "cef",
+    imports: [
+      {
+        sources: ["src/**"],
+        allow: [
+          "muon.documents.open",
+          "muon.documents.read",
+          "muon.documents.release",
+        ],
+      },
+    ],
+  });
+  const id = resolver.resolveId("muon:documents", "/app/src/main.ts")!.id;
+  vi.stubGlobal(
+    "__muon_plugin_call",
+    vi.fn(
+      async () =>
+        '[{"id":"1","name":"source","size":"8","readable":true,"writable":true,"directory":false,"mimeType":null}]',
+    ),
+  );
+  const api = await import(
+    "data:text/javascript," + encodeURIComponent(resolver.load(id)!)
+  );
+  expect(Object.keys(api)).toEqual(["open"]);
+  const file = await api.open();
+  expect(file.size).toBe(8n);
+  expect(file.writable).toBe(false);
+  await file.release();
+});
+
 it("exposes only authorized CEF filesystem operations and preserves copy byte counts", async () => {
   const resolver = createMuonCapabilityModuleResolver("/app", {
     backend: "cef",

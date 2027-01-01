@@ -8,6 +8,7 @@ import {
   type MuonServiceOperation,
 } from '../../common/renderer/services.ts';
 export { createMuonServicesApi };
+export { installMuonCefDocumentsApi } from './documents.ts';
 export {
   createMuonLauncherApi,
   installMuonCefLauncherApi,

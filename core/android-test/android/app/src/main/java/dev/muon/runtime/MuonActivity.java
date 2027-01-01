@@ -123,6 +123,11 @@ public final class MuonActivity extends Activity {
         super.onPause();
     }
 
+    @Override protected void onActivityResult(int code, int result, Intent data) {
+        if (host == null || !host.onActivityResult(code, result, data))
+            super.onActivityResult(code, result, data);
+    }
+
     @Override public void onRequestPermissionsResult(int code, @NonNull String[] permissions,
             @NonNull int[] results) {
         if (host == null || !host.onRequestPermissionsResult(code, permissions, results)) {

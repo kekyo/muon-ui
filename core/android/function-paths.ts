@@ -3,6 +3,8 @@
 // Under MIT.
 // https://github.com/kekyo/muon-ui
 
+import { documentFunctions } from '../common/renderer/documents.ts';
+
 /** Browser functions implemented by Android. */
 export const browserFunctionNames = [
   'reload',
@@ -97,6 +99,7 @@ export const muonAndroidBuiltinFunctionPaths = [
     (name) => `muon.environments.${name}` as const
   ),
   ...filesystemFunctionNames.map((name) => `muon.fs.${name}` as const),
+  ...documentFunctions.map((name) => `muon.documents.${name}` as const),
   ...systemBarsFunctionNames.map(
     (name) => `muon.android.systemBars.${name}` as const
   ),

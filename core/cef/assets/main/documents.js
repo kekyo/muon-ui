@@ -1,0 +1,92 @@
+// muon - Multi-platform GUI application framework that uses CEF as its backend
+// Copyright (c) Kouji Matsui. (@kekyo@mi.kekyo.net)
+// Under MIT.
+// https://github.com/kekyo/muon-ui
+
+// The same editor runs in the desktop sample and Android test application.
+window.addEventListener('DOMContentLoaded', () => {
+  const api = window.muon?.documents;
+  if (!api?.open) return;
+  const section = document.createElement('details');
+  section.id = 'document-editor';
+  section.innerHTML = `
+    <summary>Document editor</summary>
+    <div class="actions"></div>
+    <label>Documents <select></select></label>
+    <label>Local path <input value="imported.txt" /></label>
+    <label>UTF-8 text<textarea rows="6"></textarea></label>
+    <output aria-live="polite"></output>`;
+  document.querySelector('#app').append(section);
+  const choices = section.querySelector('select');
+  const path = section.querySelector('input');
+  const text = section.querySelector('textarea');
+  const status = section.querySelector('output');
+  let documents = [];
+  let copy;
+  const current = () => documents[choices.selectedIndex];
+  const show = async () => {
+    const doc = current();
+    text.value = '';
+    text.readOnly = !doc?.writable;
+    save.disabled = !doc?.writable;
+    if (!doc) return;
+    status.textContent = doc.name + ' · ' + (doc.size ?? '?') + ' bytes';
+    if (doc.directory) return;
+    if (doc.readable) text.value = new TextDecoder().decode(await doc.read());
+  };
+  const display = async items => {
+    if (!items.length) {
+      status.textContent = 'No documents selected';
+      return;
+    }
+    for (const old of documents) await old.release();
+    documents = items;
+    choices.replaceChildren(...items.map(doc => new Option(doc.name)));
+    choices.selectedIndex = 0;
+    await show();
+  };
+  const run = async action => {
+    try { await action(); }
+    catch (error) { status.textContent = String(error); }
+  };
+  const button = (label, action) => {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.textContent = label;
+    item.onclick = () => run(action);
+    section.querySelector('.actions').append(item);
+    return item;
+  };
+  const transfer = async task => {
+    if (copy) throw new Error('A transfer is already running');
+    copy = new AbortController();
+    try {
+      const ok = await task({
+        signal: copy.signal,
+        overwrite: false,
+        onProgress: p => { status.textContent = p.transferred + ' / ' + (p.total ?? '?'); },
+      });
+      status.textContent = ok === false ? 'Canceled' : 'Copied';
+    } finally { copy = undefined; }
+  };
+  choices.onchange = () => run(show);
+  button('Open', async () => display([await api.open()].filter(Boolean)));
+  button('Open multiple', async () => display(await api.openMultiple()));
+  button('Open directory', async () => {
+    const folder = await api.openDirectory();
+    if (!folder) return;
+    try { await display(await folder.list()); }
+    finally { await folder.release(); }
+  });
+  button('List children', async () => display(await current().list()));
+  const save = button('Save original', async () => {
+    await current().write(new TextEncoder().encode(text.value));
+    status.textContent = 'Saved original';
+  });
+  save.disabled = true;
+  button('Save copy', () => transfer(options => current().copyTo(path.value, options)));
+  button('Import', () => transfer(options => api.importFile(path.value, options)));
+  button('Export', () => transfer(options => api.exportFile(path.value, options)));
+  button('Cancel transfer', () => copy?.abort());
+  button('Capabilities', async () => { status.textContent = JSON.stringify(await api.getCapabilities()); });
+});

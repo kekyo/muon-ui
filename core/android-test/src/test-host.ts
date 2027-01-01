@@ -3,6 +3,7 @@
 // Under MIT.
 // https://github.com/kekyo/muon-ui
 
+import '../../cef/assets/main/documents.js';
 import {
   createMuonWebViewRpcClient,
   createMuonWebViewRpcTransport,
@@ -64,6 +65,7 @@ if (bridge === undefined) {
     browser: simpleApi.browser,
     environments: simpleApi.environments,
     fs: simpleApi.fs,
+    documents: simpleApi.documents,
     ...(rendererMetadata.builtinFunctions.some((path) =>
       path.startsWith('muon.notifications.')
     )

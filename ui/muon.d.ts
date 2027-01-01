@@ -27,6 +27,8 @@ declare global {
     readonly executor: MuonExecutorApi;
     /** Filesystem operations exposed by the built-in muon filesystem plugin. */
     readonly fs: MuonFsApi;
+    /** User-selected documents, when enabled for this page. */
+    readonly documents?: MuonDocumentsApi;
     /** Application permission targets published to this page. */
     readonly permissions?: MuonPermissionsApi;
     /** Android-only operations, present when permitted by the plugin policy. */
@@ -39,6 +41,62 @@ declare global {
     readonly sqlite?: MuonSqliteApi;
     /** CEF-only page-owned loopback HTTP servers, present when permitted. */
     readonly server?: MuonServerApi;
+  }
+
+  /** A page-owned file or folder. Names are display labels, not paths. */
+  interface MuonDocument extends AsyncDisposable {
+    /** Provider display name. */
+    readonly name: string;
+    /** File size at selection, if known. */
+    readonly size: bigint | null;
+    /** Provider MIME type, if known. */
+    readonly mimeType: string | null;
+    /** Whether this item can contain children. */
+    readonly directory: boolean;
+    /** Whether reading or listing was granted on selection. */
+    readonly readable: boolean;
+    /** Whether the original file can be edited. */
+    readonly writable: boolean;
+    /** @param options Optional abort signal. @returns Bounded editor contents. */
+    read(options?: MuonFsOperationOptions): Promise<Uint8Array>;
+    /** @param data New contents. @param options Optional abort signal. */
+    write(data: BufferSource, options?: MuonFsOperationOptions): Promise<void>;
+    /** @param destination Local path. @param options Copy progress, cancellation and overwrite policy. */
+    copyTo(destination: string, options?: MuonFsCopyFileOptions): Promise<void>;
+    /** @returns Child references for a selected folder. Release each separately. */
+    list(): Promise<MuonDocument[]>;
+    /** Releases this page's reference. Safe to repeat. */
+    release(): Promise<void>;
+  }
+
+  /** Document picker preferences. */
+  interface MuonDocumentOptions extends MuonFsOperationOptions {
+    /** MIME filter for Android providers. */
+    readonly mimeType?: string;
+    /** Suggested file name for export. */
+    readonly name?: string;
+    /** Optional desktop dialog title. */
+    readonly title?: string;
+    /** Optional initial desktop file selection. */
+    readonly defaultPath?: string;
+    /** Optional desktop confirmation button label. */
+    readonly buttonLabel?: string;
+  }
+
+  /** OS file and directory selection scoped to the calling page. */
+  interface MuonDocumentsApi {
+    /** @returns Support for individual document operations. */
+    getCapabilities(): Promise<Record<"open" | "multiple" | "write" | "directory" | "list" | "importFile" | "exportFile", MuonFeatureSupport>>;
+    /** @param options Picker preferences. @returns The selection or null on dismissal. */
+    open(options?: MuonDocumentOptions): Promise<MuonDocument | null>;
+    /** @param options Picker preferences. @returns Selected files or an empty array. */
+    openMultiple(options?: MuonDocumentOptions): Promise<MuonDocument[]>;
+    /** @param options Picker preferences. @returns A directory or null. */
+    openDirectory(options?: MuonDocumentOptions): Promise<MuonDocument | null>;
+    /** @param destination App path. @param options Picker and copy options. @returns False on dismissal. */
+    importFile(destination: string, options?: MuonDocumentOptions & MuonFsCopyFileOptions): Promise<boolean>;
+    /** @param source App path. @param options Picker and copy options. @returns False on dismissal. */
+    exportFile(source: string, options?: MuonDocumentOptions & Omit<MuonFsCopyFileOptions, "overwrite">): Promise<boolean>;
   }
 
   /** A bound parameter or decoded SQLite column. */

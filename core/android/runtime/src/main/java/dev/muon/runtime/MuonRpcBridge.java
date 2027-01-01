@@ -80,7 +80,8 @@ final class MuonRpcBridge implements WebViewCompat.WebMessageListener, AutoClose
         this.listener = listener;
         pluginEnabled = config.pluginEnabled;
         deployment = config.web;
-        platformService = new MuonAndroidPlatformService(activity, webView, config, permissions);
+        platformService = new MuonAndroidPlatformService(activity, webView, config, permissions,
+                new MuonDocuments(activity, fileExecutor, this::onNativeTextResult));
         try {
             ArrayList<String> targets = new ArrayList<>();
             config.permissionTargets.keys().forEachRemaining(targets::add);
@@ -327,6 +328,9 @@ final class MuonRpcBridge implements WebViewCompat.WebMessageListener, AutoClose
 
     void setResumed(boolean value) { platformService.setResumed(value); }
     void onNotificationIntent(Intent intent) { platformService.onNotificationIntent(intent); }
+    boolean onActivityResult(int code, int result, Intent data) {
+        return platformService.documents.onResult(code, result, data);
+    }
     int getActiveNotificationWatchCountForTest() { return platformService.getActiveNotificationWatchCount(); }
 
     void releasePageContext() {

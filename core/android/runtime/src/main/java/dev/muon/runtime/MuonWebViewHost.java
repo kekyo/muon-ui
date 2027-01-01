@@ -284,6 +284,10 @@ final class MuonWebViewHost implements MuonRpcBridge.Listener {
         if (bridge != null) { bridge.onNotificationIntent(intent); }
     }
 
+    boolean onActivityResult(int code, int result, Intent data) {
+        return bridge != null && bridge.onActivityResult(code, result, data);
+    }
+
     boolean onRequestPermissionsResult(int code, @NonNull String[] permissions, @NonNull int[] results) {
         return this.permissions != null && this.permissions.completed(code, permissions, results);
     }

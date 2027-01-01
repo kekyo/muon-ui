@@ -38,6 +38,7 @@ const createCapabilityClient = (
       'muon.browser': id,
       'muon.environments': id,
       'muon.fs': id,
+      'muon.documents': id,
       'muon.services': id,
       'muon.sqlite': id,
       'muon.android.systemBars': id,
@@ -92,6 +93,7 @@ export const bootstrapMuonAndroid = (
     metadata.mode === 'validate' ? createCapabilityClient(client) : client,
     target
   );
+  const allowed = new Set(metadata.builtinFunctions);
   const api = createMuonAndroidSimpleApi(client, {
     'muon.browser': 'browser-capability',
     'muon.environments': 'environment-capability',
@@ -102,8 +104,7 @@ export const bootstrapMuonAndroid = (
     'muon.android.settings': 'settings-capability',
     'muon.android.notifications': 'android-notifications-capability',
     'muon.notifications': 'notifications-capability',
-  });
-  const allowed = new Set(metadata.builtinFunctions);
+  }, allowed);
   const builtin = selectAllowedFunctions(api, 'muon', allowed);
   const permissions = createMuonAndroidPagePermissions(client, metadata);
   if (Object.keys(permissions).length > 0) builtin.permissions = permissions;

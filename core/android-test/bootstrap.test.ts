@@ -339,6 +339,7 @@ describe('packaged Android renderer', () => {
     expect(Object.keys(api).sort()).toEqual([
       'android',
       'browser',
+      'documents',
       'environments',
       'fs',
       'notifications',

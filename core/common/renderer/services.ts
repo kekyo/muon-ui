@@ -125,6 +125,10 @@ export interface MuonServicesApi {
    * @param id Service name. @param origin Individual HTTPS origin. @returns The native decision.
    */
   readonly requestHttpOrigin: (id:string,origin:string)=>Promise<{origin:string;approved:boolean;persistent:boolean}>;
+  /** @param id Service ID. @returns User grants, excluding build-time permissions. */
+  readonly getApprovedHttpOrigins: (id: string) => Promise<readonly { origin: string; persistent: boolean }[]>;
+  /** @param id Service ID. @param origin Individual HTTPS origin. @returns Whether a user grant was removed. */
+  readonly revokeHttpOrigin: (id: string, origin: string) => Promise<boolean>;
   /**
    * Observes service state without acquiring a runtime reference.
    * @param id - Logical service identity declared by the application.
@@ -137,7 +141,8 @@ export interface MuonServicesApi {
 }
 
 /** Internal native operation names, interpreted with the authenticated page owner. */
-export type MuonServiceOperation = 'acquire' | 'release' | 'getState' | 'setAutostart' | 'requestHttpOrigin' | 'watchState' | 'rpc';
+export type MuonServiceOperation = 'acquire' | 'release' | 'getState' | 'setAutostart' | 'requestHttpOrigin' |
+  'getApprovedHttpOrigins' | 'revokeHttpOrigin' | 'watchState' | 'rpc';
 
 const checkedId = (id: string): string => {
   if (typeof id !== 'string' || !/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(id))
@@ -270,6 +275,22 @@ export const createMuonServicesApi = (
     if(typeof result.origin!=='string'||typeof result.approved!=='boolean'||typeof result.persistent!=='boolean')
       throw new Error('Invalid HTTP approval response');
     return {origin:result.origin,approved:result.approved,persistent:result.persistent};
+  },
+  getApprovedHttpOrigins: async (id) => {
+    const serviceId = checkedId(id);
+    const { origins } = readObject(await call('getApprovedHttpOrigins', JSON.stringify({ serviceId })));
+    if (!Array.isArray(origins)) throw new Error('Invalid HTTP approval list');
+    return origins.map((entry) => {
+      if (typeof entry?.origin !== 'string' || typeof entry.persistent !== 'boolean')
+        throw new Error('Invalid HTTP approval');
+      return { origin: entry.origin as string, persistent: entry.persistent as boolean };
+    });
+  },
+  revokeHttpOrigin: async (id, origin) => {
+    const serviceId = checkedId(id);
+    const { revoked } = readObject(await call('revokeHttpOrigin', JSON.stringify({ serviceId, origin })));
+    if (typeof revoked !== 'boolean') throw new Error('Invalid revocation result');
+    return revoked;
   },
   setAutostart: async (id, enabled) => {
     const serviceId = checkedId(id);

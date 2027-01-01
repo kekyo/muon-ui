@@ -5,6 +5,7 @@
 #pragma once
 #include "services/muon_service_io.h"
 #include <chrono>
+#include <filesystem>
 #include <map>
 #include <mutex>
 #include <set>
@@ -49,8 +50,9 @@ int MuonServiceHttpTimeout(const std::string& parameters);
 /** Approvals for a single service, shared across its generations in one host. */
 class MuonServiceHttpApprovals final {
  public:
-  /** @param policy Trusted per-service I/O declaration. */
-  explicit MuonServiceHttpApprovals(const std::string& policy);
+  /** @param policy Trusted per-service I/O declaration.
+   * @param store Host-owned file outside the service data directory. Empty disables persistence. */
+  explicit MuonServiceHttpApprovals(const std::string& policy, std::filesystem::path store = {});
   /** @param origin Fully normalized origin of the next hop. @returns Current user permission. */
   bool Allows(const std::string& origin);
   /** Native UI administration only. Never dispatched via service I/O.
@@ -59,8 +61,13 @@ class MuonServiceHttpApprovals final {
    */
   std::string Command(const std::string& operation, const std::string& value);
  private:
+  void Load();
+  void Save(const std::set<std::string>& origins);
   bool enabled_ = false;
+  bool loaded_ = false;
   std::mutex mutex_;
+  std::filesystem::path store_;
+  std::set<std::string> persistent_;
   std::set<std::string> session_;
 };
 

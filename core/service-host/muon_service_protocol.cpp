@@ -141,10 +141,11 @@ bool MuonServiceProtocol::Receive(const std::string& owner, const std::string& j
         if (ui_pending_.erase({owner, request}) == 0) return;
         send_(owner, error.empty() ? Reply(request, "null") : Failure(request, "registration-failed", error));
       });
-    } else if (op == "checkHttpOrigin" || op == "approveHttpOrigin") {
+    } else if (op == "checkHttpOrigin" || op == "approveHttpOrigin" || op == "persistHttpOrigin" ||
+               op == "getApprovedHttpOrigins" || op == "revokeHttpOrigin") {
       if (!ui_.http || controller_.IsShuttingDown()) throw std::invalid_argument("HTTP approvals unavailable");
       const auto service = Text(root, "serviceId");
-      const auto origin = Text(root, "origin");
+      const auto origin = op == "getApprovedHttpOrigins" ? "" : Text(root, "origin");
       ui_pending_.emplace(owner, request);
       ui_.http(service, op, origin, [this, owner, request](std::string json, std::string error) {
         if (ui_pending_.erase({owner, request}) == 0) return;

@@ -145,6 +145,9 @@ static cardio::promise<void> RequestOrigin(std::shared_ptr<BuiltinServiceSession
       const std::wstring question(message.begin(), message.end());
       choice = MessageBoxW(nullptr, (question + L"\nAllow for this session?").c_str(),
           L"Service network access", MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2) == IDYES ? 1 : 0;
+      if (choice && MessageBoxW(nullptr, (question + L"\nAlso allow after restart?").c_str(),
+          L"Remember service network access", MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2) == IDYES)
+        choice = 2;
     };
     co_await RunMuonServiceFileWork(prompt);
 #else
@@ -153,6 +156,7 @@ static cardio::promise<void> RequestOrigin(std::shared_ptr<BuiltinServiceSession
     if (!*page) throw std::runtime_error("HTTP approval expired");
     std::string result;
     if (choice == 1) result = co_await state->Call(owner, "approveHttpOrigin", json);
+    else if (choice == 2) result = co_await state->Call(owner, "persistHttpOrigin", json);
     else result = "{\"origin\":\"" + origin + "\",\"approved\":false,\"persistent\":false}";
     approval_pages.erase(owner);
     muon_internal::CompleteMuonString(completion, result);
@@ -166,6 +170,12 @@ static void RequestHttpOrigin(muon_completion_func completion, const char* json,
   cardio::fire_and_forget(RequestOrigin(session, completion, json ? json : "", owner ? owner : ""));
 }
 
+static void GetApprovedHttpOrigins(muon_completion_func completion, const char* json, const char* owner) {
+  cardio::fire_and_forget(Invoke(session, completion, "getApprovedHttpOrigins", json ? json : "", owner ? owner : ""));
+}
+static void RevokeHttpOrigin(muon_completion_func completion, const char* json, const char* owner) {
+  cardio::fire_and_forget(Invoke(session, completion, "revokeHttpOrigin", json ? json : "", owner ? owner : ""));
+}
 static void Acquire(muon_completion_func completion, const char* json, const char* owner) {
   cardio::fire_and_forget(Invoke(session, completion, "acquire", json ? json : "", owner ? owner : ""));
 }
@@ -225,12 +235,19 @@ static const muon_plugin_function_metadata autostart_function = {
     "__setAutostart", reinterpret_cast<muon_native_function>(&SetAutostart), {2, arguments, &string_type}, "setAutostart"};
 static const muon_plugin_function_metadata request_origin_function = {
     "__requestHttpOrigin", reinterpret_cast<muon_native_function>(&RequestHttpOrigin), {2, arguments, &string_type}, "requestHttpOrigin"};
+static const muon_plugin_function_metadata origins_function = {
+    "__getApprovedHttpOrigins", reinterpret_cast<muon_native_function>(&GetApprovedHttpOrigins),
+    {2, arguments, &string_type}, "getApprovedHttpOrigins"};
+static const muon_plugin_function_metadata revoke_origin_function = {
+    "__revokeHttpOrigin", reinterpret_cast<muon_native_function>(&RevokeHttpOrigin),
+    {2, arguments, &string_type}, "revokeHttpOrigin"};
 static const muon_plugin_function_metadata watch_function = {
     "__watchState", reinterpret_cast<muon_native_function>(&WatchState), {2, arguments, &string_type}, "watchState"};
 static const muon_plugin_function_metadata rpc_function = {
     "__rpc", reinterpret_cast<muon_native_function>(&Rpc), {2, arguments, &string_type}, "rpc"};
 static const muon_plugin_function_metadata* const functions[] = {
-    &acquire_function, &release_function, &state_function, &autostart_function, &request_origin_function, &watch_function, &rpc_function, nullptr};
+    &acquire_function, &release_function, &state_function, &autostart_function, &request_origin_function,
+    &origins_function, &revoke_origin_function, &watch_function, &rpc_function, nullptr};
 static const muon_plugin_namespace service_namespace{"muon.services", kMuonServiceSetupScript, functions};
 static const muon_plugin_namespace* const namespaces[] = {&service_namespace, nullptr};
 static const muon_plugin_metadata metadata{namespaces, &Stop, &ReleaseOwner};

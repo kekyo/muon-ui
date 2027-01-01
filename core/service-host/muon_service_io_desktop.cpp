@@ -16,7 +16,7 @@ static cardio::promise<void> FileWork(std::function<void()> work, std::function<
   completed(std::move(error));
 }
 
-MuonServiceIoSettings CreateDesktopMuonServiceIo(yyjson_val* policy) {
+MuonServiceIoSettings CreateDesktopMuonServiceIo(yyjson_val* policy, std::filesystem::path approvals) {
   MuonServiceIoSettings settings;
   if (policy) {
     if (!yyjson_is_obj(policy)) throw std::invalid_argument("Invalid service I/O permissions");
@@ -31,7 +31,7 @@ MuonServiceIoSettings CreateDesktopMuonServiceIo(yyjson_val* policy) {
 #else
   settings.http = RunDesktopMuonServiceHttp;
 #endif
-  settings.http_approvals = std::make_shared<MuonServiceHttpApprovals>(settings.policy);
+  settings.http_approvals = std::make_shared<MuonServiceHttpApprovals>(settings.policy, std::move(approvals));
   settings.server = CreateMuonServiceListeners;
   settings.submit = [](std::function<void()> work, std::function<void(std::string)> completed) {
     cardio::fire_and_forget(FileWork(std::move(work), std::move(completed)));

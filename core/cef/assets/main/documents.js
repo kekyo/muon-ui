@@ -44,6 +44,29 @@ window.addEventListener('DOMContentLoaded', () => {
       };
       panel.append(confirm);
     }
+    if (services.getApprovedHttpOrigins && services.revokeHttpOrigin) {
+      const list = document.createElement('button');
+      list.textContent = 'List approvals';
+      list.onclick = async () => {
+        try {
+          const id = serviceId();
+          const grants = await services.getApprovedHttpOrigins(id);
+          output.textContent = grants.length ? '' : 'No user approvals';
+          for (const grant of grants) {
+            const item = document.createElement('button');
+            item.textContent = 'Revoke ' + grant.origin + (grant.persistent ? ' (saved)' : ' (session)');
+            item.onclick = async () => {
+              try {
+                await services.revokeHttpOrigin(id, grant.origin);
+                list.click();
+              } catch (error) { output.textContent = String(error); }
+            };
+            output.append(item);
+          }
+        } catch (error) { output.textContent = String(error); }
+      };
+      panel.append(list);
+    }
     document.querySelector('#app').append(panel);
   }
   const api = window.muon?.documents;

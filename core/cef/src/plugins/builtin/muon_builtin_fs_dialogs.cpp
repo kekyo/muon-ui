@@ -851,6 +851,7 @@ void ConfirmMuonHttpOrigin(const std::string& message, std::function<void(int)> 
   gtk_window_set_title(GTK_WINDOW(dialog), "Service network access");
   gtk_dialog_add_button(GTK_DIALOG(dialog), "Deny", GTK_RESPONSE_CANCEL);
   gtk_dialog_add_button(GTK_DIALOG(dialog), "Allow for this session", 1);
+  gtk_dialog_add_button(GTK_DIALOG(dialog), "Always allow", 2);
   gtk_dialog_set_default_response(GTK_DIALOG(dialog), GTK_RESPONSE_CANCEL);
   const auto response = +[](GtkDialog* dialog, gint choice, gpointer data) {
     std::unique_ptr<std::function<void(int)>> completion(static_cast<std::function<void(int)>*>(data));

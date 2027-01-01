@@ -37,6 +37,8 @@ export const installMuonCefServicesApi = (
     'getState',
     'setAutostart',
     'requestHttpOrigin',
+    'getApprovedHttpOrigins',
+    'revokeHttpOrigin',
     'watchState',
     'rpc',
   ] as const) {

@@ -94,6 +94,8 @@ const expectedFunctionPaths = [
   'muon.services.getState',
   'muon.services.setAutostart',
   'muon.services.requestHttpOrigin',
+  'muon.services.getApprovedHttpOrigins',
+  'muon.services.revokeHttpOrigin',
   'muon.services.watchState',
   'muon.services.rpc',
   'muon.sqlite.open',

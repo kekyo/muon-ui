@@ -372,6 +372,10 @@ declare global {
     readonly setAutostart: (id: string, enabled: boolean) => Promise<void>;
     /** @param id Service ID. @param origin Individual HTTPS origin. @returns User decision for this service. */
     readonly requestHttpOrigin:(id:string,origin:string)=>Promise<{origin:string;approved:boolean;persistent:boolean}>;
+    /** @param id Service ID. @returns User grants, excluding build-time permissions. */
+    readonly getApprovedHttpOrigins: (id: string) => Promise<readonly { origin: string; persistent: boolean }[]>;
+    /** @param id Service ID. @param origin Individual HTTPS origin. @returns Whether a user grant was removed. */
+    readonly revokeHttpOrigin: (id: string, origin: string) => Promise<boolean>;
     /**
      * Observes service state without acquiring a runtime reference.
      * @param id - Logical service identity declared by the application.

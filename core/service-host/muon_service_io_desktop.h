@@ -5,10 +5,12 @@
 #pragma once
 #include "services/muon_service_io.h"
 #include <yyjson.h>
+#include <filesystem>
 #include <map>
 
-/** @param policy Registry I/O object, or null when no grants were declared. @return Owner-dispatcher file executor and grants. */
-MuonServiceIoSettings CreateDesktopMuonServiceIo(yyjson_val* policy);
+/** @param policy Registry I/O object, or null when no grants were declared.
+ * @param approvals Destination for saved user decisions. @return Owner-dispatcher file executor and grants. */
+MuonServiceIoSettings CreateDesktopMuonServiceIo(yyjson_val* policy, std::filesystem::path approvals = {});
 
 /** Host-owned HTTP grant commands. Service runtimes receive only the matching policy. */
 struct DesktopMuonHttpApprovals {

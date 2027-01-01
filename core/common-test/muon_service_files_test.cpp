@@ -57,6 +57,31 @@ int main() {
   const auto root = std::filesystem::temp_directory_path() / ("muon-files-" + std::to_string(std::random_device{}()));
   std::filesystem::create_directories(root / "data");
   struct Cleanup { std::filesystem::path root; ~Cleanup() { std::filesystem::remove_all(root); } } cleanup{root};
+  const auto store = root / "approvals" / "worker";
+  grants = std::make_shared<MuonServiceHttpApprovals>(dynamic, store);
+  grants->Command("approveHttpOrigin", "https://temporary.example.org");
+  grants->Command("persistHttpOrigin", "HTTPS://Example.org:443");
+  assert(grants->Command("getApprovedHttpOrigins", "").find(R"("persistent":false)") != std::string::npos);
+  grants = std::make_shared<MuonServiceHttpApprovals>(dynamic, store);
+  assert(allowed(grants));
+  assert(grants->Command("getApprovedHttpOrigins", "") ==
+         R"({"origins":[{"origin":"https://example.org","persistent":true}]})");
+  assert(!allowed(std::make_shared<MuonServiceHttpApprovals>(dynamic, root / "approvals" / "other")));
+  int before_revoke = 0;
+  bool blocked = false;
+  try {
+    RunMuonServiceHttp(dynamic, {"http.request", R"({"url":"https://example.org/start"})", {}},
+        [&](const MuonServiceHttpHop&, MuonServiceIoCancellation&) {
+          ++before_revoke;
+          grants->Command("revokeHttpOrigin", "https://example.org");
+          return MuonServiceHttpResult{302, {{"location", "/next"}}, {}};
+        }, http_cancel, grants);
+  } catch (const MuonServiceIoError& error) { blocked = error.code == "permission-denied"; }
+  assert(blocked && before_revoke == 1);
+  assert(!allowed(grants));
+  assert(!allowed(std::make_shared<MuonServiceHttpApprovals>(dynamic, store)));
+  assert(RunMuonServiceHttp(fixed, {"http.request", R"({"url":"https://example.org/start"})", {}},
+                            transport, http_cancel, grants).code.empty());
   std::deque<std::function<void()>> tasks;
   const auto post = [&](std::function<void()> task) { tasks.push_back(std::move(task)); };
   const auto pump = [&] {

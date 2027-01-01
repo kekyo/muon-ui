@@ -236,18 +236,22 @@ final class MuonAndroidPlatformService implements AutoCloseable {
                         completion.completeString(result.put("approved", false).put("persistent", false).toString());
                     } catch (JSONException error) { completion.fail(error.toString()); }
                 };
+                android.content.DialogInterface.OnClickListener allow = (dialog, which) -> {
+                    if (owner != serviceClient || !resumed) { deny.run(); return; }
+                    String action = which == android.content.DialogInterface.BUTTON_NEUTRAL
+                            ? "persistHttpOrigin" : "approveHttpOrigin";
+                    owner.invoke(action, command, new MuonServiceClient.Completion() {
+                        @Override public void complete(JSONObject answer) { completion.completeString(answer.toString()); }
+                        @Override public void fail(String error) { completion.fail(error); }
+                    });
+                };
                 originDialog = new android.app.AlertDialog.Builder(activity)
                         .setTitle("Service network access")
                         .setMessage("Allow service " + id + " to access all paths on " + origin + "?")
                         .setNegativeButton("Deny", (dialog, which) -> deny.run())
                         .setOnCancelListener(dialog -> deny.run())
-                        .setPositiveButton("Allow for this session", (dialog, which) -> {
-                            if (owner != serviceClient) return;
-                            owner.invoke("approveHttpOrigin", command, new MuonServiceClient.Completion() {
-                                @Override public void complete(JSONObject answer) { completion.completeString(answer.toString()); }
-                                @Override public void fail(String error) { completion.fail(error); }
-                            });
-                        })
+                        .setPositiveButton("Allow for this session", allow)
+                        .setNeutralButton("Always allow", allow)
                         .create();
                 originDialog.setOnDismissListener(dialog -> { if (originDialog == dialog) originDialog = null; });
                 originDialog.show();
@@ -273,6 +277,7 @@ final class MuonAndroidPlatformService implements AutoCloseable {
                 return;
             }
             if (!operation.equals("acquire") && !operation.equals("release") && !operation.equals("getState")
+                    && !operation.equals("getApprovedHttpOrigins") && !operation.equals("revokeHttpOrigin")
                     && !operation.equals("setAutostart") && !operation.equals("watchState") && !operation.equals("rpc"))
                 throw new IllegalArgumentException("Unknown service operation");
             java.util.Iterator<String> keys = command.keys();
@@ -281,6 +286,7 @@ final class MuonAndroidPlatformService implements AutoCloseable {
                 if (!key.equals("serviceId") && !(operation.equals("release")
                         && (key.equals("refId") || key.equals("generation")))
                         && !(operation.equals("setAutostart") && key.equals("enabled"))
+                        && !(operation.equals("revokeHttpOrigin") && key.equals("origin"))
                         && !(operation.equals("rpc") && (key.equals("refId") || key.equals("generation")
                                 || key.equals("action") || key.equals("payload")))
                         && !(operation.equals("watchState") && (key.equals("operation") || key.equals("token"))))

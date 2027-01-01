@@ -227,7 +227,8 @@ final class MuonServiceProcess {
                         try {
                             nativeHandle = nativeCreate(this, context.getAssets(), ids, runtimes, libraries, directories, ioPolicies,
                                     autostarts, overrides, configurations, pluginGrants, pluginRegistry,
-                                    context.getDatabasePath("muon-sqlite-notes.db").getParent());
+                                    context.getDatabasePath("muon-sqlite-notes.db").getParent(),
+                                    context.getNoBackupFilesDir().getAbsolutePath());
                         } catch (RuntimeException failure) {
                             initializationError = failure.getMessage();
                         }
@@ -361,10 +362,20 @@ final class MuonServiceProcess {
                 reply(client, request, new JSONObject().put("released", released), null);
             } else if ("getState".equals(operation)) {
                 reply(client, request, snapshot(id), null);
-            } else if ("checkHttpOrigin".equals(operation) || "approveHttpOrigin".equals(operation)) {
-                String value = nativeHttpOrigin(nativeHandle, id, operation, command.getString("origin"));
-                if (value == null) throw new SecurityException("HTTP origin is unavailable for this service");
-                reply(client, request, new JSONObject(value), null);
+            } else if ("checkHttpOrigin".equals(operation) || "approveHttpOrigin".equals(operation)
+                    || "persistHttpOrigin".equals(operation) || "getApprovedHttpOrigins".equals(operation)
+                    || "revokeHttpOrigin".equals(operation)) {
+                String origin = "getApprovedHttpOrigins".equals(operation) ? "" : command.getString("origin");
+                java.util.concurrent.ForkJoinPool.commonPool().execute(() -> {
+                    String value = nativeHttpOrigin(nativeHandle, id, operation, origin);
+                    handler.post(() -> {
+                        if (owners.get(client.owner) != client) return;
+                        try {
+                            if (value == null) reply(client, request, null, "HTTP origin is unavailable for this service");
+                            else reply(client, request, new JSONObject(value), null);
+                        } catch (JSONException failure) { reply(client, request, null, failure.toString()); }
+                    });
+                });
             } else if ("setAutostart".equals(operation)) {
                 Object enabled = command.get("enabled");
                 if (!(enabled instanceof Boolean)) throw new IllegalArgumentException("Autostart must be boolean");
@@ -630,7 +641,8 @@ final class MuonServiceProcess {
 
     private static native long nativeCreate(MuonServiceProcess owner, AssetManager assets, String[] ids, String[] runtimes,
             String[] libraries, String[] directories, String[] ioPolicies, boolean[] autostarts, int[] overrides,
-            String[][] configurations, String[][] pluginGrants, String pluginRegistry, String databaseDirectory);
+            String[][] configurations, String[][] pluginGrants, String pluginRegistry, String databaseDirectory,
+            String approvalsDirectory);
     private static native void nativeFileWork(long work);
     private static native void nativeRunTask(long handle, long task);
     private static native void nativeActivate(long handle);

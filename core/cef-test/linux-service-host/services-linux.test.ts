@@ -160,6 +160,8 @@ it.each(["simple", "validate"] as const)(
         "muon.services.getState",
         "muon.services.setAutostart",
         "muon.services.requestHttpOrigin",
+        "muon.services.getApprovedHttpOrigins",
+        "muon.services.revokeHttpOrigin",
         "muon.services.watchState",
         "muon.services.rpc",
         "muon.environments.getAutostart",
@@ -385,6 +387,18 @@ it.each(["simple", "validate"] as const)(
         origin: "https://example.org",
         approved: true,
         persistent: false,
+      });
+      const approvedOrigins = async () =>
+        await evaluate(
+          "return await serviceApi.getApprovedHttpOrigins('resident');",
+        );
+      expect(await approvedOrigins()).toEqual([
+        { origin: "https://example.org", persistent: false },
+      ]);
+      expect(await decide(["Tab", "Tab", "Return"])).toEqual({
+        origin: "https://example.org",
+        approved: true,
+        persistent: true,
       });
       expect(await evaluate("return await settingsApi.getAutostart();")).toBe(
         false,
@@ -692,6 +706,15 @@ it.each(["simple", "validate"] as const)(
       );
       const fromLogin = await probe();
       expect(fromLogin.pid).not.toBe(before.pid);
+      expect(await approvedOrigins()).toEqual([
+        { origin: "https://example.org", persistent: true },
+      ]);
+      expect(
+        await evaluate(
+          "return await serviceApi.revokeHttpOrigin('resident','https://example.org');",
+        ),
+      ).toBe(true);
+      expect(await approvedOrigins()).toEqual([]);
       const loginExit = once(application!, "exit", {
         signal: AbortSignal.timeout(30000),
       });

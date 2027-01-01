@@ -228,7 +228,8 @@ extern "C" JNIEXPORT jlong JNICALL
 Java_dev_muon_runtime_MuonServiceProcess_nativeCreate(
     JNIEnv* env, jclass, jobject owner, jobject assets, jobjectArray ids, jobjectArray runtimes, jobjectArray libraries,
     jobjectArray directories, jobjectArray io_policies, jbooleanArray autostarts, jintArray overrides,
-    jobjectArray configurations, jobjectArray plugin_grants, jstring plugin_registry, jstring database_directory) {
+    jobjectArray configurations, jobjectArray plugin_grants, jstring plugin_registry, jstring database_directory,
+    jstring approvals_directory) {
   try {
   auto runtime = std::make_unique<MuonAndroidServices>();
   runtime->env = env;
@@ -296,7 +297,8 @@ Java_dev_muon_runtime_MuonServiceProcess_nativeCreate(
     MuonNativeServiceSpec spec{read(ids), read(libraries), read(directories), {}};
     spec.io.policy = read(io_policies);
     spec.io.http = CreateAndroidMuonServiceHttp(env);
-    spec.io.http_approvals = std::make_shared<MuonServiceHttpApprovals>(spec.io.policy);
+    spec.io.http_approvals = std::make_shared<MuonServiceHttpApprovals>(spec.io.policy,
+        std::filesystem::path(ReadString(env, approvals_directory)) / "http-origins" / (spec.id + ".origins"));
     spec.io.server = CreateMuonServiceListeners;
     spec.io.submit = [state](std::function<void()> work, std::function<void(std::string)> complete) {
       cardio::fire_and_forget(SubmitFile(state, std::move(work), std::move(complete)));

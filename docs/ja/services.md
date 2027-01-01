@@ -354,6 +354,10 @@ C/C++やNode.jsでサービス専用のディレクトリを直接扱う場合�
 
 許可されたページが `await muon.services.requestHttpOrigin('worker', 'https://example.org')` を呼ぶと、OSの確認画面にサービス名と接続先が表示されます。承認すると、そのサービスから同じオリジンの全パスにアクセスできます。戻り値の `origin` は正規化した接続先、`approved` は利用者の判断、`persistent` は再起動後も有効かどうかです。画面の通信権限は変わりません。サービス自身は確認画面を開けません。
 
+確認画面で「Always allow」を選ぶと、次回の起動後も許可が続きます。Windowsでは今回の接続を許可した後に、次回以降も許可するかを確認します。今回だけ許可した場合は、サービスホストの終了時に承認が失効します。
+
+`await muon.services.getApprovedHttpOrigins('worker')` は利用者が承認した接続先を `{ origin, persistent }` の配列で返します。`await muon.services.revokeHttpOrigin('worker', 'https://example.org')` は承認を取り消すと `true` を返します。取り消しは次の要求やリダイレクトから有効です。ビルド時に許可した接続先には引き続きアクセスできます。
+
 [HTTPサービスのサンプル](../../sdk/examples/services/http.ts) を `worker` として登録すると、サンプル画面の「HTTP service」からURLを入力して応答を確認できます。`io.http.origins` はサービスごとの許可先です。`https://Example.org:443/` と `https://example.org` は同じオリジンです。パスやクエリーは要求ごとに変更できます。初回の送信前とリダイレクトのたびに許可先を確認し、未許可なら `permission-denied` で停止します。
 
 - `context.http.request({ url, method, headers, body, responseType, signal })` は `status`、小文字の名前を使う `headers`、`body` を返します。本文は既定でバイナリー、`responseType: 'text'` でUTF-8テキストになります。4xx・5xxもHTTP応答として読めます。リダイレクトは5回までで、移動先も許可済みオリジンに限ります。HTTPSではOSの信頼設定で証明書とホスト名を検証します。要求・応答の本文は各1 MiB、同時要求は1世代8件までです。`timeoutMs` はリダイレクトを含む期限で、既定値は30000、指定範囲は1から120000です。

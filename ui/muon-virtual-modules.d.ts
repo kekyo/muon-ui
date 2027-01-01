@@ -73,6 +73,8 @@ declare module "muon:services" {
   export const setAutostart: MuonServicesApi["setAutostart"];
   /** Request user approval for a single service origin. */
   export const requestHttpOrigin: MuonServicesApi["requestHttpOrigin"];
+  export const getApprovedHttpOrigins: MuonServicesApi["getApprovedHttpOrigins"];
+  export const revokeHttpOrigin: MuonServicesApi["revokeHttpOrigin"];
   /** Observe initial and changed state without keeping the service running. */
   export const watchState: MuonServicesApi["watchState"];
 }

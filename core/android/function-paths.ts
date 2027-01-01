@@ -32,6 +32,8 @@ export const serviceFunctionNames = [
   'getState',
   'setAutostart',
   'requestHttpOrigin',
+  'getApprovedHttpOrigins',
+  'revokeHttpOrigin',
   'watchState',
   'rpc',
 ] as const;

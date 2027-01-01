@@ -167,10 +167,12 @@ export const runWindowsNotificationLaunchCase = async (
   };
   const stop = async (): Promise<void> => {
     const pid = currentPid;
+    if (pid === undefined) throw new Error("No connected application to stop");
     await call("browser_tabs", { action: "close" });
     await disconnect();
-    if (pid !== undefined)
-      await agent.processes.waitForExit(pid, { timeoutMs: 30000 });
+    // Verify exit before activation. Windows can reuse the PID on the next launch.
+    const exited = await agent.processes.waitForExit(pid, { timeoutMs: 30000 });
+    expect(exited.running).toBe(false);
     currentPid = undefined;
   };
   try {
@@ -380,7 +382,6 @@ export default { build: {outDir:'web-dist',target:'es2022'}, plugins:[muon({
     for (const action of [null, "default"] as const) {
       const notificationTitle = `${appId} cold ${action ?? "activate"}`;
       const id = `cold-${action ?? "activate"}`;
-      const oldPid = currentPid;
       await evaluate(
         `await notificationApi.post({id:${JSON.stringify(id)},title:${JSON.stringify(notificationTitle)},body:'The process exits before this interaction',data:{cold:true,action:${JSON.stringify(action)}},actions:[{id:'default',title:'View order'}]}); return true;`,
       );
@@ -440,7 +441,6 @@ try {
         join(artifacts, `${id}-activation.png`),
       );
       const activatedPid = await connect();
-      expect(activatedPid).not.toBe(oldPid);
       await agent.waitForWindow(
         { title, processId: activatedPid, active: true },
         { timeoutMs: 30000 },

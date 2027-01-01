@@ -81,7 +81,9 @@ export interface MuonAndroidCapabilityIds {
 export type MuonAndroidBrowserApi = Readonly<
   Record<(typeof browserFunctionNames)[number], () => Promise<void>> & {
     /** @returns Drag support for the active WebView host. */
-    getFileDragCapabilities: () => Promise<Record<'receive' | 'send', {state: string; reason: string | null}>>;
+    getFileDragCapabilities: () => Promise<
+      Record<'receive' | 'send', { state: string; reason: string | null }>
+    >;
   }
 >;
 
@@ -184,7 +186,10 @@ export interface MuonAndroidFsRemoveOptions extends MuonAndroidFsOperationOption
 /** Options for copying a regular file. */
 export interface MuonAndroidFsCopyFileOptions extends MuonAndroidFsOperationOptions {
   /** Observe coalesced byte counts. */
-  readonly onProgress?: (progress: { transferred: bigint; total: bigint | null }) => void;
+  readonly onProgress?: (progress: {
+    transferred: bigint;
+    total: bigint | null;
+  }) => void;
   /** Replaces an existing destination unless false. */
   readonly overwrite?: boolean;
 }
@@ -259,12 +264,18 @@ export interface MuonAndroidFsWatcher {
 /** Android filesystem functions available in simple mode. */
 export interface MuonAndroidFsApi {
   /** @returns Backend support independent of individual grants. */
-  readonly getCapabilities: () => Promise<Record<'space' | 'copyProgress' | 'copyCancellation',
-    { state: 'supported' | 'unsupported' | 'unknown'; reason: string | null }>>;
+  readonly getCapabilities: () => Promise<
+    Record<
+      'space' | 'copyProgress' | 'copyCancellation',
+      { state: 'supported' | 'unsupported' | 'unknown'; reason: string | null }
+    >
+  >;
   /** @param directory Existing directory. @param options Optional abort signal.
    * @returns Volume capacity in bytes. */
-  readonly getSpace: (directory: string, options?: MuonAndroidFsOperationOptions) =>
-    Promise<{ total: bigint | null; available: bigint | null }>;
+  readonly getSpace: (
+    directory: string,
+    options?: MuonAndroidFsOperationOptions
+  ) => Promise<{ total: bigint | null; available: bigint | null }>;
   /** Reads binary file data. */
   readonly readFile: (
     path: string,
@@ -433,7 +444,11 @@ export interface MuonAndroidSimpleApi {
     /** Inspect sending and receiving separately. */
     getCapabilities(): Promise<unknown>;
     /** @param options Selected text and files. @returns Chooser status. */
-    send(options: {title?:string;text?:string;files?:readonly string[]}):Promise<{status:'opened'}>;
+    send(options: {
+      title?: string;
+      text?: string;
+      files?: readonly string[];
+    }): Promise<{ status: 'opened' }>;
   };
   /** External launches queued before and after page initialization. */
   readonly activation: ReturnType<typeof createActivation>;
@@ -819,11 +834,14 @@ const createMuonAndroidFsApi = (
         options
       ),
     getCapabilities: async () =>
-      await parseNativeJson<Awaited<ReturnType<MuonAndroidFsApi['getCapabilities']>>>(
-        call('getCapabilities', [], undefined)),
+      await parseNativeJson<
+        Awaited<ReturnType<MuonAndroidFsApi['getCapabilities']>>
+      >(call('getCapabilities', [], undefined)),
     getSpace: async (directory, options) => {
-      const space = await parseNativeJson<{total: string | null; available: string | null}>(
-        call('getSpace', [validatePath(directory)], options));
+      const space = await parseNativeJson<{
+        total: string | null;
+        available: string | null;
+      }>(call('getSpace', [validatePath(directory)], options));
       return {
         total: space.total === null ? null : BigInt(space.total),
         available: space.available === null ? null : BigInt(space.available),
@@ -835,11 +853,15 @@ const createMuonAndroidFsApi = (
         throw new TypeError('onProgress must be a function');
       const signal = getOperationSignal(options);
       await client.call(
-        capabilityId, 'muon.fs.copyFile',
+        capabilityId,
+        'muon.fs.copyFile',
         [
           validatePath(source, 'source'),
           validatePath(destination, 'destination'),
-          { ...normalizeBooleanOptions(options, ['overwrite']), progress: !!onProgress },
+          {
+            ...normalizeBooleanOptions(options, ['overwrite']),
+            progress: !!onProgress,
+          },
         ],
         { ...(signal ? { signal } : {}), ...(onProgress ? { onProgress } : {}) }
       );
@@ -1005,29 +1027,75 @@ export const createMuonAndroidSimpleApi = (
 ): MuonAndroidSimpleApi =>
   Object.freeze({
     share: Object.freeze({
-      getCapabilities: async () => await parseNativeJson(client.call(capabilityIds['muon.share'] ?? 'share-capability','muon.share.getCapabilities',[])),
-      send: async (options:{title?:string;text?:string;files?:readonly string[]}) =>
-        await parseNativeJson<{status:'opened'}>(client.call(capabilityIds['muon.share'] ?? 'share-capability','muon.share.send',[options])),
+      getCapabilities: async () =>
+        await parseNativeJson(
+          client.call(
+            capabilityIds['muon.share'] ?? 'share-capability',
+            'muon.share.getCapabilities',
+            []
+          )
+        ),
+      send: async (options: {
+        title?: string;
+        text?: string;
+        files?: readonly string[];
+      }) =>
+        await parseNativeJson<{ status: 'opened' }>(
+          client.call(
+            capabilityIds['muon.share'] ?? 'share-capability',
+            'muon.share.send',
+            [options]
+          )
+        ),
     }),
     activation: createActivation(
-      async (name,id) => await client.call(capabilityIds['muon.activation'] ?? 'activation-capability',
-        'muon.activation.'+name, [id === undefined ? {} : {id}]),
-      async (name,request,_bytes,options) => {
-        const response = await client.call(capabilityIds['muon.activation'] ?? 'activation-capability',
-          'muon.activation.'+name, [{...request,progress:!!options?.onProgress}],{
-            ...(options?.signal ? {signal:options.signal} : {}),
-            ...(options?.onProgress ? {onProgress:options.onProgress} : {})
-          });
-        return name==='read' ? Uint8Array.from(atob(String(response)), c=>c.charCodeAt(0)) : response;
-      },name=>!allowed || allowed.has('muon.activation.'+name)
+      async (name, id) =>
+        await client.call(
+          capabilityIds['muon.activation'] ?? 'activation-capability',
+          'muon.activation.' + name,
+          [id === undefined ? {} : { id }]
+        ),
+      async (name, request, _bytes, options) => {
+        const response = await client.call(
+          capabilityIds['muon.activation'] ?? 'activation-capability',
+          'muon.activation.' + name,
+          [{ ...request, progress: !!options?.onProgress }],
+          {
+            ...(options?.signal ? { signal: options.signal } : {}),
+            ...(options?.onProgress ? { onProgress: options.onProgress } : {}),
+          }
+        );
+        return name === 'read'
+          ? Uint8Array.from(atob(String(response)), (c) => c.charCodeAt(0))
+          : response;
+      },
+      (name) => !allowed || allowed.has('muon.activation.' + name)
     ),
-    app: createMuonAppApi(async name =>
-      await client.call(capabilityIds['muon.app'] ?? 'app-capability', 'muon.app.' + name, [])),
+    app: createMuonAppApi(
+      async (name) =>
+        await client.call(
+          capabilityIds['muon.app'] ?? 'app-capability',
+          'muon.app.' + name,
+          []
+        )
+    ),
     browser: Object.freeze({
-      ...createVoidNamespace(client, capabilityIds['muon.browser'], 'muon.browser', browserFunctionNames),
+      ...createVoidNamespace(
+        client,
+        capabilityIds['muon.browser'],
+        'muon.browser',
+        browserFunctionNames
+      ),
       getFileDragCapabilities: async () =>
-        await parseNativeJson<Awaited<ReturnType<MuonAndroidBrowserApi['getFileDragCapabilities']>>>(
-          client.call(capabilityIds['muon.browser'], 'muon.browser.getFileDragCapabilities', [])),
+        await parseNativeJson<
+          Awaited<ReturnType<MuonAndroidBrowserApi['getFileDragCapabilities']>>
+        >(
+          client.call(
+            capabilityIds['muon.browser'],
+            'muon.browser.getFileDragCapabilities',
+            []
+          )
+        ),
     }),
     environments: Object.freeze({
       getVariables: () =>
@@ -1072,25 +1140,35 @@ export const createMuonAndroidSimpleApi = (
         ),
     }),
     fs: createMuonAndroidFsApi(client, capabilityIds['muon.fs']),
-    documents: createMuonDocumentsApi(async (name, request, bytes, options) => {
-      // Only bounded editor reads and writes use the text platform bridge.
-      // Provider copies stay in the native file executor.
-      if (bytes) {
-        if (bytes.length > 8 * 1024 * 1024) throw new RangeError('Document write exceeds 8 MiB');
-        let binary = '';
-        for (let offset = 0; offset < bytes.length; offset += 16384)
-          binary += String.fromCharCode(...bytes.subarray(offset, offset + 16384));
-        request.data = btoa(binary);
-      }
-      const result = await client.call(
-        capabilityIds['muon.documents'] ?? 'documents-capability', 'muon.documents.' + name,
-        [{...request, progress: !!options?.onProgress}], {
-          ...(options?.signal ? {signal: options.signal} : {}),
-          ...(options?.onProgress ? {onProgress: options.onProgress} : {}),
+    documents: createMuonDocumentsApi(
+      async (name, request, bytes, options) => {
+        // Only bounded editor reads and writes use the text platform bridge.
+        // Provider copies stay in the native file executor.
+        if (bytes) {
+          if (bytes.length > 8 * 1024 * 1024)
+            throw new RangeError('Document write exceeds 8 MiB');
+          let binary = '';
+          for (let offset = 0; offset < bytes.length; offset += 16384)
+            binary += String.fromCharCode(
+              ...bytes.subarray(offset, offset + 16384)
+            );
+          request.data = btoa(binary);
         }
-      );
-      return name === 'read' ? Uint8Array.from(atob(String(result)), c => c.charCodeAt(0)) : result;
-    }, name => !allowed || allowed.has('muon.documents.' + name)),
+        const result = await client.call(
+          capabilityIds['muon.documents'] ?? 'documents-capability',
+          'muon.documents.' + name,
+          [{ ...request, progress: !!options?.onProgress }],
+          {
+            ...(options?.signal ? { signal: options.signal } : {}),
+            ...(options?.onProgress ? { onProgress: options.onProgress } : {}),
+          }
+        );
+        return name === 'read'
+          ? Uint8Array.from(atob(String(result)), (c) => c.charCodeAt(0))
+          : result;
+      },
+      (name) => !allowed || allowed.has('muon.documents.' + name)
+    ),
     services: createMuonServicesApi(
       async (name, json) =>
         await client.call(

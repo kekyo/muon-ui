@@ -31,7 +31,10 @@ export interface MuonWebViewRpcTransport {
 /** Options controlling one WebView RPC call. */
 export interface MuonWebViewRpcCallOptions {
   /** Observe byte counts until the native operation ends. */
-  readonly onProgress?: (progress: { transferred: bigint; total: bigint | null }) => void;
+  readonly onProgress?: (progress: {
+    transferred: bigint;
+    total: bigint | null;
+  }) => void;
   /** Cancels the native RPC call when aborted. */
   readonly signal?: AbortSignal;
 }
@@ -1182,9 +1185,13 @@ export const createMuonWebViewRpcClient = (
     }
 
     if (parsed.type === 'progress') {
-      if (typeof parsed.callId === 'number' &&
-          typeof parsed.transferred === 'string' && /^\d+$/.test(parsed.transferred) &&
-          (parsed.total === null || (typeof parsed.total === 'string' && /^\d+$/.test(parsed.total)))) {
+      if (
+        typeof parsed.callId === 'number' &&
+        typeof parsed.transferred === 'string' &&
+        /^\d+$/.test(parsed.transferred) &&
+        (parsed.total === null ||
+          (typeof parsed.total === 'string' && /^\d+$/.test(parsed.total)))
+      ) {
         try {
           pendingCalls.get(parsed.callId)?.onProgress?.({
             transferred: BigInt(parsed.transferred),

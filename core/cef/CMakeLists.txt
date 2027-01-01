@@ -2098,8 +2098,10 @@ if(MUON_BUILD_TESTS AND NOT WIN32)
     src/browser/muon_window_title.cpp
     )
   SET_EXECUTABLE_TARGET_PROPERTIES(muon_builtin_browser_test)
+  add_dependencies(muon_builtin_browser_test muon_service_renderer)
   target_compile_features(muon_builtin_browser_test PRIVATE cxx_std_20)
   target_include_directories(muon_builtin_browser_test PRIVATE
+    "${MUON_SERVICE_RENDERER_DIR}"
     "${MUON_COMMON_ROOT}/../../sdk/include"
     src
     "${MUON_COMMON_ROOT}/src"

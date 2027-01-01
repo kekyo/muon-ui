@@ -549,6 +549,8 @@ struct MuonNotificationsConfig {
  * Root muon.json configuration.
  */
 struct MuonConfig {
+  /** JSON mapping application database names to page permissions. */
+  std::string sqlite_page_grants = "{}";
   /** Resolved generated service registry path; empty when services are absent. */
   std::filesystem::path service_registry;
   /** Development sessions never register a command for OS login startup. */

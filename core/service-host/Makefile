@@ -36,6 +36,16 @@ CARDIO_PC := $(abspath ../../sdk/native/linux-amd64/lib/pkgconfig)
 CARDIO_CFLAGS = $(shell PKG_CONFIG_PATH=$(CARDIO_PC) pkg-config --cflags muon-plugin-cardio)
 CARDIO_LIBS = $(shell PKG_CONFIG_PATH=$(CARDIO_PC) pkg-config --libs muon-plugin-cardio)
 NATIVE := $(SERVER) $(COMMON)/services/muon_service_http.cpp muon_service_io_desktop.cpp $(COMMON)/services/muon_service_io.cpp $(COMMON)/services/muon_service_files.cpp $(COMMON)/services/muon_native_service_host.cpp $(COMMON)/services/muon_native_service_library.cpp $(COMMON)/services/muon_service_value.cpp $(COMMON)/services/muon_service_interface.cpp $(COMMON)/services/muon_service_broker.cpp $(COMMON)/muon_filesystem.cpp
+NATIVE += $(COMMON)/sqlite/muon_sqlite.cpp $(COMMON)/sqlite/muon_sqlite_session.cpp
+SQLITE_DIR := ../common/.deps/sqlite/3550000
+CPPFLAGS += -I$(SQLITE_DIR)
+.PHONY: sqlite-source
+sqlite-source:
+	node ../common/prepare-sqlite-source.mjs
+
+$(OUT)/sqlite3.o: ../common/prepare-sqlite-source.mjs ../common/muon_sqlite_config.h | sqlite-source $(OUT)
+	$(CC) -std=c11 -D_GNU_SOURCE -O2 -fvisibility=hidden -include ../common/muon_sqlite_config.h -c $(SQLITE_DIR)/sqlite3.c -o $@
+
 QUICKJS_VERSION := $(shell node -p "require('../common/quickjs-source.json').version")
 QUICKJS_SOURCE_DIR := ../common/.deps/quickjs/quickjs-$(QUICKJS_VERSION)
 QUICKJS_SOURCES := $(COMMON)/quickjs/muon_quickjs_engine.cpp $(COMMON)/services/muon_quickjs_service_host.cpp $(COMMON)/services/muon_service_execution_router.cpp
@@ -76,7 +86,7 @@ $(OUT)/libcardio.so: ../../sdk/native/linux-amd64/lib/libcardio.so | $(OUT)
 $(OUT)/sha2.o: ../../deps/sha2/sha2.c | $(OUT)
 	$(CC) -std=c99 -D_DEFAULT_SOURCE -I../../deps/sha2 -c $< -o $@
 
-$(OUT)/muon-service-host: muon_service_http_linux.cpp $(WSLAY_OBJECTS) $(OUT)/sha1.o $(LLHTTP_OBJECTS) muon_service_host_linux.cpp muon_service_session_monitor.cpp muon_service_policy_linux.cpp muon_service_protocol.cpp $(LOGIN) $(LIFECYCLE) $(NATIVE) $(NODE_SOURCES) $(QUICKJS_SOURCES) $(PLUGIN_SOURCES) $(QUICKJS_OBJECTS) $(OUT)/yyjson.o $(OUT)/sha2.o $(OUT)/libcardio.so $(SERVICE_API) $(COMMON)/services/muon_service_reason.h | $(OUT)
+$(OUT)/muon-service-host: $(OUT)/sqlite3.o muon_service_http_linux.cpp $(WSLAY_OBJECTS) $(OUT)/sha1.o $(LLHTTP_OBJECTS) muon_service_host_linux.cpp muon_service_session_monitor.cpp muon_service_policy_linux.cpp muon_service_protocol.cpp $(LOGIN) $(LIFECYCLE) $(NATIVE) $(NODE_SOURCES) $(QUICKJS_SOURCES) $(PLUGIN_SOURCES) $(QUICKJS_OBJECTS) $(OUT)/yyjson.o $(OUT)/sha2.o $(OUT)/libcardio.so $(SERVICE_API) $(COMMON)/services/muon_service_reason.h | $(OUT)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(CARDIO_CFLAGS) $(shell pkg-config --cflags libffi) $(filter-out %.h %.so,$^) $(CARDIO_LIBS) $(shell pkg-config --libs libffi) -ldl -lm -Wl,-rpath,'$$ORIGIN' -o $@
 
 $(OUT)/http-service.so: ../../sdk/examples/services/native-http.c $(SERVICE_API) | $(OUT)
@@ -172,7 +182,10 @@ $(OUT)/windows-$(1)/node-job.o: ../cef/src/platform/muon_windows_job_process.cpp
 	# Match the CEF job helper's Windows API contract for atomic child ownership.
 	$$(WIN_$(1)_CXX) $(CPPFLAGS) $(CXXFLAGS) -D_WIN32_WINNT=0x0A00 -c $$< -o $$@
 
-$(OUT)/windows-$(1)/muon-service-host.exe: $$(WIN_$(1)_PROTOCOL) $(OUT)/windows-$(1)/node-job.o muon_service_http_windows.cpp muon_service_host_windows.cpp muon_service_policy_windows.cpp muon_service_protocol.cpp $(LOGIN) $(LIFECYCLE) $(NATIVE) $(NODE_SOURCES) $(QUICKJS_SOURCES) $(PLUGIN_SOURCES) $$(WIN_$(1)_QUICKJS) $(OUT)/windows-$(1)/yyjson.o $(OUT)/windows-$(1)/sha2.o $(OUT)/windows-$(1)/windows-path.o $(OUT)/windows-$(1)/runtimes $$(WIN_$(1)_FFI)/lib/libffi.a $(SERVICE_API) $(COMMON)/services/muon_service_reason.h
+$(OUT)/windows-$(1)/sqlite3.o: ../common/prepare-sqlite-source.mjs ../common/muon_sqlite_config.h | sqlite-source $(OUT)/windows-$(1)
+	$$(WIN_$(1)_CC) -std=gnu11 -O2 -include ../common/muon_sqlite_config.h -c $(SQLITE_DIR)/sqlite3.c -o $$@
+
+$(OUT)/windows-$(1)/muon-service-host.exe: $(OUT)/windows-$(1)/sqlite3.o $$(WIN_$(1)_PROTOCOL) $(OUT)/windows-$(1)/node-job.o muon_service_http_windows.cpp muon_service_host_windows.cpp muon_service_policy_windows.cpp muon_service_protocol.cpp $(LOGIN) $(LIFECYCLE) $(NATIVE) $(NODE_SOURCES) $(QUICKJS_SOURCES) $(PLUGIN_SOURCES) $$(WIN_$(1)_QUICKJS) $(OUT)/windows-$(1)/yyjson.o $(OUT)/windows-$(1)/sha2.o $(OUT)/windows-$(1)/windows-path.o $(OUT)/windows-$(1)/runtimes $$(WIN_$(1)_FFI)/lib/libffi.a $(SERVICE_API) $(COMMON)/services/muon_service_reason.h
 	$$(WIN_$(1)_CXX) $(CPPFLAGS) $(CXXFLAGS) $$(WIN_$(1)_FLAGS) -I$$(WIN_$(1)_FFI)/include -D_WIN32_WINNT=0x0601 -municode $$(filter-out %.h %/runtimes,$$^) $$(WIN_$(1)_LIBS) -lwinpthread -ladvapi32 -luser32 -lole32 -lws2_32 -lwinhttp -lbcrypt -o $$@
 
 $(OUT)/windows-$(1)/simple-service.dll: ../common-test/muon_service_fixture.c $(SERVICE_API) | $(OUT)/windows-$(1)

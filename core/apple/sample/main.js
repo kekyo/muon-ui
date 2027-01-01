@@ -1,10 +1,30 @@
 // Exercise the packaged bridge both in Vite and offline.
 import { revision } from "./revision.js";
+import { checkSqlite } from "./sqlite.js";
 const output = document.querySelector("output");
+let beforeBackground;
 const run = async (version) => {
   output.dataset.step = "navigation";
   if (version === 1) await (await import("./navigation.js")).checkNavigation();
   const fs = globalThis.muon.fs;
+  const reopened = await checkSqlite(output);
+  if (import.meta.env.VITE_MUON_CHECK_RESUME === "true") {
+    output.dataset.step = "sqlite.resume";
+    if (version === 1) {
+      // Keep a live handle in this document across an iOS background transition.
+      beforeBackground = await globalThis.muon.sqlite.open("notes", {
+        readOnly: true,
+      });
+    } else {
+      try {
+        await beforeBackground.get("SELECT 1");
+        throw Error("A backgrounded page retained its SQLite connection");
+      } catch (error) {
+        if (error.code !== "not-found") throw error;
+      }
+      beforeBackground = undefined;
+    }
+  }
   if (import.meta.env.VITE_MUON_PLUGINS === "true") {
     const { counter, echo } = globalThis.muon;
     output.dataset.step = "counter.increment";
@@ -49,7 +69,7 @@ const run = async (version) => {
     if (!denied) throw Error("Unexpected environment access");
   }
   output.dataset.step = "complete";
-  output.value = "passed " + version;
+  output.value = "passed " + version + (reopened ? " reopened" : "");
   await fs.writeTextFile("result.txt", output.value, "utf8");
 };
 const showError = async (error) => {

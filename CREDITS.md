@@ -168,6 +168,14 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
 TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+## SQLite 3.55.0
+
+The [SQLite amalgamation](https://www.sqlite.org/2026/sqlite-amalgamation-3550000.zip)
+is in the [public domain](https://www.sqlite.org/copyright.html).
+The host builds the unmodified C source with thread safety and defensive mode
+enabled. Loadable extensions, shared caches and double-quoted string literals
+are disabled.
+
 ## yyjson 0.12.0
 
 Source: https://github.com/ibireme/yyjson/tree/0.12.0

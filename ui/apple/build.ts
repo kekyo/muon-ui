@@ -193,6 +193,7 @@ export const buildAppleApps = async (
         resources,
         frameworks,
         options,
+        config.sqlite,
       );
       if (staged.registry)
         Object.assign(generated, {

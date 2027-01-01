@@ -21,6 +21,7 @@ final class MuonAppConfig {
     final MuonWebDeployment web;
     final String startPage;
     final JSONObject values;
+    final JSONObject sqliteGrants;
     final JSONObject systemBars;
     final JSONObject permissionTargets;
     final boolean pluginEnabled;
@@ -37,6 +38,7 @@ final class MuonAppConfig {
         startPage = config.getString("startPage");
         web = new MuonWebDeployment(startPage, config.optJSONObject("web"));
         values = config.getJSONObject("values");
+        sqliteGrants = config.has("sqliteGrants") ? config.getJSONObject("sqliteGrants") : new JSONObject();
         permissionTargets = config.has("permissionTargets") ? config.getJSONObject("permissionTargets") : new JSONObject();
         JSONObject services = config.optJSONObject("services");
         servicesConfigured = services != null && services.length() != 0;

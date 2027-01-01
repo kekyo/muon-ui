@@ -24,7 +24,7 @@ export default defineConfig({
           throw new Error('Service setup contains its C++ delimiter');
         const logs: FunCityLogEntry[] = [];
         const source = await runScriptOnceToText(
-          '// Generated from the shared TypeScript service renderer.\n#pragma once\n\nstatic constexpr char kMuonServiceSetupScript[] = R"MUON_SERVICE(\n{{code}}\nMuonServiceRenderer.installMuonCefServicesApi(namespace, isAllowed);\n)MUON_SERVICE";\n\nstatic constexpr char kMuonLauncherSetupScript[] = R"MUON_SERVICE(\n{{code}}\nMuonServiceRenderer.installMuonCefLauncherApi(namespace, isAllowed);\n)MUON_SERVICE";\n',
+          '// Generated from the shared TypeScript service renderer.\n#pragma once\n\nstatic constexpr char kMuonServiceSetupScript[] = R"MUON_SERVICE(\n{{code}}\nMuonServiceRenderer.installMuonCefServicesApi(namespace, isAllowed);\n)MUON_SERVICE";\n\nstatic constexpr char kMuonSqliteSetupScript[] = R"MUON_SERVICE(\n{{code}}\nMuonServiceRenderer.installMuonCefSqliteApi(namespace, isAllowed);\n)MUON_SERVICE";\n\nstatic constexpr char kMuonLauncherSetupScript[] = R"MUON_SERVICE(\n{{code}}\nMuonServiceRenderer.installMuonCefLauncherApi(namespace, isAllowed);\n)MUON_SERVICE";\n',
           {
             sourceId: 'muon_service_renderer_generated.h',
             variables: new Map([['code', code]]),

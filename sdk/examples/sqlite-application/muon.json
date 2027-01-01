@@ -1,0 +1,39 @@
+{
+  "sqlite": {
+    "databases": { "notes": { "pageAccess": "read-write" } }
+  },
+  "plugin": {
+    "mode": "validate",
+    "plugins": [
+      {
+        "name": "internal",
+        "imports": [
+          {
+            "sources": ["src/**"],
+            "allow": ["muon.sqlite.open", "muon.services.acquire"]
+          }
+        ]
+      }
+    ]
+  },
+  "services": {
+    "writer": {
+      "runtime": "quickjs",
+      "entry": "service.ts",
+      "io": { "sqlite": { "notes": "read-write" } },
+      "android": {
+        "foregroundServiceType": "specialUse",
+        "specialUseSubtype": "SQLite sample",
+        "notification": {
+          "channelId": "writer",
+          "title": "SQLite notes",
+          "text": "Saving a note"
+        }
+      }
+    }
+  },
+  "android": {
+    "applicationId": "dev.muon.examples.sqlitenotes",
+    "label": "SQLite notes"
+  }
+}

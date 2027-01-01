@@ -34,6 +34,10 @@ import {
 } from "./plugin-e2e/windows-agent.ts";
 import { discoverWindowsTestNetwork } from "./plugin-e2e/windows-network.ts";
 import { exerciseConsumerNetwork } from "./service-consumer-network.ts";
+import {
+  exerciseConsumerSqlite,
+  readResidentCommit,
+} from "./service-consumer-sqlite.ts";
 import { runServiceConsumerDevelopment } from "./service-consumer-development.ts";
 
 const target = process.env.MUON_SERVICE_CONSUMER_TARGET ?? "linux-amd64";
@@ -272,6 +276,7 @@ const runWindowsConsumer = async (
     expect(first.text).toBe("日本\0🙂");
     expect(first.next).toBe(42);
     expect(first.base64).toBe("/wA=");
+    expect(await evaluate(exerciseConsumerSqlite)).toBe(true);
     expect(await evaluate(exerciseConsumerNetwork(servicePorts))).toBe(true);
     expect(await evaluate(savedServiceValues([5, 128, 1]))).toEqual(
       Array(3).fill([0, 255]),
@@ -304,6 +309,7 @@ const runWindowsConsumer = async (
     );
     expect(progress).toBe(true);
     await launch();
+    expect(await evaluate(readResidentCommit)).toBeGreaterThan(closedAt);
     const reopened = await evaluate(
       `globalThis.native=await api.acquire('native');globalThis.script=await api.acquire('script');globalThis.extension=await api.acquire('extension');await api.setAutostart('extension',false);return {native:native.generation,script:script.generation,extension:extension.generation,next:await extension.call('next',[99]),autostart:(await api.getState('extension')).autostart};`,
     );
@@ -592,7 +598,7 @@ it.skipIf(
       "--language",
       "c",
     ]);
-    for (const name of ["state", "http", "server"]) {
+    for (const name of ["state", "http", "server", "sqlite"]) {
       await run(process.execPath, [
         sdkCli,
         "init",
@@ -609,7 +615,14 @@ it.skipIf(
         join(app, "producer", name, "service.c"),
       );
     }
-    for (const name of ["echo", "counter", "state", "http", "server"]) {
+    for (const name of [
+      "echo",
+      "counter",
+      "state",
+      "http",
+      "server",
+      "sqlite",
+    ]) {
       await run(process.execPath, [
         sdkCli,
         "build",
@@ -621,7 +634,7 @@ it.skipIf(
       ]);
     }
     await rm(join(app, "producer"), { recursive: true });
-    for (const name of ["echo", "counter", "state", "http", "server"])
+    for (const name of ["echo", "counter", "state", "http", "server", "sqlite"])
       await rm(join(app, "artifacts", name, ".build"), {
         recursive: true,
         force: true,
@@ -658,7 +671,7 @@ it.skipIf(
     for (const directory of [app, quickjs, join(app, "worker")])
       await writeFile(join(directory, "initial.bin"), new Uint8Array([0, 255]));
     for (const directory of [quickjs, join(app, "worker")])
-      for (const name of ["state", "http", "server"])
+      for (const name of ["state", "http", "server", "sqlite"])
         await copyFile(
           join(sdk, "examples/services", name + ".ts"),
           join(directory, name + ".ts"),
@@ -667,7 +680,7 @@ it.skipIf(
     const compiler = JSON.parse(
       await readFile(join(quickjs, "tsconfig.json"), "utf8"),
     );
-    compiler.include.push("http.ts", "state.ts", "server.ts");
+    compiler.include.push("http.ts", "state.ts", "server.ts", "sqlite.ts");
     await writeFile(join(quickjs, "tsconfig.json"), JSON.stringify(compiler));
     await run("npm", [
       "run",
@@ -751,8 +764,25 @@ export default defineService({
       import original from './src/service.ts';
       export default defineService({...original,start:async context=>{
         const running=await original.start(context); let count=0;
-        let timer: ReturnType<typeof setTimeout>; const tick=()=>{console.log('consumer-work:'+JSON.stringify({count:++count,at:Date.now()}));timer=setTimeout(tick,100)};timer=setTimeout(tick,100);
-        return {...running,stop:async reason=>{clearTimeout(timer);await running.stop(reason)}};
+        const db=await context.sqlite.open('notes');
+        await db.execute('CREATE TABLE IF NOT EXISTS progress(id INTEGER PRIMARY KEY,at INTEGER)');
+        let timer: ReturnType<typeof setTimeout>;
+        const tick=async()=>{
+          const at=Date.now();
+          try {
+            await db.execute('INSERT OR REPLACE INTO progress VALUES(1,?)',[at]);
+            console.log('consumer-work:'+JSON.stringify({count:++count,at}));
+            if(!context.signal.aborted) timer=setTimeout(tick,100);
+          } catch(error) {
+            if(!context.signal.aborted) console.error(String(error));
+          }
+        };
+        timer=setTimeout(tick,100);
+        return {...running,stop:async reason=>{
+          clearTimeout(timer);
+          await db.release({signal:reason.signal});
+          await running.stop(reason);
+        }};
       }});`,
     );
     await mkdir(join(app, "src"));
@@ -806,6 +836,7 @@ export default defineService({
       for (const [suffix, example] of [
         ["Http", "http"],
         ["Listener", "server"],
+        ["Sqlite", "sqlite"],
       ] as const) {
         const source =
           name === "native"
@@ -823,9 +854,11 @@ export default defineService({
           ...source,
           config: { port: String(port), bearerToken: "local-service" },
           io:
-            suffix === "Http"
-              ? { http: { origins: ["http://127.0.0.1:" + port] } }
-              : { server: { listen: true } },
+            suffix === "Sqlite"
+              ? { sqlite: { notes: "read-write" } }
+              : suffix === "Http"
+                ? { http: { origins: ["http://127.0.0.1:" + port] } }
+                : { server: { listen: true } },
         };
       }
     }
@@ -839,6 +872,7 @@ export default defineService({
     await writeFile(
       join(app, "muon.json"),
       JSON.stringify({
+        sqlite: { databases: { notes: { pageAccess: "read-write" } } },
         services: {
           ...networkServices,
           nativeState: {
@@ -873,6 +907,7 @@ export default defineService({
             runtime: "quickjs",
             project: "quickjs",
             entry: "resident.ts",
+            io: { sqlite: { notes: "read-write" } },
             bytecode: true,
             autostart: true,
           },
@@ -902,6 +937,7 @@ export default defineService({
               name: "internal",
               allow: [
                 "muon.services.*",
+                "muon.sqlite.open",
                 "muon.browser.close",
                 "muon.browser.shutdown",
                 "muon.environments.getAutostart",
@@ -1040,7 +1076,7 @@ export default defineService({
           },
         },
       );
-      exited = once(child, "exit", { signal: AbortSignal.timeout(120000) });
+      exited = once(child, "exit", { signal: AbortSignal.timeout(360000) });
       child.stdout!.on("data", (chunk) => {
         diagnostic += String(chunk);
       });
@@ -1071,7 +1107,7 @@ export default defineService({
             return false;
           }
         },
-        { timeout: 120000, interval: 100 },
+        { timeout: 300000, interval: 100 },
       );
       const mcp = await createConnection({
         browser: { cdpEndpoint: endpoint },
@@ -1113,6 +1149,7 @@ export default defineService({
       expect(first.text).toBe("日本\0🙂");
       expect(first.next).toBe(42);
       expect(first.base64).toBe("/wA=");
+      expect(await evaluate(exerciseConsumerSqlite)).toBe(true);
       expect(await evaluate(exerciseConsumerNetwork(servicePorts))).toBe(true);
       expect(await evaluate(savedServiceValues([5, 128, 1]))).toEqual(
         Array(3).fill([0, 255]),
@@ -1142,6 +1179,7 @@ export default defineService({
       } while (observation.at <= closedAt);
       expect(observation.count).toBeGreaterThan(0);
       await launch();
+      expect(await evaluate(readResidentCommit)).toBeGreaterThan(closedAt);
       const reopened = await evaluate(
         `globalThis.native=await api.acquire('native');globalThis.script=await api.acquire('script');globalThis.extension=await api.acquire('extension');await api.setAutostart('extension',false);return {native:native.generation,script:script.generation,extension:extension.generation,next:await extension.call('next',[99]),autostart:(await api.getState('extension')).autostart};`,
       );

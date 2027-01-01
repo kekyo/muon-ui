@@ -36,6 +36,7 @@ const samples = [
   ['counter', 'muon.counter.increment'],
   ['echo', 'muon.echo.echo'],
   ['worker', undefined],
+  ['notes', undefined],
 ];
 
 const build = async (dir, name) => {
@@ -69,7 +70,9 @@ const build = async (dir, name) => {
       ...definitions,
       name === 'worker'
         ? resolve('examples/services/native-echo.c')
-        : join(input, 'plugin.c'),
+        : name === 'notes'
+          ? resolve('examples/services/native-sqlite.c')
+          : join(input, 'plugin.c'),
       '-o',
       output,
       '-Wl,-install_name,' + installName,

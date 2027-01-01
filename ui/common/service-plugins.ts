@@ -28,6 +28,8 @@ export interface MuonServicePlugin {
 
 /** Build context for explicit service plugin references. */
 export interface MuonServiceBuildOptions {
+  /** Application-wide database declarations, independent of the service registry. */
+  readonly sqlite?: unknown;
   /** Set to false to suppress all per-service QuickJS bytecode requests. */
   readonly quickjsBytecode?: boolean;
   /** Installed distribution containing native build tools. */

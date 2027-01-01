@@ -12,7 +12,17 @@ it("rejects unavailable service options and stages a bundled QuickJS service", a
   const root = await mkdtemp(join(tmpdir(), "muon-services-"));
   try {
     const stage = (worker: object) =>
-      stageAppleServices({ worker }, root, root, root, "ios", root, root, {});
+      stageAppleServices(
+        { worker },
+        root,
+        root,
+        root,
+        "ios",
+        root,
+        root,
+        {},
+        undefined,
+      );
     await expect(
       stage({ runtime: "node", entry: "worker.js" }),
     ).rejects.toThrow(/services.worker.*node/);
@@ -32,3 +42,43 @@ it("rejects unavailable service options and stages a bundled QuickJS service", a
     await rm(root, { recursive: true, force: true });
   }
 });
+
+it.each(["macos-arm64", "macos-amd64", "ios"] as const)(
+  "validates SQLite declarations with and without services on %s",
+  async (target) => {
+    const root = await mkdtemp(join(tmpdir(), "muon-sqlite-"));
+    const stage = (input: unknown, sqlite: unknown) =>
+      stageAppleServices(
+        input,
+        root,
+        root,
+        root,
+        target,
+        root,
+        root,
+        {},
+        sqlite,
+      );
+    try {
+      await expect(
+        stage(undefined, { databases: { "../notes": {} } }),
+      ).rejects.toThrow(/sqlite/);
+      await writeFile(join(root, "worker.js"), "export default {};");
+      const io = { sqlite: { notes: "read", sync: "read-write" } };
+      const services = {
+        worker: { runtime: "quickjs", entry: "worker.js", io },
+      };
+      const notes = { pageAccess: "read-write" };
+      await expect(stage(services, { databases: { notes } })).rejects.toThrow(
+        /unknown database sync/,
+      );
+      const result = await stage(services, { databases: { notes, sync: {} } });
+      const registry = JSON.parse(
+        await readFile(join(root, result.registry!), "utf8"),
+      );
+      expect(registry.services.worker.io).toEqual(io);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);

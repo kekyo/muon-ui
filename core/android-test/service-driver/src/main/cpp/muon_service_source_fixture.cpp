@@ -27,12 +27,12 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_dev_muon_runtime_MuonServiceSourceT
 // Android executor and timer callbacks until the test delivers them.
 extern "C" jlong Java_dev_muon_runtime_MuonServiceProcess_nativeCreate(
     JNIEnv*, jclass, jobject, jobject, jobjectArray, jobjectArray, jobjectArray, jobjectArray,
-    jobjectArray, jbooleanArray, jintArray, jobjectArray, jobjectArray, jstring);
+    jobjectArray, jbooleanArray, jintArray, jobjectArray, jobjectArray, jstring, jstring);
 
 extern "C" JNIEXPORT jlong JNICALL Java_dev_muon_runtime_MuonServiceSourceTest_createHost(
     JNIEnv* env, jclass type, jobject owner, jobject assets, jobjectArray ids, jobjectArray runtimes,
     jobjectArray libraries, jobjectArray directories, jobjectArray policies, jbooleanArray autostarts,
     jintArray overrides, jobjectArray configurations, jobjectArray grants, jstring plugins) {
   return Java_dev_muon_runtime_MuonServiceProcess_nativeCreate(env, type, owner, assets, ids, runtimes,
-      libraries, directories, policies, autostarts, overrides, configurations, grants, plugins);
+      libraries, directories, policies, autostarts, overrides, configurations, grants, plugins, env->NewStringUTF(""));
 }

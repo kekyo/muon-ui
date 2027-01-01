@@ -5,6 +5,7 @@
  */
 
 #include <jni.h>
+#include "sqlite/muon_sqlite_session.h"
 #include "muon_android_jni_utf.h"
 #include "muon_android_environment.h"
 
@@ -51,6 +52,7 @@ using AndroidDispatcherLease = std::shared_ptr<cardio::dispatcher_host_android_a
 
 struct MuonAndroidRpcHost {
   std::string files_directory;
+  std::shared_ptr<MuonSqlitePages> sqlite;
   std::shared_ptr<MuonAndroidPageWatches> watches;
 #if defined(MUON_ANDROID_TEST_HOST)
   uint32_t watch_request_count = 0;
@@ -121,6 +123,7 @@ static const std::vector<std::string> kFilesystemFunctionPaths = {
 };
 
 static const std::vector<std::string> kPlatformFunctionPaths = {
+    "muon.sqlite.open",
     "muon.services.acquire",
     "muon.services.release",
     "muon.services.getState",
@@ -223,6 +226,26 @@ static AndroidDispatcherLease RetainFileDispatcher(JNIEnv* owner_env) {
       lease.reset();
     }
   });
+}
+
+static cardio::promise<void> SubmitSqliteWork(MuonAndroidRpcHost* state, std::function<void()> work,
+    std::function<void(std::string)> complete) {
+  auto lease = RetainFileDispatcher(GetAndroidEnvironment(state));
+  auto finished = std::make_shared<cardio::promise_source<std::string>>();
+  auto result = finished->get_promise();
+  try {
+    ScheduleFileWork(state, [finished, work = std::move(work)] {
+      try {
+        work();
+        finished->resolve(std::string{});
+      } catch (const std::exception& error) { finished->resolve(std::string(error.what())); }
+    });
+  } catch (const std::exception& error) {
+    complete(error.what());
+    co_return;
+  }
+  complete(co_await result);
+  lease.reset();
 }
 
 static cardio::promise<void> FinishFileWork(std::weak_ptr<AndroidFileCalls> pending,
@@ -1187,6 +1210,8 @@ static bool InitializeHost(MuonAndroidRpcHost* state,
                            error_message)) {
     return false;
   }
+  auto sqlite_policy = std::shared_ptr<MuonPluginPolicy>{};
+  if (!CreateBuiltinPolicy(state, {"muon.sqlite.open"}, &sqlite_policy, error_message)) return false;
   auto service_policy = std::shared_ptr<MuonPluginPolicy>{};
   if (!CreateBuiltinPolicy(state,
       {"muon.services.acquire", "muon.services.release", "muon.services.getState",
@@ -1311,6 +1336,7 @@ static bool InitializeHost(MuonAndroidRpcHost* state,
   };
   if (!state->validate_mode &&
       (!add_policy("environment-capability", environment_policy) ||
+      !add_policy("sqlite-capability", sqlite_policy) ||
       !add_policy("services-capability", service_policy) ||
       !add_policy("browser-capability", browser_policy) ||
       !add_policy("system-bars-capability", system_bars_policy) ||
@@ -1352,6 +1378,7 @@ static bool InitializeHost(MuonAndroidRpcHost* state,
     }
   };
   services.release_context = [state](const MuonRpcContextReleased& release) {
+    state->sqlite->Release(CreateMuonRpcOwnerKey(release.owner));
     ReleasePlatformContext(state);
     if (process_runtime != nullptr) {
       process_runtime->ReleaseSessionContext(release.owner);
@@ -1505,7 +1532,7 @@ Java_dev_muon_runtime_MuonRpcBridge_nativeCreateHost(
     jobjectArray capability_allows,
     jboolean notifications_enabled,
     jobjectArray permission_targets,
-    jstring config_values_json, jstring files_directory) {
+    jstring config_values_json, jstring files_directory, jstring database_directory, jstring sqlite_grants) {
   if (bridge == nullptr || internal_allow == nullptr || permission_targets == nullptr || config_values_json == nullptr ||
       capability_ids == nullptr || capability_allows == nullptr ||
       environment->GetArrayLength(capability_ids) != environment->GetArrayLength(capability_allows)) {
@@ -1516,6 +1543,13 @@ Java_dev_muon_runtime_MuonRpcBridge_nativeCreateHost(
   state->notifications_enabled = notifications_enabled == JNI_TRUE;
   state->files_directory = GetJavaString(environment, files_directory);
   state->config_values_json = GetJavaString(environment, config_values_json);
+  state->sqlite = std::make_shared<MuonSqlitePages>(GetJavaString(environment, database_directory),
+      "muon-sqlite-", GetJavaString(environment, sqlite_grants),
+      [raw = state.get(), lifetime = std::weak_ptr(state->file_calls)](
+          std::function<void()> work, std::function<void(std::string)> complete) {
+        if (lifetime.expired()) return complete("Document released");
+        cardio::fire_and_forget(SubmitSqliteWork(raw, std::move(work), std::move(complete)));
+      });
   for (jsize i = 0; i < environment->GetArrayLength(permission_targets); ++i) {
     const auto value = static_cast<jstring>(
         environment->GetObjectArrayElement(permission_targets, i));
@@ -1799,6 +1833,28 @@ static void DispatchWireCall(MuonAndroidRpcHost* state, MuonAndroidWireMessage& 
         return;
       }
     }
+  } else if (has_route && request.capability.function_path == "muon.sqlite.open") {
+    auto json = yyjson_arr_get(arguments, 0);
+    if (yyjson_arr_size(arguments) != 1 || !yyjson_is_str(json)) {
+      SendWireFailure(state, message.call_id, "Invalid SQLite request");
+      return;
+    }
+    state->host->DispatchCall(request, [state, json](const auto& authorized, MuonRpcHostCompletion complete) {
+      state->sqlite->Run(CreateMuonRpcOwnerKey(authorized.owner),
+          std::string(yyjson_get_str(json), yyjson_get_len(json)),
+          [lifetime = std::weak_ptr(state->file_calls), owner = authorized.owner,
+           id = authorized.call_id, complete = std::move(complete)](std::string reply) {
+            if (lifetime.expired()) return;
+            MuonRpcCallResult result;
+            result.owner = owner;
+            result.call_id = id;
+            result.success = true;
+            result.value.type = CreateMuonPrimitiveType(MUON_TYPE_STRING);
+            result.value.string_value = std::move(reply);
+            complete(result);
+          });
+    });
+    return;
   } else if (has_route && IsNativeFileOperation(request.capability.function_path)) {
     state->host->DispatchCall(request, [state, &message](const auto& authorized, MuonRpcHostCompletion complete) {
       if (authorized.capability.function_path == "muon.fs.watch") {
@@ -2151,6 +2207,7 @@ Java_dev_muon_runtime_MuonRpcBridge_nativeDestroyHost(
   if (state == nullptr) {
     return;
   }
+  state->sqlite->Stop([] {});
   state->host.reset();
   state->delayed_completions.clear();
   state->platform_completions.clear();

@@ -5,6 +5,7 @@
  */
 
 #include <jni.h>
+#include "sqlite/muon_sqlite_session.h"
 #include "muon_android_jni_utf.h"
 #include <android/log.h>
 #include <android/asset_manager_jni.h>
@@ -226,7 +227,7 @@ extern "C" JNIEXPORT jlong JNICALL
 Java_dev_muon_runtime_MuonServiceProcess_nativeCreate(
     JNIEnv* env, jclass, jobject owner, jobject assets, jobjectArray ids, jobjectArray runtimes, jobjectArray libraries,
     jobjectArray directories, jobjectArray io_policies, jbooleanArray autostarts, jintArray overrides,
-    jobjectArray configurations, jobjectArray plugin_grants, jstring plugin_registry) {
+    jobjectArray configurations, jobjectArray plugin_grants, jstring plugin_registry, jstring database_directory) {
   try {
   auto runtime = std::make_unique<MuonAndroidServices>();
   runtime->env = env;
@@ -298,6 +299,7 @@ Java_dev_muon_runtime_MuonServiceProcess_nativeCreate(
     spec.io.submit = [state](std::function<void()> work, std::function<void(std::string)> complete) {
       cardio::fire_and_forget(SubmitFile(state, std::move(work), std::move(complete)));
     };
+    ConfigureMuonServiceSqlite(spec.io, ReadString(env, database_directory), "muon-sqlite-");
     runtime->runtimes.emplace(spec.id, read(runtimes) == "quickjs" ? 1 : 0);
     const auto pairs = static_cast<jobjectArray>(env->GetObjectArrayElement(configurations, index));
     for (jsize entry = 0; entry < env->GetArrayLength(pairs); entry += 2) {

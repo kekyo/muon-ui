@@ -9,6 +9,8 @@ import type { MuonServiceInputObserver } from "./service-inputs.ts";
 
 /** Normalized per-service grants and the contents of explicitly packaged files. */
 export interface MuonServiceIoPolicy {
+  /** Application databases explicitly granted to this service. */
+  readonly sqlite?: Readonly<Record<string, "read" | "read-write">>;
   /** Permission to bind a loopback listener. */ readonly server?: {
     readonly listen: boolean;
   };
@@ -46,6 +48,34 @@ const access = (value: unknown, label: string) => {
     throw new Error(label + " requires read or read-write");
   return value;
 };
+/** @param input Application SQLite declaration. @returns Logical database names and independent page permissions for packaging. */
+export const resolveSqliteDatabases = (input: unknown) => {
+  const names = new Set<string>();
+  const pageGrants: Record<string, "read" | "read-write"> = Object.create(null);
+  if (input === undefined) return { names, pageGrants };
+  const databases = object(
+    object(input, "sqlite", ["databases"]).databases,
+    "sqlite.databases",
+    undefined,
+  );
+  const normalized = new Set<string>();
+  for (const [name, definition] of Object.entries(databases)) {
+    if (
+      !/^[a-zA-Z0-9_-]{1,64}$/u.test(name) ||
+      /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/iu.test(name) ||
+      normalized.has(name.toLowerCase())
+    )
+      throw new Error("Invalid or duplicate sqlite database name: " + name);
+    names.add(name);
+    normalized.add(name.toLowerCase());
+    const label = "sqlite.databases." + name;
+    const { pageAccess } = object(definition, label, ["pageAccess"]);
+    if (pageAccess !== undefined)
+      pageGrants[name] = access(pageAccess, label + ".pageAccess");
+  }
+  return { names, pageGrants };
+};
+
 const safeName = (name: string) =>
   /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/u.test(name) &&
   !/[ .]$/u.test(name) &&
@@ -53,15 +83,27 @@ const safeName = (name: string) =>
 
 /** @param input Service I/O declaration. @param directory Service project root.
  * @param observe Development input observer. @param label Configuration key for diagnostics.
+ * @param databases Registered logical names in this application.
  * @returns Validated host grants without source-project paths for bundled assets. */
 export const resolveServiceIo = async (
   input: unknown,
   directory: string,
   observe: MuonServiceInputObserver | undefined,
   label: string,
+  databases: ReadonlySet<string> = new Set(),
 ): Promise<MuonServiceIoPolicy | undefined> => {
   if (input === undefined) return undefined;
-  const io = object(input, label, ["fs", "http", "server"]);
+  const io = object(input, label, ["fs", "http", "server", "sqlite"]);
+  const sqlite: Record<string, "read" | "read-write"> = Object.create(null);
+  if (io.sqlite !== undefined) {
+    for (const [name, mode] of Object.entries(
+      object(io.sqlite, label + ".sqlite", undefined),
+    )) {
+      if (!databases.has(name))
+        throw new Error(label + ".sqlite: unknown database " + name);
+      sqlite[name] = access(mode, label + ".sqlite." + name);
+    }
+  }
   let http: MuonServiceIoPolicy["http"];
   if (io.http !== undefined) {
     const { origins } = object(io.http, label + ".http", ["origins"]);
@@ -85,8 +127,12 @@ export const resolveServiceIo = async (
       throw new Error(label + ".server.listen must be boolean");
     server = { listen: grant.listen };
   }
-  const network = { ...(http ? { http } : {}), ...(server ? { server } : {}) };
-  if (io.fs === undefined) return network;
+  const grants = {
+    ...(io.sqlite !== undefined ? { sqlite } : {}),
+    ...(http ? { http } : {}),
+    ...(server ? { server } : {}),
+  };
+  if (io.fs === undefined) return grants;
   const fs = object(io.fs, label + ".fs", ["data", "assets", "directories"]);
   const directories: Record<
     string,
@@ -144,7 +190,7 @@ export const resolveServiceIo = async (
     assets[name] = bytes.toString("base64");
   }
   return {
-    ...network,
+    ...grants,
     fs: {
       ...(fs.data === undefined ? {} : { data: access(fs.data, label) }),
       ...(fs.assets === undefined ? {} : { assets }),

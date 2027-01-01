@@ -30,10 +30,10 @@ export const stageAppleServices = async (
   resources: string,
   frameworks: string,
   options: MuonBuildOptions,
+  sqlite: unknown,
 ) => {
-  if (!input) return {};
   const slice = appleDestination(target, process.arch, false);
-  if (typeof input === "object")
+  if (input && typeof input === "object")
     for (const [id, entry] of Object.entries(input)) {
       if (entry?.runtime === "node")
         throw new Error(
@@ -56,6 +56,7 @@ export const stageAppleServices = async (
     root,
     environment: process.env,
     packageDirectory: pkg,
+    sqlite,
     ...(options.quickjsBytecode === false ? { quickjsBytecode: false } : {}),
   });
   for (const service of definitions)

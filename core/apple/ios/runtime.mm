@@ -98,6 +98,7 @@ typedef void (^Reply)(id, NSString*);
       !Matches(self.plugin[@"pages"] ?: @[@"asset://main/**"],url.absoluteString,"/")) return NO;
   BOOL granted = NO;
   for (NSDictionary* entry in self.plugin[@"plugins"]) {
+    if ([path isEqual:@"muon.sqlite.open"] && ![entry[@"name"] isEqual:@"internal"]) continue;
     if (Matches(entry[@"allow"],path,".") &&
         ([entry[@"name"] isEqual:@"internal"] || [entry[@"expectedFunctions"] containsObject:path])) granted = YES;
   }
@@ -126,7 +127,7 @@ typedef void (^Reply)(id, NSString*);
                                encoding:NSUTF8StringEncoding],nil);
     return;
   }
-  if ([method hasPrefix:@"muon.services."]) {
+  if ([method hasPrefix:@"muon.services."] || [method isEqual:@"muon.sqlite.open"]) {
     [self.services invoke:method json:[call[@"arguments"] firstObject] completion:reply];
     return;
   }
@@ -196,7 +197,7 @@ typedef void (^Reply)(id, NSString*);
   bridge.start = [NSURL URLWithString:config[@"browser"][@"startPage"]];
   bridge.plugin = config[@"plugin"];
   bridge.native = [[MuonNativePlugins alloc] initWithEntries:bridge.plugin[@"plugins"]];
-  bridge.services = [[MuonServices alloc] initWithResources:Resources()];
+  bridge.services = [[MuonServices alloc] initWithResources:Resources() databases:config[@"sqlite"][@"databases"]];
   if (!bridge.services || !bridge.native) { NSLog(@"Failed to start Muon native plugins"); return; }
   WKWebViewConfiguration* web = [WKWebViewConfiguration new];
   [web setURLSchemeHandler:bridge forURLScheme:@"asset"];

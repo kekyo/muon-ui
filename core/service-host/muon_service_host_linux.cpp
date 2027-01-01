@@ -8,6 +8,7 @@
 #include "muon_service_policy.h"
 #include "muon_runtime_lease.h"
 #include "muon_service_io_desktop.h"
+#include "sqlite/muon_sqlite_session.h"
 #include "muon_service_session_monitor.h"
 #include "muon_service_startup.h"
 #include "muon_service_plugins.h"
@@ -69,10 +70,6 @@ static bool ValidId(const std::string& id) {
 #if defined(MUON_SERVICE_MACOS)
 using ServiceDispatcherGroup = cardio::dispatcher_group;
 using ServiceDispatcher = cardio::dispatcher_host;
-
-auto RunMuonServiceFileWork(std::function<void()> work) -> cardio::promise<void> {
-  return cardio::promises::start_new(std::move(work));
-}
 
 static auto MakeDirectory(std::filesystem::path path) -> cardio::promise<void> {
   return RunMuonServiceFileWork([path = std::move(path)] {
@@ -243,6 +240,7 @@ class ServiceProcess final {
         definitions.push_back({id, yyjson_get_bool(autostart), preference});
         if (yyjson_arr_size(yyjson_obj_get(value, "plugins"))) plugin_services_.insert(id);
         spec.io = CreateDesktopMuonServiceIo(yyjson_obj_get(value, "io"));
+        ConfigureMuonServiceSqlite(spec.io, std::filesystem::path(data_root_).parent_path() / "muon-sqlite", "");
 #if !defined(MUON_SERVICE_MACOS)
         const auto resolve_node_path = [&](const char* name) { return (std::filesystem::path(config).parent_path() / StringValue(yyjson_obj_get(value, name))).lexically_normal().string(); };
         if (runtime == "node") nodes_.emplace(id, MuonNodeServiceSpec{

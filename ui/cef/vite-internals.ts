@@ -566,6 +566,7 @@ export const startMuonViteBrowserBridge = async ({
   const serviceSettings = (project: MuonProjectConfigResolution): string =>
     JSON.stringify({
       services: project.config?.services,
+      sqlite: project.config?.sqlite,
     });
   const collectInputs = (): Map<string, MuonServiceInput> =>
     new Map(
@@ -585,6 +586,7 @@ export const startMuonViteBrowserBridge = async ({
       directory,
       [target],
       {
+        sqlite: project.config?.sqlite,
         root: server.config.root,
         environment,
         onInput,

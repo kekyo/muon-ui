@@ -4,6 +4,7 @@
 // https://github.com/kekyo/muon-ui
 
 import { exerciseConsumerNetwork } from "./service-consumer-network.ts";
+import { exerciseConsumerSqlite } from "./service-consumer-sqlite.ts";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { readFile, readdir, writeFile } from "node:fs/promises";
@@ -220,7 +221,8 @@ export const runServiceConsumerDevelopment = async (
               return false;
             }
           },
-          { timeout: 120000, interval: 100 },
+          // The first launch also extracts the CEF and Node distributions.
+          { timeout: 300000, interval: 100 },
         );
         const mcp = await createConnection({
           browser: { cdpEndpoint: endpoint },
@@ -253,6 +255,7 @@ export const runServiceConsumerDevelopment = async (
           native: "development",
           script: "development",
         });
+        expect(await evaluate(exerciseConsumerSqlite)).toBe(true);
         expect(await evaluate(exerciseConsumerNetwork(servicePorts))).toBe(
           true,
         );
@@ -327,7 +330,8 @@ export const runServiceConsumerDevelopment = async (
                 return false;
               }
             },
-            { timeout: 30000, interval: 100 },
+            // Windows stages the dependencies of every Node service before restarting.
+            { timeout: 120000, interval: 100 },
           );
           if (remoteSocket) {
             const state = await remoteSocket.waitForExit({ timeoutMs: 15000 });
@@ -341,6 +345,7 @@ export const runServiceConsumerDevelopment = async (
             await socketExit;
             expect(localSocket!.exitCode, socketOutput).toBe(0);
           }
+          expect(await evaluate(exerciseConsumerSqlite)).toBe(true);
           expect(await evaluate(exerciseConsumerNetwork(servicePorts))).toBe(
             true,
           );

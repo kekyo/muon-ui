@@ -1,12 +1,12 @@
 # Background services
 
-Muon services run work that can continue after a window closes. The CEF backend on Linux and Windows supports native, QuickJS, and Node.js implementations. Android supports native and QuickJS implementations.
+Muon services run application tasks independently of the page. Linux and Windows support native, QuickJS and Node.js services. macOS, Android and iOS support native and QuickJS services. On iOS services run in the foreground.
 
 | `runtime` | Implementation and available features | Backends |
 | --- | --- | --- |
-| `native` | C/C++ with the public service SDK | CEF, Android |
-| `quickjs` | JS/TS and explicitly allowed native plugins | CEF, Android |
-| `node` | JS/TS, Node.js builtins, and npm dependencies | CEF |
+| `native` | C/C++ with the public service SDK | CEF, Android, iOS |
+| `quickjs` | JS/TS with optional native plugins on Linux, Windows and Android | CEF, Android, iOS |
+| `node` | JS/TS, Node.js builtins, and npm dependencies | Linux, Windows |
 
 Declare named services in `muon.json`. An application can have several services, and pages acquire them by name before calling methods. Ending a service does not close an open UI.
 
@@ -191,6 +191,60 @@ export default defineService({
 ```
 
 On Windows and Linux the service keeps running when a session-end query is cancelled. Linux session notifications require a desktop portal that supports session monitoring. Android delivers notifications to a running service host. A process crash or power loss can prevent the host from calling `stop`. [Windows session notification](https://learn.microsoft.com/en-us/windows/win32/shutdown/wm-endsession) · [Linux session monitoring](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Inhibit.html) · [Android shutdown broadcast](https://developer.android.com/reference/android/content/Intent#ACTION_SHUTDOWN)
+
+## Sharing SQLite with the UI
+
+[Register the database in muon.json](./muon-json-reference.md#sqlite-key) and grant the service access in `services.<ID>.io.sqlite`. The page needs both `pageAccess` and `muon.sqlite.open` to open the same database. `muon.services.acquire` alone grants no database access.
+
+On macOS and iOS, both QuickJS and native services can use SQLite. The page host and services run in separate processes on macOS and in the same process on iOS. They use independent connections on both platforms. iOS releases page connections when the app enters the background. Reopen them when the app returns to the foreground.
+
+QuickJS and Node.js provide `context.sqlite.open()` with the [same operations as the page](./muon-built-in-plugin-reference.md#muonsqlite-namespace). Node.js services are available on Linux and Windows. This fragment of `start(context)` opens a connection and reads the latest note on each call. The UI must have created the `notes` table first.
+
+```ts
+const db = await context.sqlite.open("notes", { readOnly: true });
+return {
+  methods: {
+    latest: async (call) => {
+      const row = await db.get<{ title: string }>(
+        "SELECT title FROM notes ORDER BY id DESC LIMIT 1",
+        [],
+        { signal: call.signal },
+      );
+      return row?.title ?? "";
+    },
+  },
+  stop: async (info) => await db.release({ signal: info.signal }),
+};
+```
+
+Here the service keeps using the connection after `start(context)` returns, so it calls `await db.release()` in `stop(info)`. If only one invocation needs the connection, declare `await using db = await context.sqlite.open("notes")` inside the method. The method waits for cleanup before returning.
+
+Opening a connection and executing SQL default to `context.signal`. Pass `call.signal` to propagate cancellation from an invocation or `info.signal` for writes during `stop(info)`. Cancelled operations report `cancelled`. Cancelling `release({ signal })` stops the wait while cleanup continues.
+
+A running service keeps its connections when the UI closes. Stopping the service releases its connections. Open new ones on restart.
+
+Pages and services open independent connections to one local file. [Write-ahead logging (WAL)](https://www.sqlite.org/wal.html#concurrency) records changes separately so other connections can read committed data during a write. A commit made during a query becomes visible on the next query. Only one connection can write at a time. If the lock is unavailable, the operation fails with `busy`. Set `busyTimeoutMs` to bound the wait.
+
+Long reads can [increase the size of the WAL file](https://www.sqlite.org/wal.html#avoiding_excessively_large_wal_files). If you need to make network requests per row, consider reading chunks using a unique key and `WHERE id > ? ORDER BY id LIMIT ?`. Finish each read before starting the network request. Use a single `query()` if the entire read must see one snapshot.
+
+Muon permissions govern the SQLite API. OS file access by Node.js and native code is separate. To [avoid database corruption](https://www.sqlite.org/howtocorrupt.html), leave the live database and its `-wal` and `-shm` files untouched.
+
+### Using C and C++
+
+Use Service I/O ABI v3 with the `MUON_SERVICE_SQLITE_*` operations in `muon_service_io.h`. In C, copy borrowed results during the `io->request` completion callback. In C++20, `muon::request_service_io` returns an owned copy.
+
+```cpp
+const muon_service_io_request request = {
+    MUON_SERVICE_ABI_VERSION, sizeof(muon_service_io_request),
+    MUON_SERVICE_SQLITE_OPEN,
+    R"({"name":"notes","options":{"readOnly":true}})",
+    nullptr, 0, context->signal};
+auto result = co_await muon::request_service_io(*context->io, request);
+```
+
+On success, read the string `db` from the JSON in `result.metadata`. Pass it to subsequent requests. `sqlite.query` and `sqlite.next` return `rows`. If a `cursor` is present, pass `db` and `cursor` to `sqlite.next` or release the cursor early with `sqlite.release`. Finish by passing `db` to `sqlite.close`.
+
+Encode an integer as `{"integer":"42"}` and a BLOB as `{"bytes":[0,3]}`. The array gives the offset and length in the binary body, in bytes. The [C](../../sdk/examples/services/native-sqlite.c) and [TypeScript](../../sdk/examples/services/sqlite.ts) examples save the same note as a BLOB.
 
 ## Service files, outgoing requests and local listeners
 

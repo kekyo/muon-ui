@@ -539,6 +539,11 @@ const createFakePackageBuildRoot = async (): Promise<string> => {
   });
   await mkdir(join(root, "builder"), { recursive: true });
   await mkdir(join(root, "core/cef"), { recursive: true });
+  await mkdir(join(root, "core/common"), { recursive: true });
+  await writeFile(
+    join(root, "core/common", "prepare-sqlite-source.mjs"),
+    "process.exit(0);\n",
+  );
   await mkdir(join(root, "ui", "scripts"), { recursive: true });
   await writeFile(join(root, "deps", "tra-ffic", "include", "tra_ffic.h"), "");
   await writeFile(join(root, "deps", "cardio", "include", "cardio.h"), "");
@@ -1577,6 +1582,24 @@ void trayIconResult;
 void trayTooltipResult;
 void trayRemoveResult;
 void existsResult;
+`),
+    ).resolves.toBeUndefined();
+  });
+
+  it("provides releasable SQLite handles in both page modes", async () => {
+    await expect(
+      runTypeScriptConsumer(`import type {} from "muon-ui";
+import { open } from "muon:sqlite";
+
+await using db = await open("notes");
+await using cursor = db.query<{ id: bigint }>("SELECT id FROM notes");
+const handles: Releaseable[] = [db, cursor];
+const asyncHandles: AsyncReleaseable[] = [db, cursor];
+const released: Promise<void> = db.release({ signal: new AbortController().signal });
+using other = await window.muon.sqlite!.open("notes");
+using rows = other.query("SELECT 1");
+await rows.release();
+await released;
 `),
     ).resolves.toBeUndefined();
   });

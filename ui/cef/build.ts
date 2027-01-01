@@ -162,6 +162,7 @@ export const buildDesktopMuonApp = async (
     buildConfig.directory,
     targets,
     {
+      sqlite: buildConfig.config.sqlite,
       root,
       environment,
       packageDirectory,

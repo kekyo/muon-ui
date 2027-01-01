@@ -1,6 +1,7 @@
 // muon - Injected only into the application's main frame.
 import { installMuonWebViewCapabilityBridge } from "../../android/renderer/webview-rpc.ts";
 import { createMuonServicesApi } from "../../common/renderer/services.ts";
+import { createMuonPageSqlite } from "../../common/renderer/sqlite.ts";
 import { createIosClient } from "./transport.mts";
 
 declare const webkit: {
@@ -31,8 +32,11 @@ if (__muonSimple) {
   const services = createMuonServicesApi((name, json) =>
     client.call("", "muon.services." + name, [json]),
   );
+  const sqlite = createMuonPageSqlite((json) =>
+    client.call("", "muon.sqlite.open", [json]),
+  );
   Object.defineProperty(globalThis, "muon", {
-    value: { fs, environments, services },
+    value: { fs, environments, services, sqlite },
   });
   for (const path of __muonFunctions) {
     const parts = path.split(".");

@@ -2988,6 +2988,30 @@ static bool ReadNotificationsConfig(yyjson_val* root,
   return true;
 }
 
+static bool ReadSqliteConfig(yyjson_val* root, MuonConfig* config, std::string* error_message) {
+  auto sqlite = yyjson_obj_get(root, "sqlite");
+  if (!sqlite) return true;
+  auto databases = yyjson_obj_get(sqlite, "databases");
+  if (!yyjson_is_obj(databases) || yyjson_obj_size(sqlite) != 1) {
+    *error_message = "muon.json sqlite requires a databases object";
+    return false;
+  }
+  std::vector<std::pair<std::string, std::string>> grants;
+  size_t index, count;
+  yyjson_val *key, *value;
+  yyjson_obj_foreach(databases, index, count, key, value) {
+    auto mode = yyjson_obj_get(value, "pageAccess");
+    if (!yyjson_is_obj(value) || yyjson_obj_size(value) != (mode ? 1u : 0u) ||
+        (mode && !yyjson_equals_str(mode, "read") && !yyjson_equals_str(mode, "read-write"))) {
+      *error_message = "Invalid sqlite.databases pageAccess";
+      return false;
+    }
+    if (mode) grants.emplace_back(ReadJsonString(key), ReadJsonString(mode));
+  }
+  config->sqlite_page_grants = muon_internal::CreateJsonStringObject(grants);
+  return true;
+}
+
 static bool ReadServiceHostConfig(yyjson_val* root,
                                   MuonConfig* config,
                                   std::string* error_message) {
@@ -3055,6 +3079,7 @@ static bool ReadMuonConfigRoot(yyjson_val* root,
     return false;
   }
   return ReadLauncherConfig(root, config, error_message) &&
+         ReadSqliteConfig(root, config, error_message) &&
          ReadServiceHostConfig(root, config, error_message) &&
          ReadNotificationsConfig(root, config, error_message) &&
          ReadApplicationConfig(root, config, error_message) &&

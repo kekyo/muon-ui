@@ -2,9 +2,12 @@
   "macos": { "bundleId": "org.muon.sample" },
   "ios": { "bundleId": "org.muon.sample" },
   "cdp": { "enable": true, "port": 9132 },
+  "sqlite": {
+    "databases": { "notes": { "pageAccess": "read-write" }, "private": {} }
+  },
   "plugin": {
     "mode": "simple",
     "pages": ["asset://main/**"],
-    "plugins": [{"name": "internal", "allow": ["muon.fs.readTextFile","muon.fs.writeTextFile","muon.fs.readFile","muon.fs.writeFile"]}]
+    "plugins": [{"name": "internal", "allow": ["muon.fs.readTextFile","muon.fs.writeTextFile","muon.fs.readFile","muon.fs.writeFile","muon.sqlite.open"]}]
   }
 }

@@ -39,7 +39,7 @@ it.each(['ES2022', 'DOM', 'Node'] as const)(
       await writeFile(
         join(directory, 'consumer.ts'),
         `
-      import { bindServiceClient, createServiceClient, defineServiceInterface, defineService, createServiceRuntime, type ServiceCancellationSignal } from ${JSON.stringify(fileURLToPath(new URL('../dist/types/services.js', import.meta.url)))};
+      import { bindServiceClient, createServiceClient, defineServiceInterface, defineService, createServiceRuntime, type ServiceCancellationSignal, type MuonSqliteApi } from ${JSON.stringify(fileURLToPath(new URL('../dist/types/services.js', import.meta.url)))};
       const definition = defineServiceInterface({ schemaVersion: 1, methods: {
         ping: { parameters: [], returns: 'uint64', errors: [] }
       }, events: {} });
@@ -47,6 +47,13 @@ it.each(['ES2022', 'DOM', 'Node'] as const)(
       const signal: ServiceCancellationSignal = ${environment !== 'ES2022' ? 'new AbortController().signal' : '{ aborted: false, addEventListener: () => {}, removeEventListener: () => {} }'};
       const result: Promise<bigint> = client.call('ping', [], { signal });
       void result;
+      const readNotes = async (sqlite: MuonSqliteApi) => {
+        await using db = await sqlite.open('notes');
+        await using rows = db.query<{ id: bigint }>('SELECT id FROM notes');
+        const released: Promise<void> = rows.release();
+        await released;
+        await db.release({ signal });
+      };
       const service = defineService({ interface: definition, start: context => ({
         methods: { ping: call => {
           const signal: ServiceCancellationSignal = call.signal;

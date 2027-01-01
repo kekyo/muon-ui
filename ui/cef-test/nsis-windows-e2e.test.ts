@@ -873,7 +873,7 @@ Set-EditValue $search $displayName
 Start-Sleep -Milliseconds 1200
 $appElement = Wait-Until { Find-AppNameElement $window } 30000 ('Timed out waiting for installed app in Settings: ' + $displayName)
 $moreOptions = Wait-Until { Find-MoreOptionsButton $window $appElement } 30000 'Timed out waiting for the app options button.'
-Click-Element $moreOptions
+Invoke-Element $moreOptions
 Start-Sleep -Milliseconds 500
 $uninstallMenuItem = Wait-Until {
   Find-NamedControl @('^Uninstall$', '^アンインストール$') @($controlTypeMenuItem, $controlTypeButton)

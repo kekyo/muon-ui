@@ -6,6 +6,7 @@
     "enabled": true,
     "internalAllow": [
       "muon.environments.getProcessId",
+      "muon.sqlite.open",
       "muon.services.acquire",
       "muon.services.release",
       "muon.services.getState",
@@ -14,6 +15,7 @@
       "muon.services.rpc"
     ]
   },
+  "sqliteGrants": { "notes": "read-write" },
   "services": {
     "listenNative": {
       "runtime": "native",
@@ -92,6 +94,20 @@
           "channelId": "httpQuick",
           "title": "HTTP fixture",
           "text": "Service HTTP requests"
+        }
+      }
+    },
+    "sqliteNative": {
+      "runtime": "native",
+      "library": "libmuon_native_sqlite.so",
+      "io": { "sqlite": { "notes": "read-write" } },
+      "android": {
+        "component": "dev.muon.runtime.MuonFixtureSqliteService",
+        "foregroundServiceType": "specialUse",
+        "notification": {
+          "channelId": "sqliteNative",
+          "title": "SQLite",
+          "text": "Sharing notes"
         }
       }
     },

@@ -137,10 +137,10 @@ export const runWindowsNotificationLaunchCase = async (
     client = undefined;
     closeMcp = undefined;
   };
-  const connect = async (): Promise<number> => {
+  const connect = async (timeoutMs = 60000): Promise<number> => {
     const window = await agent.waitForWindow(
       { title, visible: true },
-      { timeoutMs: 60000 },
+      { timeoutMs },
     );
     currentPid = window.process.id;
     const mcp = await createConnection({
@@ -155,7 +155,7 @@ export const runWindowsNotificationLaunchCase = async (
     expect(await evaluate("return globalThis.ready;")).toBe(true);
     return window.process.id;
   };
-  const start = async (): Promise<number> => {
+  const start = async (timeoutMs?: number): Promise<number> => {
     const process = await agent.processes.launchManaged({
       path: launcher,
       workingDirectory: install,
@@ -163,7 +163,7 @@ export const runWindowsNotificationLaunchCase = async (
       captureStderr: true,
     });
     commands.push(process);
-    return await connect();
+    return await connect(timeoutMs);
   };
   const stop = async (): Promise<void> => {
     const pid = currentPid;
@@ -339,7 +339,8 @@ export default { build: {outDir:'web-dist',target:'es2022'}, plugins:[muon({
         await readFile(join(localCache, "artifacts", "cef", archive)),
       );
     }
-    const initialPid = await start();
+    // The first launch extracts CEF before the window can acquire its title.
+    const initialPid = await start(120000);
     expect(
       await evaluate(
         "return (await notificationApi.getCapabilities()).launch;",

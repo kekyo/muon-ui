@@ -226,7 +226,8 @@ final class MuonServiceProcess {
                     if (initializationError == null) {
                         try {
                             nativeHandle = nativeCreate(this, context.getAssets(), ids, runtimes, libraries, directories, ioPolicies,
-                                    autostarts, overrides, configurations, pluginGrants, pluginRegistry);
+                                    autostarts, overrides, configurations, pluginGrants, pluginRegistry,
+                                    context.getDatabasePath("muon-sqlite-notes.db").getParent());
                         } catch (RuntimeException failure) {
                             initializationError = failure.getMessage();
                         }
@@ -625,7 +626,7 @@ final class MuonServiceProcess {
 
     private static native long nativeCreate(MuonServiceProcess owner, AssetManager assets, String[] ids, String[] runtimes,
             String[] libraries, String[] directories, String[] ioPolicies, boolean[] autostarts, int[] overrides,
-            String[][] configurations, String[][] pluginGrants, String pluginRegistry);
+            String[][] configurations, String[][] pluginGrants, String pluginRegistry, String databaseDirectory);
     private static native void nativeFileWork(long work);
     private static native void nativeRunTask(long handle, long task);
     private static native void nativeActivate(long handle);

@@ -343,6 +343,7 @@ describe('packaged Android renderer', () => {
       'fs',
       'notifications',
       'services',
+      'sqlite',
     ]);
     const result = api.environments.getConfigValues();
     const call = JSON.parse(sent[0]!);

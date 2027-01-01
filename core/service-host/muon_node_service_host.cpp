@@ -263,11 +263,13 @@ static void Callback(const std::shared_ptr<NodeServiceEntry>& entry, yyjson_val*
 
 static void RequestIo(const std::shared_ptr<NodeServiceEntry>& entry, yyjson_val* message) {
   const auto id = Identity(message, "id");
-  if (id <= entry->io_sequence || entry->io_requests.size() >= 64) throw std::invalid_argument("Invalid Node service I/O identity");
+  const auto operation = Field(message, "operation");
+  const bool cleanup = operation == "sqlite.release" || operation == "sqlite.close";
+  if (id <= entry->io_sequence || (entry->io_requests.size() >= 64 && !cleanup)) throw std::invalid_argument("Invalid Node service I/O identity");
   entry->io_sequence = id;
   const MuonServiceType binary{MUON_SERVICE_VALUE_BYTES, {}, {}};
   auto bytes = DecodeMuonServiceValue(binary, Json(yyjson_obj_get(message, "body")));
-  entry->io_requests.emplace(id, entry->io->Run({Field(message, "operation"), Json(yyjson_obj_get(message, "parameters")),
+  entry->io_requests.emplace(id, entry->io->Run({operation, Json(yyjson_obj_get(message, "parameters")),
       std::move(std::get<MuonServiceValue::Bytes>(bytes.data))}, [entry, id, binary](MuonServiceIoReply reply) {
     entry->io_requests.erase(id);
     if (entry->closed || !entry->fault.empty()) return;

@@ -161,6 +161,7 @@ describe('durable notification event facade', () => {
         'muon.environments': 'environments',
         'muon.fs': 'fs',
         'muon.services': 'services-capability',
+        'muon.sqlite': 'sqlite-capability',
         'muon.android.systemBars': 'bars',
         'muon.android.settings': 'settings',
         'muon.android.notifications': 'android',

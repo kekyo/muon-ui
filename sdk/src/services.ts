@@ -82,3 +82,17 @@ export type {
   ServiceStopReason,
   ServiceStopRequest,
 } from './service-runtime.ts';
+export type {
+  Releaseable,
+  AsyncReleaseable,
+  MuonSqliteResource,
+  MuonSqliteCursor,
+  MuonSqliteApi,
+  MuonSqliteDatabase,
+  MuonSqliteValue,
+  MuonSqliteRow,
+  MuonSqliteOptions,
+  MuonSqliteOpenOptions,
+  MuonSqliteStatement,
+  MuonSqliteExecuteResult,
+} from './sqlite.ts';

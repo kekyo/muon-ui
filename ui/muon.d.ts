@@ -1549,15 +1549,19 @@ declare global {
     /** @returns The latest aggregate state. */
     getState(): Promise<MuonAppState>;
     /** @returns Lifecycle events available on this platform. */
-    getCapabilities(): Promise<Record<"resumed"|"suspending"|"memoryPressure", boolean>>;
+    getCapabilities(): Promise<
+      Record<"resumed" | "suspending" | "memoryPressure", boolean>
+    >;
     /**
      * @param listener Receives the initial state and subsequent notifications.
      * @returns A subscription scoped to the current page.
      */
-    watchState(listener: (event: {
-      readonly type: "changed"|"resumed"|"suspending"|"memoryPressure";
-      readonly state: MuonAppState;
-    }) => void): Promise<AsyncDisposable & { close(): Promise<void> }>;
+    watchState(
+      listener: (event: {
+        readonly type: "changed" | "resumed" | "suspending" | "memoryPressure";
+        readonly state: MuonAppState;
+      }) => void,
+    ): Promise<AsyncDisposable & { close(): Promise<void> }>;
   }
 
   /** Receives muon browser system tray activation and menu events. */

@@ -55,14 +55,15 @@ export const createMuonAppApi = (invoke: (name:string) => Promise<unknown>) => {
         if (!closed) console.error(error);
       }
     };
+    const page = globalThis as typeof globalThis & EventTarget;
     const events = ['muon-app-state-change','focus','blur','visibilitychange'];
     const close = async () => {
       closed = true;
-      for (const name of events) globalThis.removeEventListener(name, changed);
-      globalThis.removeEventListener('pagehide', close);
+      for (const name of events) page.removeEventListener(name, changed);
+      page.removeEventListener('pagehide', close);
     };
-    for (const name of events) globalThis.addEventListener(name, changed);
-    globalThis.addEventListener('pagehide', close);
+    for (const name of events) page.addEventListener(name, changed);
+    page.addEventListener('pagehide', close);
     try { await refresh(); }
     catch (error) { await close(); throw error; }
     return Object.freeze({close, [Symbol.asyncDispose ?? Symbol.for('Symbol.asyncDispose')]: close});

@@ -1420,8 +1420,11 @@ const createModuleSource = (rule: ResolvedRule): string => {
       __MUON_SERVICE_RENDERER_SOURCE__,
       "const call = globalThis.__muon_plugin_call;",
       "const app = MuonServiceRenderer.createMuonAppApi(name => call(" +
-        JSON.stringify(rule.id) + ", 'muon.app.'+name, []));",
-      ...exportedFunctions.map(([name]) => "export const " + name + " = app." + name + ";"),
+        JSON.stringify(rule.id) +
+        ", 'muon.app.'+name, []));",
+      ...exportedFunctions.map(
+        ([name]) => "export const " + name + " = app." + name + ";",
+      ),
     ].join("\n");
   }
   if (rule.backend === "cef" && rule.namespace === "muon.documents") {
